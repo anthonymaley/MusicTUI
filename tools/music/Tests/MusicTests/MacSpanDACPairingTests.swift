@@ -245,6 +245,34 @@ final class MacSpanDACPairingTests: XCTestCase {
                        "pairing broken  Enter to pair again", "the network rows' words are unchanged")
     }
 
+    func testADamagedMacPairOffersPairingAgainLikeARefusedOne() {
+        let damaged = SourceReadiness.unavailable(MacSpanDACLink.damagedPairSentence)
+        XCTAssertTrue(macSpanDACDamagedPair(damaged))
+        XCTAssertFalse(macSpanDACDamagedPair(.unavailable(SpanDACLinkFailure.pairingsUnavailable("unsafe").macSentence)),
+                       "an unreadable or unsafe pairs file is not offered a pair")
+        XCTAssertFalse(macSpanDACDamagedPair(.ready))
+
+        // Before the switch.
+        XCTAssertEqual(macDataRowState(readiness: damaged, installed: true, starting: false, startOutcome: nil),
+                       .pairDamaged)
+        XCTAssertEqual(macDataRowState(readiness: damaged, installed: true, starting: false, startOutcome: nil,
+                                       pairingFailure: .busy), .pairingFailed(.busy))
+        XCTAssertEqual(macDataRowState(readiness: damaged, installed: true, starting: false, startOutcome: nil,
+                                       pairing: .opening), .pairing(.opening))
+        XCTAssertEqual(macDataRowDetail(.pairDamaged).text, "pair damaged  Enter to pair again")
+        XCTAssertEqual(macDataRowDetail(.pairDamaged).tone, .warning)
+
+        // After the switch: the network row's repair state, this Mac's words.
+        XCTAssertEqual(macSpanDACRowState(readiness: damaged, output: nil),
+                       .needsRepair(MacSpanDACLink.damagedPairSentence))
+        XCTAssertEqual(spandacRowDetail(state: .needsRepair(MacSpanDACLink.damagedPairSentence), output: nil,
+                                        device: "Studio Mac", isThisMac: true, now: Date()).text,
+                       "pair damaged  Enter to pair again")
+        XCTAssertEqual(spandacRowDetail(state: .needsRepair(MacSpanDACLink.damagedPairSentence), output: nil,
+                                        device: "iPhone", isThisMac: false, now: Date()).text,
+                       "pairing broken  Enter to pair again", "the network rows' words are unchanged")
+    }
+
     // MARK: - The session
 
     func testBeginBringsSpanDACForwardOnceWaitsForThePortThenPairsOnLoopback() throws {
@@ -627,6 +655,39 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
         put(r.scene, on: .spandacMac)
         _ = r.scene.handle(.enter)
         XCTAssertTrue(wait { r.driver.begun.count == 1 })
+    }
+
+    func testADamagedMacPairSaysSoAndEnterPairsAgain() {
+        let unpaired = Unpaired()
+        unpaired.set(.macLink(.pairingsUnavailable(MacSpanDACLink.damagedPairSentence)))
+        let r = rig(unpaired: unpaired)
+        XCTAssertTrue(macRow(r.scene).contains("pair damaged  Enter to pair again"), macRow(r.scene))
+        put(r.scene, on: .spandacMac)
+        XCTAssertTrue(r.scene.footerHint.contains("Enter Pair"), r.scene.footerHint)
+        XCTAssertEqual(r.scene.handle(.enter), .redraw)
+        XCTAssertTrue(wait { r.driver.begun.count == 1 })
+    }
+
+    func testADamagedMacPairAfterTheSwitchSaysSoAndEnterPairsAgain() {
+        let unpaired = Unpaired()
+        unpaired.set(.macLink(.pairingsUnavailable(MacSpanDACLink.damagedPairSentence)))
+        let r = rig(data: .accepted, unpaired: unpaired)
+        XCTAssertTrue(macRow(r.scene).contains("pair damaged  Enter to pair again"), macRow(r.scene))
+        put(r.scene, on: .spandacMac)
+        XCTAssertTrue(r.scene.footerHint.contains("Enter Pair"), r.scene.footerHint)
+        XCTAssertEqual(r.scene.handle(.enter), .redraw)
+        XCTAssertTrue(wait { r.driver.begun.count == 1 })
+    }
+
+    func testAnUnreadablePairsFileIsNotOfferedAPair() {
+        let unpaired = Unpaired()
+        unpaired.set(.macLink(.pairingsUnavailable("the pairs file is unsafe")))
+        let r = rig(unpaired: unpaired)
+        put(r.scene, on: .spandacMac)
+        XCTAssertFalse(r.scene.footerHint.contains("Enter Pair"), r.scene.footerHint)
+        _ = r.scene.handle(.enter)
+        usleep(100_000)
+        XCTAssertTrue(r.driver.begun.isEmpty, "an unusable file is never written over by a pairing")
     }
 
     // MARK: p Pair

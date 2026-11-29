@@ -119,6 +119,10 @@ enum MacDataRowState: Equatable {
     /// SpanDAC on this Mac no longer knows it. The pair is kept until a new
     /// one replaces it; Enter pairs again.
     case pairAgain
+    /// `mac-paired.json` holds a damaged record, so the link fails closed
+    /// (`MacSpanDACLink.damagedPairSentence`). Enter pairs again, which
+    /// rewrites the file with only its good records.
+    case pairDamaged
     /// A pairing this tab started is running.
     case pairing(MacPairingPhase)
     /// The last pairing this tab started failed; shown in place of
@@ -136,6 +140,13 @@ func macSpanDACNeedsPairing(_ readiness: SourceReadiness) -> Bool {
 /// router's refused handshakes; the sentence does not carry the code).
 func macSpanDACRefusedPair(_ readiness: SourceReadiness) -> Bool {
     readiness == .unavailable(SpanDACLinkFailure.refused(0).macSentence)
+}
+
+/// The Mac row's status says MusicTUI's own Mac pairs file holds a damaged
+/// record. Only that sentence: an unreadable or unsafe file (the same failure
+/// case, other words) is never offered a pairing, which would write over it.
+func macSpanDACDamagedPair(_ readiness: SourceReadiness) -> Bool {
+    readiness == .unavailable(MacSpanDACLink.damagedPairSentence)
 }
 
 /// Whether the last Mac status came back over the control socket: anything
@@ -158,9 +169,10 @@ func macDataRowState(readiness: SourceReadiness, installed: Bool?, starting: Boo
     if let pairing { return .pairing(pairing) }
     let data = macDataReadiness(readiness)
     if data == .ready { return .ready }
-    if macSpanDACNeedsPairing(data) || macSpanDACRefusedPair(data) {
+    if macSpanDACNeedsPairing(data) || macSpanDACRefusedPair(data) || macSpanDACDamagedPair(data) {
         if let pairingFailure, pairingFailure != .cancelled { return .pairingFailed(pairingFailure) }
-        return macSpanDACNeedsPairing(data) ? .needsPairing : .pairAgain
+        if macSpanDACNeedsPairing(data) { return .needsPairing }
+        return macSpanDACDamagedPair(data) ? .pairDamaged : .pairAgain
     }
     switch startOutcome {
     case .notInstalled?: return .notInstalled
@@ -180,6 +192,8 @@ func macDataRowState(readiness: SourceReadiness, installed: Bool?, starting: Boo
 
 /// This Mac's row after a refused pair, before and after the switch.
 let macPairAgainText = "SpanDAC on this Mac no longer knows MusicTUI  Enter to pair again"
+/// This Mac's row when MusicTUI's own pair record is damaged.
+let macPairDamagedText = "pair damaged  Enter to pair again"
 /// The status line after a pairing with SpanDAC on this Mac succeeded.
 let macPairedNotice = "Paired with SpanDAC on this Mac."
 
@@ -188,6 +202,7 @@ func macDataRowDetail(_ state: MacDataRowState, now: Date = Date()) -> SpanDACRo
     switch state {
     case .needsPairing: return SpanDACRowDetail(text: "needs pairing  Enter to pair", tone: .warning)
     case .pairAgain: return SpanDACRowDetail(text: macPairAgainText, tone: .warning)
+    case .pairDamaged: return SpanDACRowDetail(text: macPairDamagedText, tone: .warning)
     case .pairing(.opening): return SpanDACRowDetail(text: "opening SpanDAC to pair\u{2026}", tone: .active)
     case .pairing(.waitingForAllow(let code, let deadline)):
         return SpanDACRowDetail(text: "Click Allow in SpanDAC on this Mac  code \(code)  "

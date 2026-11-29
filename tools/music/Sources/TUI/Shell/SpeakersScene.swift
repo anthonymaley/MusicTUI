@@ -218,7 +218,8 @@ func macSpanDACRowState(readiness: SourceReadiness, output: SourceOutputInfo?) -
     // The loopback link's own answers (score M2): the row a network SpanDAC
     // would show, with this Mac's words.
     if macSpanDACNeedsPairing(readiness) { return .notPaired(pairable: true) }
-    if macSpanDACRefusedPair(readiness), case .unavailable(let why) = readiness { return .needsRepair(why) }
+    if macSpanDACRefusedPair(readiness) || macSpanDACDamagedPair(readiness),
+       case .unavailable(let why) = readiness { return .needsRepair(why) }
     switch readiness {
     case .ready: return .ready
     case .checking: return .checking
@@ -288,8 +289,9 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
                                 secondLine: "It plays there as soon as you allow it. Nothing else to pick.")
     case .forgotten:
         return SpanDACRowDetail(text: "forgot this Mac  Enter to pair again", tone: .warning)
-    case .needsRepair:
-        return SpanDACRowDetail(text: isThisMac ? macPairAgainText : "pairing broken  Enter to pair again",
+    case .needsRepair(let why):
+        guard isThisMac else { return SpanDACRowDetail(text: "pairing broken  Enter to pair again", tone: .warning) }
+        return SpanDACRowDetail(text: why == MacSpanDACLink.damagedPairSentence ? macPairDamagedText : macPairAgainText,
                                 tone: .warning)
     case .notReady(let why):
         if output?.dac == .notConnected || why == "plug in your DAC" {
@@ -396,7 +398,7 @@ final class SpeakersScene: Scene {
                 case .ready: return "\(move)   Enter Switch to SpanDAC\(pair)   \(always)"
                 case .notRunning, .startFailed: return "\(move)   Enter Start SpanDAC   \(always)"
                 case .needsAccess: return "\(move)   Enter Open SpanDAC\(pair)   \(always)"
-                case .needsPairing, .pairAgain, .pairingFailed: return "\(move)   Enter Pair   \(always)"
+                case .needsPairing, .pairAgain, .pairDamaged, .pairingFailed: return "\(move)   Enter Pair   \(always)"
                 default: return "\(move)\(pair)   \(always)"
                 }
             }
@@ -2367,7 +2369,7 @@ final class SpeakersScene: Scene {
                         let starter = routing.macStarter
                         DispatchQueue.global().async { starter.bringForward() }
                         return .redraw
-                    case .needsPairing, .pairAgain, .pairingFailed:
+                    case .needsPairing, .pairAgain, .pairDamaged, .pairingFailed:
                         // Brings SpanDAC forward and pairs (score M2).
                         beginMacPairing()
                         return .redraw
