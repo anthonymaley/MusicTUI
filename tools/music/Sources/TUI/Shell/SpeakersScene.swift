@@ -687,9 +687,7 @@ final class SpeakersScene: Scene {
          fetchEQ: @escaping (AppleScriptBackend) throws -> EQSnapshot = { try fetchEQSnapshot($0, openWindow: false) },
          routePlaying: @escaping (AppleScriptBackend) -> Bool = playerIsPlaying,
          makeRouteVerifier: @escaping () -> RouteVerifier = { RouteVerifier() },
-         macSocketExists: @escaping () -> Bool = {
-             FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
-         },
+         macSocketExists: @escaping () -> Bool = { MacSpanDACLink.present() },
          routeMusicToComputer: @escaping (AppleScriptBackend) -> Void = routeMusicPlaysToComputer) {
         self.routeMusicToComputer = routeMusicToComputer
         self.macDACRouteOn = routing.macRouteStore.isOn

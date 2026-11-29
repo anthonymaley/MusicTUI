@@ -171,12 +171,12 @@ func liveLaunchMacSpanDAC(_ app: MacSpanDACApp?, hidden: Bool) throws {
     process.waitUntilExit()
 }
 
-/// Installed = a picked SpanDAC for Mac exists OR its control socket already
-/// exists (a build that predates LaunchServices registration, or one whose
-/// registration lagged, still counts once it has ever answered).
+/// Installed = a picked SpanDAC for Mac exists OR it is present: its control
+/// socket exists or its loopback link accepts a connect (a build that predates
+/// LaunchServices registration, or one whose registration lagged, still counts
+/// once it has ever answered).
 func liveMacSpanDACIsInstalled() -> Bool {
-    liveMacSpanDACApp() != nil
-        || FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
+    liveMacSpanDACApp() != nil || MacSpanDACLink.present()
 }
 
 /// Running processes only, independent of the socket, for C-REPAIR's "paused"

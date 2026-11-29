@@ -183,9 +183,7 @@ final class LicenceReprobe {
     init(routing: RoutingCoordinator,
          interval: TimeInterval = licenceReprobeIntervalSeconds,
          now: @escaping () -> Date = Date.init,
-         socketExists: @escaping () -> Bool = {
-             FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
-         },
+         socketExists: @escaping () -> Bool = { MacSpanDACLink.present() },
          async: @escaping (@escaping () -> Void) -> Void = { work in DispatchQueue.global().async(execute: work) }) {
         self.routing = routing
         self.interval = interval

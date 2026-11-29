@@ -94,6 +94,10 @@ enum SourceAppError: Error, Equatable {
     /// read from. Carries the structured reason, so the Output tab can show a
     /// short note and everything else the whole sentence.
     case link(SpanDACLinkFailure)
+    /// SpanDAC on THIS Mac, over the paired loopback link, could not be
+    /// agreed with or needs pairing (`MacSpanDACLink`). Its own case so the
+    /// Mac's sentences never leak into the iPhone/iPad rows and back.
+    case macLink(SpanDACLinkFailure)
     /// SpanDAC is installed and not licensed: it answers every op but its status
     /// with this kind. Carries SpanDAC's own sentence, shown verbatim.
     case unlicensed(String)
@@ -157,6 +161,7 @@ enum SourceAppError: Error, Equatable {
         // fix is to relaunch SpanDAC, and the sentence already says so.
         case .playerDisconnected(let sentence): return sentence
         case .link(let failure): return failure.sentence
+        case .macLink(let failure): return failure.macSentence
         case .unlicensed(let d): return d
         case .routeOutputRefused(let d): return d
         }
@@ -368,7 +373,17 @@ struct SourceAppStationSearch: StationSearching {
         try send(path: path, line: line, timeout: TimeInterval(timeoutSeconds))
     }
 
+    /// The one choke point. The live Mac path goes through the Mac link
+    /// router (paired loopback TLS, or this socket as the fallback, section 2
+    /// of the pairing-link score); every other path is the plain Unix socket.
     private static func send(path: String, line: String, timeout: TimeInterval) throws -> String {
+        if path == socketPath { return try MacSpanDACLink.guarded().send(line: line, timeout: timeout) }
+        return try sendOverUnixPath(path, line: line, timeout: timeout)
+    }
+
+    /// One request over the Unix socket at `path`, never routed. Only the
+    /// router and `send` call it.
+    static func sendOverUnixPath(_ path: String, line: String, timeout: TimeInterval) throws -> String {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)

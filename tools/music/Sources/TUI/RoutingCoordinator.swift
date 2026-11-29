@@ -297,10 +297,10 @@ final class RoutingCoordinator {
         return routing
     }
 
-    /// Whether SpanDAC on this Mac's socket file exists. A file check only:
-    /// nothing is sent.
+    /// Whether SpanDAC on this Mac is present: its socket file exists or its
+    /// loopback link accepts a connect. Nothing is sent.
     private static func macSocketExists() -> Bool {
-        FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
+        MacSpanDACLink.present()
     }
 
     /// How long TUI composition waits for the licence read before going on

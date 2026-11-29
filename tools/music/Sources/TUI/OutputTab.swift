@@ -87,6 +87,7 @@ enum SourceReadiness: Equatable {
         // ever does, it says the same sentence a failed play does.
         case .playerDisconnected(let sentence): return .unavailable(sentence)
         case .link(let failure): return .unavailable(failure.sentence)
+        case .macLink(let failure): return .unavailable(failure.macSentence)
         case .unlicensed(let detail): return .unavailable(spanDACNotLicensedLine(detail))
         // Only the Mac route's prepare can see this; SpanDAC's own sentence.
         case .routeOutputRefused(let sentence): return .unavailable(sentence)
