@@ -62,11 +62,29 @@ final class SpanDACPairedStore {
         NSString(string: "~/.config/music/spandac/paired.json").expandingTildeInPath
     }
 
-    let path: String
-    private let lock = NSLock()
+    /// What a damaged record (one that does not decode, or is not well
+    /// formed) does to a read.
+    enum DamagedRecords {
+        /// `paired.json`, as it always has: a record that does not decode
+        /// makes the whole file unreadable; one that decodes and is not well
+        /// formed is dropped.
+        case paired
+        /// `mac-paired.json`: every damaged record is set aside and counted,
+        /// so `read()` can refuse the file rather than read it as no pair, and
+        /// a re-pair (which rewrites the file) leaves only good records.
+        case setAside
+    }
 
-    init(path: String = SpanDACPairedStore.livePath) {
+    let path: String
+    let damagedRecords: DamagedRecords
+    private let lock = NSLock()
+    /// TEST SEAM: runs at the start of every read of the file, so a test can
+    /// change the file between two reads.
+    var beforeEachRead: (() -> Void)?
+
+    init(path: String = SpanDACPairedStore.livePath, damagedRecords: DamagedRecords = .paired) {
         self.path = path
+        self.damagedRecords = damagedRecords
     }
 
     private struct Stored: Codable {
@@ -81,7 +99,50 @@ final class SpanDACPairedStore {
         }
     }
 
+    /// The file's records as one read found them.
+    private struct RawStored: Decodable {
+        var version: Int
+        var controllerID: String
+        var pairs: [MaybeRecord]
+
+        enum CodingKeys: String, CodingKey {
+            case version
+            case controllerID = "controller_id"
+            case pairs
+        }
+    }
+
+    /// One element of `pairs`: the record, or nil when it does not decode.
+    private struct MaybeRecord: Decodable {
+        let record: SpanDACPairRecord?
+        init(from decoder: Decoder) throws { record = try? SpanDACPairRecord(from: decoder) }
+    }
+
+    /// What one read of the file found.
+    struct Contents: Equatable {
+        /// Every usable pair.
+        let pairs: [SpanDACPairRecord]
+        /// Records that did not decode or were not well formed, set aside.
+        let damaged: Int
+    }
+
     // MARK: - Reads
+
+    /// ONE read of the file: whether it can be used safely and what it holds,
+    /// decided together, so nothing can change between a check and the read.
+    /// A missing file holds nothing. Damaged records are counted, never read
+    /// as absent; what that means is the caller's to decide.
+    func read() -> Result<Contents, SpanDACPairedStoreError> {
+        lock.lock(); defer { lock.unlock() }
+        do {
+            guard let found = try loadCountingLocked() else { return .success(Contents(pairs: [], damaged: 0)) }
+            return .success(Contents(pairs: found.stored.pairs, damaged: found.damaged))
+        } catch let error as SpanDACPairedStoreError {
+            return .failure(error)
+        } catch {
+            return .failure(SpanDACPairedStoreError(message: "\(error)"))
+        }
+    }
 
     /// Every usable pair. A missing file is none; an unreadable or unsafe one
     /// is none too, and `load()` says why.
@@ -172,6 +233,12 @@ final class SpanDACPairedStore {
     private var directoryURL: URL { URL(fileURLWithPath: path).deletingLastPathComponent() }
 
     private func loadLocked() throws -> Stored? {
+        try loadCountingLocked()?.stored
+    }
+
+    /// The file with its usable pairs, and how many records were damaged.
+    private func loadCountingLocked() throws -> (stored: Stored, damaged: Int)? {
+        beforeEachRead?()
         var dirInfo = stat()
         if lstat(directoryURL.path, &dirInfo) != 0 {
             guard errno == ENOENT else { throw unsafe("its folder cannot be read (errno \(errno))") }
@@ -196,12 +263,19 @@ final class SpanDACPairedStore {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard var stored = try? decoder.decode(Stored.self, from: data), stored.version == 1,
-              SpanDACPair.isCanonicalID(stored.controllerID) else {
+        guard let raw = try? decoder.decode(RawStored.self, from: data), raw.version == 1,
+              SpanDACPair.isCanonicalID(raw.controllerID) else {
             throw unsafe("\(path) is not readable by this MusicTUI")
         }
-        stored.pairs = stored.pairs.filter(\.isWellFormed)
-        return stored
+        let decoded = raw.pairs.compactMap(\.record)
+        // `paired.json`'s rule, unchanged: a record that does not decode
+        // makes the whole file unreadable.
+        if decoded.count != raw.pairs.count, damagedRecords == .paired {
+            throw unsafe("\(path) is not readable by this MusicTUI")
+        }
+        let usable = decoded.filter(\.isWellFormed)
+        return (Stored(version: raw.version, controllerID: raw.controllerID, pairs: usable),
+                raw.pairs.count - usable.count)
     }
 
     private func writeLocked(_ stored: Stored) throws {

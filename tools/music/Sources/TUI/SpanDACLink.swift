@@ -379,6 +379,11 @@ struct SpanDACTXT: Equatable {
 
 // MARK: - One request over TLS
 
+/// The TCP connect to the fixed endpoint was refused outright: nothing is
+/// listening there. Thrown only when `SpanDACTLSTransport.reportsRefusedConnect`
+/// is set; the one TLS failure after which the Mac link may use the socket.
+struct SpanDACConnectRefused: Error, Equatable {}
+
 /// Sends one line to a paired SpanDAC and reads one line back.
 struct SpanDACTLSTransport {
 
@@ -392,6 +397,12 @@ struct SpanDACTLSTransport {
     var handshakeTimeout: TimeInterval = 5
     /// TEST SEAM: connect here instead of resolving the service.
     var fixedEndpoint: (host: String, port: UInt16)? = nil
+    /// The Mac link sets this. A TCP connect refused outright (ECONNREFUSED:
+    /// nothing listening) then throws `SpanDACConnectRefused` instead of
+    /// `.link(.asleep)`, so the caller can tell it from a peer that accepted
+    /// and then stalled, closed or reset the handshake, which stays `.asleep`.
+    /// Off for the network SpanDACs, whose words do not change.
+    var reportsRefusedConnect = false
 
     /// The `(path, line) -> reply` closure every `SourceControlling` method is
     /// built on; the path is ignored (the record says where to go).
@@ -427,7 +438,7 @@ struct SpanDACTLSTransport {
                                                                           pairKey: record.pairKey),
                                       tcp: NWProtocolTCP.Options())
         let connection = NWConnection(host: NWEndpoint.Host(host), port: nwPort, using: parameters)
-        let exchange = Exchange(connection: connection, line: line)
+        let exchange = Exchange(connection: connection, line: line, reportsRefusedConnect: reportsRefusedConnect)
         let token = registry.register(record.sourceID) { exchange.finish(.failure(.link(.forgotten))) }
         defer { registry.unregister(record.sourceID, token) }
         return try exchange.run(handshakeDeadline: min(deadline, Date().addingTimeInterval(handshakeTimeout)),
@@ -442,10 +453,13 @@ struct SpanDACTLSTransport {
             case link(SpanDACLinkFailure)
             /// A reply arrived and was not a usable line.
             case unreadable
+            /// The TCP connect was refused (only with `reportsRefusedConnect`).
+            case connectRefused
         }
 
         private let connection: NWConnection
         private let line: String
+        private let reportsRefusedConnect: Bool
         private let queue = DispatchQueue(label: "spandac.link")
         private let done = DispatchSemaphore(value: 0)
         private let lock = NSLock()
@@ -454,9 +468,10 @@ struct SpanDACTLSTransport {
         private var lastWait: NWError?
         private var received = Data()
 
-        init(connection: NWConnection, line: String) {
+        init(connection: NWConnection, line: String, reportsRefusedConnect: Bool) {
             self.connection = connection
             self.line = line
+            self.reportsRefusedConnect = reportsRefusedConnect
         }
 
         private var isReady: Bool {
@@ -492,6 +507,7 @@ struct SpanDACTLSTransport {
             case .success(let reply)?: return reply
             case .failure(.unreadable)?: throw SourceAppError.unreadable
             case .failure(.link(let failure))?: throw SourceAppError.link(failure)
+            case .failure(.connectRefused)?: throw SpanDACConnectRefused()
             case nil: throw SourceAppError.link(.noAnswer)
             }
         }
@@ -546,7 +562,7 @@ struct SpanDACTLSTransport {
                 case .posix(let code) where code == .ECONNREFUSED:
                     // Nothing is listening at the address the service resolved
                     // to right now.
-                    finish(.failure(.link(.asleep)))
+                    finish(.failure(reportsRefusedConnect && !wasReady ? .connectRefused : .link(.asleep)))
                 default:
                     // Any other wait (no route yet) keeps waiting, inside the
                     // bounded timeout.
@@ -555,6 +571,8 @@ struct SpanDACTLSTransport {
             case .failed(let error):
                 if case .tls(let status) = error {
                     finish(.failure(.link(.refused(status))))
+                } else if reportsRefusedConnect, !isReady, case .posix(let code) = error, code == .ECONNREFUSED {
+                    finish(.failure(.connectRefused))
                 } else {
                     finish(.failure(.link(isReady ? .noAnswer : .asleep)))
                 }

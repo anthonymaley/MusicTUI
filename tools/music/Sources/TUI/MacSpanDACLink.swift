@@ -9,16 +9,20 @@
 //
 // **The rules (score section 2).** A pair goes over TLS 1.2 PSK 0xCCAC to
 // 127.0.0.1:47321 with the existing `SpanDACTLSTransport`. A refused CONNECT
-// with the socket there goes over the socket (an older SpanDAC is running);
-// a refused HANDSHAKE fails closed and says "pair again", never a quiet
-// socket fallback after an authentication failure. No pair and the socket:
+// (ECONNREFUSED, nothing listening) with the socket there goes over the
+// socket (an older SpanDAC is running); a refused HANDSHAKE fails closed and
+// says "pair again", and a peer that accepts and then stalls, closes or resets
+// the handshake fails closed in its own words: never a quiet socket fallback
+// after anything answered on the port. No pair and the socket:
 // the socket, exactly as today. No pair, no socket and the port accepting:
 // "needs pairing". Nothing: not running, so the starter's start-and-retry
 // stays as it is.
 //
 // **Fail closed.** A pairs file that cannot be used safely is refused in its
 // own words, with or without a socket: a credential check that failed is
-// never something to route around.
+// never something to route around. The check and the read are one read, and
+// a damaged record (one that does not decode, or is not well formed) is
+// refused with "pair again", never read as no pair.
 //
 // Two literals in two repositories, as `socketPath` is: the ports must match
 // SpanDAC's `SpanDACNetwork.macPairedPort` / `macPairingPort`. The drift risk
@@ -72,6 +76,16 @@ struct MacSpanDACLink: MacSpanDACRouting {
         NSString(string: "~/.config/music/spandac/mac-paired.json").expandingTildeInPath
     }
 
+    /// The Mac pairs file's store.
+    /// Damaged records are set aside and counted, so a damaged pair fails
+    /// closed instead of reading as no pair, and a re-pair rewrites the file
+    /// with only good records.
+    static var pairedStore: SpanDACPairedStore { SpanDACPairedStore(path: pairedStorePath, damagedRecords: .setAside) }
+
+    /// What a person reads when the Mac pairs file holds a record that does
+    /// not decode or is not well formed.
+    static let damagedPairSentence = "MusicTUI's pair with SpanDAC on this Mac is damaged; pair again from the Output tab"
+
     // MARK: - Seams
 
     var loadPairs: () -> Result<[SpanDACPairRecord], SpanDACLinkFailure>
@@ -123,20 +137,35 @@ struct MacSpanDACLink: MacSpanDACRouting {
         case fail(SourceAppError)
     }
 
-    /// Section 2, after a TLS failure. Only a refused CONNECT (`.asleep`: no
-    /// TLS listener on 47321) may use the socket, and only when it is there.
-    /// An authentication failure never does.
-    static func afterTLS(_ failure: SpanDACLinkFailure, socketExists: Bool) -> AfterTLS {
+    /// How a TLS request failed: its TCP connect was refused outright
+    /// (`SpanDACConnectRefused`: nothing listens on 47321), or anything else.
+    enum TLSFailure: Equatable {
+        case connectRefused
+        case link(SpanDACLinkFailure)
+    }
+
+    /// Section 2, after a TLS failure. Only a refused CONNECT may use the
+    /// socket, and only when it is there. A peer that accepted the connection
+    /// and then stalled, closed or reset the handshake (`.asleep`) fails
+    /// closed in words, as an authentication failure does: something answered
+    /// on SpanDAC's port without being SpanDAC's paired link, and a request
+    /// never quietly goes another way after that.
+    static func afterTLS(_ failure: TLSFailure, socketExists: Bool) -> AfterTLS {
+        let link: SpanDACLinkFailure
         switch failure {
+        case .connectRefused: return socketExists ? .socket : .fail(.notRunning)
+        case .link(let found): link = found
+        }
+        switch link {
         case .asleep:
-            return socketExists ? .socket : .fail(.notRunning)
+            return .fail(.macLink(.asleep))
         case .noAnswer:
             return .fail(.timedOut)
         case .notFound:
             // Only an unusable port number reaches this with a fixed endpoint.
             return .fail(.notRunning)
         case .refused, .unsafeCipher, .notPaired, .pairingsUnavailable, .forgotten, .localNetworkDenied:
-            return .fail(.macLink(failure))
+            return .fail(.macLink(link))
         }
     }
 
@@ -156,8 +185,13 @@ struct MacSpanDACLink: MacSpanDACRouting {
         case .paired(let record):
             do {
                 return try tlsExchange(record, endpoint, line, timeout)
+            } catch is SpanDACConnectRefused {
+                switch Self.afterTLS(.connectRefused, socketExists: socketThere) {
+                case .socket: return try socketExchange(line, timeout)
+                case .fail(let error): throw error
+                }
             } catch SourceAppError.link(let failure) {
-                switch Self.afterTLS(failure, socketExists: socketThere) {
+                switch Self.afterTLS(.link(failure), socketExists: socketThere) {
                 case .socket: return try socketExchange(line, timeout)
                 case .fail(let error): throw error
                 }
@@ -169,14 +203,22 @@ struct MacSpanDACLink: MacSpanDACRouting {
                                 _ line: String, _ timeout: TimeInterval) throws -> String {
         var transport = SpanDACTLSTransport(record: record)
         transport.fixedEndpoint = endpoint
+        transport.reportsRefusedConnect = true
         return try transport.exchange(line, timeout: timeout)
     }
 
-    /// Every usable pair in `store`, or why none can be used. A missing file
-    /// is no pair.
+    /// Every usable pair in `store`, or why none can be used, from ONE read
+    /// of the file (a check and a second read could disagree, and the second
+    /// failing would read as no pair). A missing file is no pair; a file
+    /// that cannot be used, or that holds any damaged record, fails closed:
+    /// a damaged pair is never read as no pair and routed to the socket.
     static func pairs(in store: SpanDACPairedStore) -> Result<[SpanDACPairRecord], SpanDACLinkFailure> {
-        if let problem = store.problem() { return .failure(.pairingsUnavailable(problem)) }
-        return .success(store.pairs())
+        switch store.read() {
+        case .failure(let error): return .failure(.pairingsUnavailable(error.message))
+        case .success(let contents):
+            guard contents.damaged == 0 else { return .failure(.pairingsUnavailable(damagedPairSentence)) }
+            return .success(contents.pairs)
+        }
     }
 
     // MARK: - Live
@@ -199,7 +241,7 @@ struct MacSpanDACLink: MacSpanDACRouting {
     /// The real files, the real socket and the real port.
     static var live: MacSpanDACLink {
         MacSpanDACLink(
-            loadPairs: { pairs(in: SpanDACPairedStore(path: pairedStorePath)) },
+            loadPairs: { pairs(in: pairedStore) },
             socketExists: { FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath) },
             listening: { tcpAccepts(host: host, port: pairedPort, timeout: probeTimeout) },
             socketExchange: { line, timeout in
@@ -275,7 +317,9 @@ extension SpanDACLinkFailure {
         case .refused: return "SpanDAC on this Mac no longer knows MusicTUI; pair again from the Output tab"
         case .unsafeCipher: return "SpanDAC on this Mac negotiated an unsafe cipher; update SpanDAC"
         case .pairingsUnavailable(let why): return why
-        case .asleep: return "SpanDAC is not running"
+        case .asleep:
+            return "Something on this Mac answered SpanDAC's port without finishing a secure connection; "
+                + "nothing was sent. Quit and reopen SpanDAC"
         case .noAnswer: return "SpanDAC did not answer in time"
         case .forgotten: return "SpanDAC on this Mac was forgotten while the request was open"
         case .notFound: return "SpanDAC is not running"

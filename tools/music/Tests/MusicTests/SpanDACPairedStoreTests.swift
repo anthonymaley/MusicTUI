@@ -123,6 +123,22 @@ final class SpanDACPairedStoreTests: XCTestCase {
         XCTAssertEqual(store.pairs(), [record()])
     }
 
+    /// paired.json's rule, pinned beside mac-paired.json's: an entry that does
+    /// not decode makes the whole file unreadable (refused in words, and a
+    /// save refuses to write over it), as it always has.
+    func testAnEntryThatDoesNotDecodeMakesTheWholeFileUnreadable() throws {
+        let store = SpanDACPairedStore(path: path)
+        try store.save(record())
+        var text = try String(contentsOfFile: path, encoding: .utf8)
+        text = text.replacingOccurrences(of: "\"pairs\" : [", with: "\"pairs\" : [{\"sid\":\"missing-fields\"},")
+        try DurableFile.replace(URL(fileURLWithPath: path), with: Data(text.utf8))
+        XCTAssertEqual(store.pairs(), [])
+        XCTAssertEqual(store.problem(), "SpanDAC pairings are unavailable: \(path) is not readable by this MusicTUI.")
+        XCTAssertEqual(store.lookup(record().sourceID).failure,
+                       .pairingsUnavailable("SpanDAC pairings are unavailable: \(path) is not readable by this MusicTUI."))
+        XCTAssertThrowsError(try store.save(record("A1B2C3D4-0000-4000-8000-00000000BEEF")))
+    }
+
     func testNoFileIsNoPairsAndNoProblem() {
         let store = SpanDACPairedStore(path: path)
         XCTAssertEqual(store.pairs(), [])

@@ -50,6 +50,13 @@ final class MacSpanDACPairing {
     static let pollInterval: TimeInterval = 0.2
     /// The pairing port answers at once on loopback either way.
     static let portProbeTimeout: TimeInterval = 0.25
+    /// The pairing-port probe is itself a connection, and SpanDAC's pairing
+    /// responder has ONE pending slot: until it notices the probe closed, the
+    /// real pairing can be answered `busy`. So a `busy` before any code is
+    /// asked again, at most `busyRetries` times `busyRetryDelay` apart; one
+    /// that lasts (SpanDAC really pairing with something else) still says so.
+    static let busyRetries = 5
+    static let busyRetryDelay: TimeInterval = 0.1
 
     private let starter: MacSpanDACStarting
     private let driver: SpanDACPairingDriving
@@ -59,6 +66,7 @@ final class MacSpanDACPairing {
     private let now: () -> Date
     private let portWait: TimeInterval
     private let pollInterval: TimeInterval
+    private let busyRetryDelay: TimeInterval
     private let queue = DispatchQueue(label: "spandac.mac-pairing")
 
     private let lock = NSLock()
@@ -71,11 +79,19 @@ final class MacSpanDACPairing {
     private var answerOwed = false                  // guarded by lock
     private var outcomes: [MacPairingOutcome] = []  // guarded by lock
     private var _version = 0                        // guarded by lock
+    /// Moves on every session begun: events from an earlier session of the
+    /// same attempt (one answered busy) are ignored.
+    private var session = 0                         // guarded by lock
+    private var busyRetriesLeft = 0                 // guarded by lock
+    /// A busy answer arrived and a new session is scheduled: no handle is
+    /// kept, so Esc ends the attempt at once.
+    private var retryPending = false                // guarded by lock
 
     init(starter: MacSpanDACStarting, driver: SpanDACPairingDriving, store: SpanDACPairedStore,
          pairingPortOpen: @escaping () -> Bool, controllerName: String = SpanDACOutputs.thisMacName(),
          now: @escaping () -> Date = Date.init, portWait: TimeInterval = MacSpanDACPairing.portWait,
-         pollInterval: TimeInterval = MacSpanDACPairing.pollInterval) {
+         pollInterval: TimeInterval = MacSpanDACPairing.pollInterval,
+         busyRetryDelay: TimeInterval = MacSpanDACPairing.busyRetryDelay) {
         self.starter = starter
         self.driver = driver
         self.store = store
@@ -84,6 +100,7 @@ final class MacSpanDACPairing {
         self.now = now
         self.portWait = portWait
         self.pollInterval = pollInterval
+        self.busyRetryDelay = busyRetryDelay
     }
 
     // MARK: - What the scene reads
@@ -113,6 +130,8 @@ final class MacSpanDACPairing {
         _phase = .opening
         attempt += 1
         answerOwed = false
+        busyRetriesLeft = Self.busyRetries
+        retryPending = false
         _version += 1
         let mine = attempt
         lock.unlock()
@@ -163,26 +182,47 @@ final class MacSpanDACPairing {
         } catch {
             return finish(mine, .failure(.notSaved((error as? SpanDACPairedStoreError)?.message ?? "\(error)")))
         }
+        startSession(mine, controllerID: controllerID)
+    }
+
+    /// One `spandac-pair/1` session for attempt `mine`.
+    private func startSession(_ mine: Int, controllerID: String) {
+        lock.lock()
+        guard attempt == mine, _phase != nil else { lock.unlock(); return }
+        session += 1
+        let serial = session
+        retryPending = false
+        answerOwed = false
+        lock.unlock()
         let store = self.store
         let now = self.now
-        let session = driver.begin(serviceName: MacSpanDACLink.serviceName, port: MacSpanDACLink.pairingPort,
-                                   controllerID: controllerID, controllerName: controllerName,
-                                   save: { result in Self.save(result, in: store, at: now()) },
-                                   events: { [weak self] event in self?.received(event, mine) })
+        let begun = driver.begin(serviceName: MacSpanDACLink.serviceName, port: MacSpanDACLink.pairingPort,
+                                 controllerID: controllerID, controllerName: controllerName,
+                                 save: { result in Self.save(result, in: store, at: now()) },
+                                 events: { [weak self] event in
+                                     self?.received(event, mine, serial: serial, controllerID: controllerID)
+                                 })
         lock.lock()
-        let current = attempt == mine && _phase != nil
+        // Not kept when the attempt ended, or when this session was already
+        // answered busy and another is scheduled.
+        let current = attempt == mine && _phase != nil && session == serial && !retryPending
+        let ended = attempt != mine || _phase == nil
         var answerNow = false
         if current {
-            handle = session
+            handle = begun
             answerNow = answerOwed
             answerOwed = false
         }
         lock.unlock()
-        if !current { session.cancel() }
-        if answerNow { session.answer(matches: true) }
+        if ended { begun.cancel() }
+        if answerNow { begun.answer(matches: true) }
     }
 
-    private func received(_ event: SpanDACPairingEvent, _ mine: Int) {
+    private func received(_ event: SpanDACPairingEvent, _ mine: Int, serial: Int, controllerID: String) {
+        lock.lock()
+        let stale = session != serial
+        lock.unlock()
+        guard !stale else { return }
         switch event {
         case .code(let code, _):
             lock.lock()
@@ -204,6 +244,20 @@ final class MacSpanDACPairing {
                 _version += 1
             }
             lock.unlock()
+        case .finished(.failure(.busy)):
+            lock.lock()
+            let retry = attempt == mine && _phase == .opening && busyRetriesLeft > 0
+            if retry {
+                busyRetriesLeft -= 1
+                retryPending = true
+                handle = nil
+                answerOwed = false
+            }
+            lock.unlock()
+            guard retry else { return finish(mine, .failure(.busy)) }
+            queue.asyncAfter(deadline: .now() + busyRetryDelay) { [weak self] in
+                self?.startSession(mine, controllerID: controllerID)
+            }
         case .finished(let result):
             finish(mine, result)
         }
@@ -215,6 +269,7 @@ final class MacSpanDACPairing {
         _phase = nil
         handle = nil
         answerOwed = false
+        retryPending = false
         switch result {
         case .success(let pair): outcomes.append(.paired(sourceName: pair.sourceName))
         case .failure(.cancelled): outcomes.append(.cancelled)
@@ -253,13 +308,14 @@ final class MacSpanDACPairing {
         if underTest {
             return MacSpanDACPairing(starter: starter, driver: RefusingMacPairingDriver(),
                                      store: SpanDACPairedStore(path: NSTemporaryDirectory()
-                                         + "music-tests-never-written/mac-paired.json"),
+                                         + "music-tests-never-written/mac-paired.json",
+                                                               damagedRecords: .setAside),
                                      pairingPortOpen: { false }, controllerName: "MusicTUI",
                                      portWait: 0, pollInterval: 0)
         }
         return MacSpanDACPairing(starter: starter,
                                  driver: SpanDACNetworkPairing(fixedHost: MacSpanDACLink.host),
-                                 store: SpanDACPairedStore(path: MacSpanDACLink.pairedStorePath),
+                                 store: MacSpanDACLink.pairedStore,
                                  pairingPortOpen: {
                                      MacSpanDACLink.tcpAccepts(host: MacSpanDACLink.host,
                                                                port: MacSpanDACLink.pairingPort,
@@ -274,7 +330,7 @@ final class MacSpanDACPairing {
     static func liveOffersPairing(underTest: Bool = MacSpanDACLink.isUnderXCTest) -> Bool {
         guard !underTest else { return false }
         return offersPairing(
-            pairs: MacSpanDACLink.pairs(in: SpanDACPairedStore(path: MacSpanDACLink.pairedStorePath)),
+            pairs: MacSpanDACLink.pairs(in: MacSpanDACLink.pairedStore),
             socketExists: FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath),
             listening: {
                 MacSpanDACLink.tcpAccepts(host: MacSpanDACLink.host, port: MacSpanDACLink.pairedPort,

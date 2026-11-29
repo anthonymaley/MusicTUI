@@ -115,24 +115,34 @@ final class MacSpanDACLinkTests: XCTestCase {
     // MARK: - After a TLS failure (section 2), pure
 
     func testAConnectRefusedFallsBackToTheSocketOnlyWhenTheSocketIsThere() {
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.asleep, socketExists: true), .socket)
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.asleep, socketExists: false), .fail(.notRunning))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.connectRefused, socketExists: true), .socket)
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.connectRefused, socketExists: false), .fail(.notRunning))
+    }
+
+    func testAPeerThatAcceptedAndThenFailedTheHandshakeNeverFallsBack() {
+        // `.asleep` from the transport is a stall, a close or a reset after the
+        // connect was accepted: never the socket, never "not running".
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.asleep), socketExists: true), .fail(.macLink(.asleep)))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.asleep), socketExists: false), .fail(.macLink(.asleep)))
+        XCTAssertEqual(SourceAppError.macLink(.asleep).message,
+                       "Something on this Mac answered SpanDAC's port without finishing a secure connection; "
+                           + "nothing was sent. Quit and reopen SpanDAC")
     }
 
     func testAHandshakeRefusalNeverFallsBackToTheSocket() {
         for status: OSStatus in [-9864, -9820, -9846, -9858] {
-            XCTAssertEqual(MacSpanDACLink.afterTLS(.refused(status), socketExists: true),
+            XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.refused(status)), socketExists: true),
                            .fail(.macLink(.refused(status))), "TLS \(status)")
         }
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.unsafeCipher, socketExists: true), .fail(.macLink(.unsafeCipher)))
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.notPaired, socketExists: true), .fail(.macLink(.notPaired)))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.unsafeCipher), socketExists: true), .fail(.macLink(.unsafeCipher)))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.notPaired), socketExists: true), .fail(.macLink(.notPaired)))
         let why = SpanDACLinkFailure.pairingsUnavailable("x")
-        XCTAssertEqual(MacSpanDACLink.afterTLS(why, socketExists: true), .fail(.macLink(why)))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(why), socketExists: true), .fail(.macLink(why)))
     }
 
     func testNoAnswerIsATimeoutAndNeverASocketRetry() {
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.noAnswer, socketExists: true), .fail(.timedOut))
-        XCTAssertEqual(MacSpanDACLink.afterTLS(.noAnswer, socketExists: false), .fail(.timedOut))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.noAnswer), socketExists: true), .fail(.timedOut))
+        XCTAssertEqual(MacSpanDACLink.afterTLS(.link(.noAnswer), socketExists: false), .fail(.timedOut))
     }
 
     // MARK: - The router, end to end, with injected seams
@@ -186,6 +196,38 @@ final class MacSpanDACLinkTests: XCTestCase {
         XCTAssertEqual(calls.socket, [], "an authentication failure never falls back to the socket")
         XCTAssertEqual(server.applicationBytes, 0)
         XCTAssertLessThan(Date().timeIntervalSince(started), 5, "a refusal is final, not waited on")
+    }
+
+    // MARK: - Only a refused CONNECT falls back (Codex r1 B1)
+
+    func testAPeerThatAcceptsTCPAndStallsTheHandshakeFailsClosedAndNeverUsesTheSocket() throws {
+        let peer = try RawTCPPeer(behaviour: .stall)
+        defer { peer.stop() }
+        let calls = Calls()
+        let error = thrown { try self.link(pairs: .success([self.record()]), socketExists: true, port: peer.port,
+                                           calls: calls).send(line: "x", timeout: 1) }
+        XCTAssertEqual(calls.socket, [], "a stalled handshake is not a refused connect; the socket is never used")
+        XCTAssertEqual(calls.tls.count, 1)
+        XCTAssertGreaterThanOrEqual(peer.accepted, 1, "the peer did accept the TCP connection")
+        XCTAssertEqual(error, .macLink(.asleep))
+        XCTAssertEqual(error?.message, SpanDACLinkFailure.asleep.macSentence)
+        XCTAssertNotEqual(error, .notRunning, "a stalled peer is not 'not running', which would start SpanDAC")
+    }
+
+    func testAPeerThatClosesDuringTheHandshakeFailsClosedAndNeverUsesTheSocket() throws {
+        for behaviour in [RawTCPPeer.Behaviour.closeAtOnce, .closeAfterFirstBytes, .resetAfterFirstBytes] {
+            let peer = try RawTCPPeer(behaviour: behaviour)
+            defer { peer.stop() }
+            let calls = Calls()
+            let error = thrown { try self.link(pairs: .success([self.record()]), socketExists: true, port: peer.port,
+                                               calls: calls).send(line: "x", timeout: 3) }
+            XCTAssertEqual(calls.socket, [], "\(behaviour): a closed handshake is not a refused connect")
+            XCTAssertEqual(calls.tls.count, 1, "\(behaviour)")
+            XCTAssertGreaterThanOrEqual(peer.accepted, 1, "\(behaviour): the peer did accept the TCP connection")
+            XCTAssertNotNil(error, "\(behaviour)")
+            XCTAssertNotEqual(error, .notRunning, "\(behaviour)")
+            if case .macLink? = error {} else { XCTFail("\(behaviour): expected a Mac link failure, got \(String(describing: error))") }
+        }
     }
 
     func testNoPairAndTheSocketGoesOverTheSocket() throws {
@@ -245,6 +287,119 @@ final class MacSpanDACLinkTests: XCTestCase {
             return XCTFail("an unsafe folder must be refused")
         }
         XCTAssertTrue(why.contains("not private"), why)
+    }
+
+    // MARK: - The pairs file is read once, and a damaged one fails closed (Codex r1 B2)
+
+    private func macStore(_ dir: String) -> SpanDACPairedStore {
+        SpanDACPairedStore(path: dir + "/spandac/mac-paired.json", damagedRecords: .setAside)
+    }
+
+    private let damagedSentence = "MusicTUI's pair with SpanDAC on this Mac is damaged; pair again from the Output tab"
+
+    /// Writes `pairs` (raw JSON objects) as a mode 0600 file in a 0700 folder.
+    private func writePairsFile(_ dir: String, pairs: [String]) throws {
+        let folder = dir + "/spandac"
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        chmod(dir, 0o700); chmod(folder, 0o700)
+        let json = #"{"version":1,"controller_id":"5B3C1E2A-0F4D-4C6B-9A8E-7D6C5B4A3F21","pairs":["#
+            + pairs.joined(separator: ",") + "]}"
+        let path = folder + "/mac-paired.json"
+        XCTAssertTrue(FileManager.default.createFile(atPath: path, contents: Data(json.utf8)))
+        chmod(path, 0o600)
+    }
+
+    private func recordJSON(kPair: Data? = nil) -> String {
+        #"{"sid":"\#(sourceID)","sname":"SpanDAC","psk_id":"\#(identity)","k_pair":"\#((kPair ?? key).base64EncodedString())","service":"loopback","paired_at":"2026-11-28T10:00:00Z"}"#
+    }
+
+    func testThePairsFileIsCheckedAndReadInOneRead() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = macStore(dir)
+        try store.save(record())
+        // The file turns unsafe after the first read: a second read (the old
+        // check-then-read) would see it unreadable and report no pair.
+        var reads = 0
+        store.beforeEachRead = {
+            reads += 1
+            if reads >= 2 { chmod(dir + "/spandac/mac-paired.json", 0o644) }
+        }
+        let result = MacSpanDACLink.pairs(in: store)
+        XCTAssertEqual(reads, 1, "one read decides both whether the file is safe and what it holds")
+        XCTAssertEqual(result, .success([record()]))
+    }
+
+    func testAPairsFileThatFailsItsOneReadFailsClosedAndNeverReadsAsNoPair() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = macStore(dir)
+        try store.save(record())
+        store.beforeEachRead = { chmod(dir + "/spandac/mac-paired.json", 0o644) }
+        guard case .failure(.pairingsUnavailable(let why)) = MacSpanDACLink.pairs(in: store) else {
+            return XCTFail("a file that is unsafe at its read must be refused, never read as no pair")
+        }
+        XCTAssertTrue(why.contains("mode 0600"), why)
+        // And so the router never falls back to the socket.
+        let calls = Calls()
+        var router = self.link(socketExists: true, calls: calls)
+        router.loadPairs = { MacSpanDACLink.pairs(in: store) }
+        XCTAssertEqual(thrown { try router.send(line: "x", timeout: 1) }, .macLink(.pairingsUnavailable(why)))
+        XCTAssertEqual(calls.socket, [])
+    }
+
+    func testAMacPairThatIsNotWellFormedFailsClosedAndAsksToPairAgain() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try writePairsFile(dir, pairs: [recordJSON(kPair: Data(repeating: 9, count: 16))])
+        XCTAssertEqual(MacSpanDACLink.pairs(in: macStore(dir)), .failure(.pairingsUnavailable(damagedSentence)))
+        XCTAssertEqual(SourceAppError.macLink(.pairingsUnavailable(damagedSentence)).message, damagedSentence)
+        let calls = Calls()
+        var router = self.link(socketExists: true, calls: calls)
+        let store = macStore(dir)
+        router.loadPairs = { MacSpanDACLink.pairs(in: store) }
+        XCTAssertEqual(thrown { try router.send(line: "x", timeout: 1) }, .macLink(.pairingsUnavailable(damagedSentence)))
+        XCTAssertEqual(calls.socket, [], "a damaged sole pair is never read as no pair and routed to the socket")
+        XCTAssertEqual(calls.tls.count, 0)
+    }
+
+    func testAMacPairThatDoesNotDecodeFailsClosedAndAsksToPairAgain() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        for damaged in [#"{"sid":"\#(sourceID)","sname":"SpanDAC"}"#,                  // fields missing
+                        recordJSON().replacingOccurrences(of: key.base64EncodedString(), with: "!!not base64!!"),
+                        #""a string, not a record""#] {
+            try writePairsFile(dir, pairs: [damaged])
+            XCTAssertEqual(MacSpanDACLink.pairs(in: macStore(dir)), .failure(.pairingsUnavailable(damagedSentence)),
+                           damaged)
+        }
+    }
+
+    func testADamagedRecordBesideAGoodOneStillFailsClosed() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try writePairsFile(dir, pairs: [recordJSON(), recordJSON(kPair: Data(repeating: 9, count: 16))])
+        XCTAssertEqual(MacSpanDACLink.pairs(in: macStore(dir)), .failure(.pairingsUnavailable(damagedSentence)))
+    }
+
+    func testPairingAgainReplacesADamagedMacPair() throws {
+        let dir = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let fresh = SpanDACPairResult(sourceID: sourceID, sourceName: "SpanDAC", pskID: String(repeating: "ab", count: 16),
+                                      pairKey: Data(repeating: 7, count: 32))
+        for damaged in [recordJSON(kPair: Data(repeating: 9, count: 16)), #"{"sid":"x"}"#] {
+            try writePairsFile(dir, pairs: [damaged])
+            let store = macStore(dir)
+            let at = Date(timeIntervalSince1970: 1_800_000_000)
+            XCTAssertNil(MacSpanDACPairing.save(fresh, in: store, at: at), damaged)
+            XCTAssertEqual(try MacSpanDACLink.pairs(in: macStore(dir)).get().map(\.pskID), [fresh.pskID], damaged)
+        }
+    }
+
+    func testTheLiveMacStoreSetsDamagedRecordsAside() {
+        XCTAssertEqual(MacSpanDACLink.pairedStore.damagedRecords, .setAside)
+        XCTAssertEqual(MacSpanDACLink.pairedStore.path, MacSpanDACLink.pairedStorePath)
+        XCTAssertEqual(SpanDACPairedStore(path: "/x").damagedRecords, .paired, "paired.json keeps its rule")
     }
 
     // MARK: - Sentences
@@ -354,5 +509,80 @@ final class MacSpanDACLinkTests: XCTestCase {
         // socket is not running, with no router in the way.
         let path = NSTemporaryDirectory() + "mac-link-\(UUID().uuidString).sock"
         XCTAssertEqual(thrown { try SourceAppStationSearch.sendOverUnixSocket(path: path, line: "x") }, .notRunning)
+    }
+}
+
+/// A plain TCP peer on 127.0.0.1 that accepts and never speaks TLS: it holds
+/// each connection open without reading (`stall`), closes it at once, closes
+/// after the first bytes (the ClientHello), or resets it after them. Stands in
+/// for anything that occupies the paired port and is not SpanDAC.
+final class RawTCPPeer {
+    enum Behaviour { case stall, closeAtOnce, closeAfterFirstBytes, resetAfterFirstBytes }
+
+    private let fd: Int32
+    private let behaviour: Behaviour
+    private let lock = NSLock()
+    private var held: [Int32] = []
+    private var _accepted = 0
+    private var stopped = false
+    private(set) var port: UInt16 = 0
+
+    var accepted: Int { lock.lock(); defer { lock.unlock() }; return _accepted }
+
+    init(behaviour: Behaviour) throws {
+        self.behaviour = behaviour
+        fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { throw SourceAppError.notRunning }
+        var one: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr.s_addr = in_addr_t(INADDR_LOOPBACK).bigEndian
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, Darwin.listen(fd, 8) == 0 else { close(fd); throw SourceAppError.notRunning }
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        port = UInt16(bigEndian: addr.sin_port)
+        let listening = fd
+        Thread.detachNewThread { [weak self] in
+            while true {
+                let client = accept(listening, nil, nil)
+                guard client >= 0 else { return }
+                guard let self else { close(client); return }
+                self.handle(client)
+            }
+        }
+    }
+
+    private func handle(_ client: Int32) {
+        lock.lock(); _accepted += 1; let isStopped = stopped; lock.unlock()
+        if isStopped { close(client); return }
+        switch behaviour {
+        case .stall:
+            lock.lock(); held.append(client); lock.unlock()
+        case .closeAtOnce:
+            close(client)
+        case .closeAfterFirstBytes, .resetAfterFirstBytes:
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            _ = read(client, &buffer, buffer.count)
+            if behaviour == .resetAfterFirstBytes {
+                var linger = Darwin.linger(l_onoff: 1, l_linger: 0)
+                setsockopt(client, SOL_SOCKET, SO_LINGER, &linger, socklen_t(MemoryLayout<Darwin.linger>.size))
+            }
+            close(client)
+        }
+    }
+
+    func stop() {
+        lock.lock(); stopped = true; let toClose = held; held = []; lock.unlock()
+        toClose.forEach { close($0) }
+        shutdown(fd, SHUT_RDWR)
+        close(fd)
     }
 }

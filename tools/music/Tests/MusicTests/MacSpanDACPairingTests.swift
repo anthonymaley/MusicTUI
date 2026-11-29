@@ -63,6 +63,57 @@ final class FakeMacPairingDriver: SpanDACPairingDriving {
     }
 }
 
+/// SpanDAC's pairing responder with its ONE pending slot: a probe connection
+/// holds the slot until the responder notices it closed (`holdAfterProbe`
+/// later), and a pairing that arrives while it is held is answered `busy`.
+/// A free slot shows the code and the person allows at once.
+final class FakeSingleSlotResponder: SpanDACPairingDriving {
+    private let lock = NSLock()
+    private let result: SpanDACPairResult
+    private let holdAfterProbe: TimeInterval
+    private var heldUntil = Date.distantPast
+    private var _begins = 0
+    private var _busy = 0
+    private var _alwaysBusy = false
+    var alwaysBusy: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return _alwaysBusy }
+        set { lock.lock(); _alwaysBusy = newValue; lock.unlock() }
+    }
+    var begins: Int { lock.lock(); defer { lock.unlock() }; return _begins }
+    var busyAnswers: Int { lock.lock(); defer { lock.unlock() }; return _busy }
+
+    init(result: SpanDACPairResult, holdAfterProbe: TimeInterval) {
+        self.result = result
+        self.holdAfterProbe = holdAfterProbe
+    }
+
+    /// The pairing-port probe: the connect is accepted and takes the slot.
+    func probe() -> Bool {
+        lock.lock(); heldUntil = Date().addingTimeInterval(holdAfterProbe); lock.unlock()
+        return true
+    }
+
+    func begin(serviceName: String, port: UInt16, controllerID: String, controllerName: String,
+               save: @escaping (SpanDACPairResult) -> String?,
+               events: @escaping (SpanDACPairingEvent) -> Void) -> SpanDACPairingHandle {
+        lock.lock()
+        _begins += 1
+        let busy = _alwaysBusy || Date() < heldUntil
+        if busy { _busy += 1 }
+        lock.unlock()
+        let handle = FakeMacPairingDriver.Handle()
+        handle.onCancel = { events(.finished(.failure(.cancelled))) }
+        let result = self.result
+        DispatchQueue.global().async {
+            if busy { events(.finished(.failure(.busy))); return }
+            events(.code("123 456", sourceName: result.sourceName))
+            if let why = save(result) { events(.finished(.failure(.notSaved(why)))); return }
+            events(.finished(.success(result)))
+        }
+        return handle
+    }
+}
+
 /// A port probe the test flips.
 final class FakePortProbe {
     private let lock = NSLock()
@@ -300,6 +351,56 @@ final class MacSpanDACPairingTests: XCTestCase {
         XCTAssertEqual(p.takeOutcomes(), [.cancelled])
     }
 
+    // MARK: - The probe and the responder's single pending slot (Codex r1 I1)
+
+    private func pairing(responder: FakeSingleSlotResponder) -> MacSpanDACPairing {
+        MacSpanDACPairing(starter: FakeMacStarter(), driver: responder, store: SpanDACPairedStore(path: storePath),
+                          pairingPortOpen: { responder.probe() }, controllerName: "MusicTUI on Studio Mac",
+                          portWait: 2, pollInterval: 0.02)
+    }
+
+    func testAProbeTheResponderStillCountsDoesNotFailThePairingAsBusy() throws {
+        // The probe closes at once; the responder notices 150 ms later, and a
+        // pairing that arrives before then is answered busy.
+        let responder = FakeSingleSlotResponder(result: result(), holdAfterProbe: 0.15)
+        let p = pairing(responder: responder)
+        XCTAssertTrue(p.begin())
+        XCTAssertTrue(wait { !p.isPairing })
+        XCTAssertEqual(p.takeOutcomes(), [.paired(sourceName: "SpanDAC")])
+        XCTAssertGreaterThanOrEqual(responder.busyAnswers, 1, "the race was exercised: the first pairing met the probe")
+        XCTAssertEqual(responder.begins, responder.busyAnswers + 1)
+        XCTAssertEqual(SpanDACPairedStore(path: storePath).pairs().map(\.sourceID), [newSourceID])
+    }
+
+    func testABusyThatLastsIsReportedAfterABoundedRetry() {
+        let responder = FakeSingleSlotResponder(result: result(), holdAfterProbe: 0)
+        responder.alwaysBusy = true
+        let p = pairing(responder: responder)
+        let started = Date()
+        XCTAssertTrue(p.begin())
+        XCTAssertTrue(wait { !p.isPairing })
+        XCTAssertEqual(p.takeOutcomes(), [.failed(.busy)], "SpanDAC really pairing with something else still says so")
+        XCTAssertEqual(responder.begins, 1 + MacSpanDACPairing.busyRetries)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir + "/spandac/mac-paired.json") &&
+                       !SpanDACPairedStore(path: storePath).pairs().isEmpty, "nothing paired")
+    }
+
+    func testEscDuringABusyRetryEndsAtOnceAndBeginsNoMore() {
+        let responder = FakeSingleSlotResponder(result: result(), holdAfterProbe: 0)
+        responder.alwaysBusy = true
+        let p = pairing(responder: responder)
+        XCTAssertTrue(p.begin())
+        XCTAssertTrue(wait { responder.begins >= 1 })
+        usleep(20_000)
+        XCTAssertTrue(p.cancel())
+        XCTAssertTrue(wait { !p.isPairing })
+        let begins = responder.begins
+        usleep(400_000)
+        XCTAssertEqual(responder.begins, begins, "a cancelled pairing is never retried")
+        XCTAssertEqual(p.takeOutcomes(), [.cancelled])
+    }
+
     func testTheLiveCompositionIsInertUnderXCTest() {
         let starter = FakeMacStarter()
         let p = MacSpanDACPairing.live(starter: starter, underTest: true)
@@ -495,8 +596,13 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
         let r = rig()
         put(r.scene, on: .spandacMac)
         _ = r.scene.handle(.enter)
-        XCTAssertTrue(wait { r.driver.begun.count == 1 })
-        (try XCTUnwrap(r.driver.last)).events(.finished(.failure(.busy)))
+        // A busy before any code is asked again (the probe can still hold the
+        // responder's one slot); one that lasts through every retry says so.
+        let sessions = 1 + MacSpanDACPairing.busyRetries
+        for n in 1...sessions {
+            XCTAssertTrue(wait { r.driver.begun.count == n }, "session \(n)")
+            (try XCTUnwrap(r.driver.last)).events(.finished(.failure(.busy)))
+        }
         XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("pairing with something else  Enter to try again") },
                       macRow(r.scene))
         XCTAssertEqual(r.status.current()?.text, SpanDACPairFailure.busy.macPairSentence)
@@ -509,7 +615,7 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
                       macRow(r.scene))
         XCTAssertEqual(r.status.current()?.text, SpanDACPairFailure.windowClosed.macPairSentence)
         XCTAssertEqual(r.starter.bringForwardCalls, 2, "each Enter brings SpanDAC forward once")
-        XCTAssertEqual(r.driver.begun.count, 1, "a closed window begins nothing")
+        XCTAssertEqual(r.driver.begun.count, sessions, "a closed window begins nothing")
     }
 
     func testARefusedHandshakeAsksToPairAgain() {
