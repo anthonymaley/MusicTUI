@@ -215,6 +215,10 @@ func macSpanDACRowState(readiness: SourceReadiness, output: SourceOutputInfo?) -
     // `readiness` says, no more.
     case .notConnected?, .connected?, nil: break
     }
+    // The loopback link's own answers (score M2): the row a network SpanDAC
+    // would show, with this Mac's words.
+    if macSpanDACNeedsPairing(readiness) { return .notPaired(pairable: true) }
+    if macSpanDACRefusedPair(readiness), case .unavailable(let why) = readiness { return .needsRepair(why) }
     switch readiness {
     case .ready: return .ready
     case .checking: return .checking
@@ -285,7 +289,8 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
     case .forgotten:
         return SpanDACRowDetail(text: "forgot this Mac  Enter to pair again", tone: .warning)
     case .needsRepair:
-        return SpanDACRowDetail(text: "pairing broken  Enter to pair again", tone: .warning)
+        return SpanDACRowDetail(text: isThisMac ? macPairAgainText : "pairing broken  Enter to pair again",
+                                tone: .warning)
     case .notReady(let why):
         if output?.dac == .notConnected || why == "plug in your DAC" {
             return SpanDACRowDetail(text: isThisMac ? "plug in your DAC  no DAC on this Mac"
@@ -374,24 +379,29 @@ final class SpeakersScene: Scene {
         if showingSwitchScreen { return SpanDACSwitchCopy.keys }
         if askingStopUsing || askingLeave != nil { return stopUsingSpanDACKeys }
         if spandac?.awaitingAnswer == true { return "y Yes  n No  Esc Cancel" }
-        if spandac?.isPairing == true { return "Esc Cancel pairing" }
+        if spandac?.isPairing == true || macPairing.isPairing { return "Esc Cancel pairing" }
         let move = "\u{2191}\u{2193} Move"
         let always = "e EQ"
         let display = displayRows
         let row = display.indices.contains(cursor) ? display[cursor] : nil
         switch row {
         case .spandacMac?:
+            // `p Pair` only while the socket works with no Mac pair and the
+            // loopback link listening: offered, never forced (score M2).
+            let pair = macPairOfferShown ? "   p Pair" : ""
             guard dataSwitched else {
                 // Before the switch, Enter on this Mac's row is about music
-                // data: switch, start SpanDAC, or open it for access.
+                // data: switch, start SpanDAC, open it for access, or pair.
                 switch macDataState {
-                case .ready: return "\(move)   Enter Switch to SpanDAC   \(always)"
+                case .ready: return "\(move)   Enter Switch to SpanDAC\(pair)   \(always)"
                 case .notRunning, .startFailed: return "\(move)   Enter Start SpanDAC   \(always)"
-                case .needsAccess: return "\(move)   Enter Open SpanDAC   \(always)"
-                default: return "\(move)   \(always)"
+                case .needsAccess: return "\(move)   Enter Open SpanDAC\(pair)   \(always)"
+                case .needsPairing, .pairAgain, .pairingFailed: return "\(move)   Enter Pair   \(always)"
+                default: return "\(move)\(pair)   \(always)"
                 }
             }
-            return "\(move)   Enter Play here   \(always)"
+            if macRowNeedsPairing { return "\(move)   Enter Pair   \(always)" }
+            return "\(move)   Enter Play here\(pair)   \(always)"
         case .stopUsingSpanDAC?:
             return "\(move)   Enter Stop using SpanDAC   \(always)"
         case .spandac?:
@@ -467,7 +477,81 @@ final class SpeakersScene: Scene {
     /// This Mac's row before the switch.
     private var macDataState: MacDataRowState {
         macDataRowState(readiness: bridgeDataReadiness, installed: macInstalled,
-                        starting: startInFlight, startOutcome: startOutcome)
+                        starting: startInFlight, startOutcome: startOutcome,
+                        pairing: macPairingPhase, pairingFailure: macPairingFailure)
+    }
+
+    // MARK: Pairing with SpanDAC on this Mac (score M2)
+
+    /// The Mac row's pairing session. Injectable so a test drives a fake
+    /// driver, starter, port and pairs file; production uses
+    /// `MacSpanDACPairing.live`, which is inert under XCTest.
+    private let macPairing: MacSpanDACPairing
+    /// Whether `p Pair` may be offered (no Mac pair, the socket file there,
+    /// the loopback link listening). Asked off the main loop beside each Mac
+    /// status read; production uses `MacSpanDACPairing.liveOffersPairing`.
+    private let macPairOffered: () -> Bool
+    /// The last answer to `macPairOffered`. Written in `tick()` only.
+    private var macPairOffer = false
+    /// Why the last pairing this tab started failed; cleared by the next
+    /// Enter, a success or a cancel. Main loop only.
+    private var macPairingFailure: SpanDACPairFailure? = nil
+    private var lastMacPairingVersion = 0
+    /// After a pairing success before the switch: the first status read
+    /// kicked after it decides whether the switch screen shows (as a start's
+    /// ready does). Main loop only.
+    private var switchScreenAfterProbe: Int? = nil
+    /// The offer, and which probe asked it. Guarded by `readinessLock`,
+    /// written with `inboxReadiness`.
+    private var inboxPairOffer: (serial: Int, offered: Bool)? = nil
+
+    private var macPairingPhase: MacPairingPhase? { macPairing.phase }
+
+    /// `p Pair` is drawn and honoured: offered, the socket answered, and no
+    /// pairing already running.
+    private var macPairOfferShown: Bool {
+        macPairOffer && macSocketAnswered(bridgeReadiness) && macPairingPhase == nil
+    }
+
+    /// After the switch, this Mac's row needs a pair (no pair, or a refused one).
+    private var macRowNeedsPairing: Bool {
+        switch macRowState {
+        case .notPaired(pairable: true), .needsRepair: return true
+        default: return false
+        }
+    }
+
+    /// Enter on a row that needs pairing, or `p`.
+    private func beginMacPairing() {
+        macPairingFailure = nil
+        macPairing.begin()
+    }
+
+    /// Applies the pairing's phase changes and outcomes. Main loop only.
+    private func drainMacPairing() -> Bool {
+        var changed = false
+        let version = macPairing.version
+        if version != lastMacPairingVersion { lastMacPairingVersion = version; changed = true }
+        for outcome in macPairing.takeOutcomes() {
+            changed = true
+            switch outcome {
+            case .paired:
+                macPairingFailure = nil
+                macPairOffer = false
+                status.post(macPairedNotice, ttl: 4)
+                // Ask again now: the router reads the new pair at once.
+                lastReadinessKick = .distantPast
+                if !dataSwitched { switchScreenAfterProbe = readinessProbeCount + 1 }
+            case .failed(let failure):
+                macPairingFailure = failure
+                status.post(failure.macPairSentence, error: true, ttl: 6)
+                lastReadinessKick = .distantPast
+            case .cancelled:
+                macPairingFailure = nil
+                status.post(SpanDACPairFailure.cancelled.sentence, ttl: 3)
+            }
+        }
+        return changed
     }
 
     /// "Stop using SpanDAC for music data": offered once switched, or while
@@ -688,7 +772,11 @@ final class SpeakersScene: Scene {
          routePlaying: @escaping (AppleScriptBackend) -> Bool = playerIsPlaying,
          makeRouteVerifier: @escaping () -> RouteVerifier = { RouteVerifier() },
          macSocketExists: @escaping () -> Bool = { MacSpanDACLink.present() },
-         routeMusicToComputer: @escaping (AppleScriptBackend) -> Void = routeMusicPlaysToComputer) {
+         routeMusicToComputer: @escaping (AppleScriptBackend) -> Void = routeMusicPlaysToComputer,
+         macPairing: MacSpanDACPairing? = nil,
+         macPairOffered: @escaping () -> Bool = { MacSpanDACPairing.liveOffersPairing() }) {
+        self.macPairing = macPairing ?? MacSpanDACPairing.live(starter: routing.macStarter)
+        self.macPairOffered = macPairOffered
         self.routeMusicToComputer = routeMusicToComputer
         self.macDACRouteOn = routing.macRouteStore.isOn
         self.macRateFollowWanted = self.macDACRouteOn
@@ -732,9 +820,13 @@ final class SpeakersScene: Scene {
     /// queue while `render` read it on the main loop — a data race that happened
     /// to be invisible because the write never ran at all.
     private func publishReadiness(_ readiness: SourceReadiness, data: SourceReadiness,
-                                  output: SourceOutputInfo?, installed: Bool? = nil) {
+                                  output: SourceOutputInfo?, installed: Bool? = nil,
+                                  pairOffer: (serial: Int, offered: Bool)? = nil) {
         readinessLock.lock()
         inboxReadiness = (readiness, data, output, installed)
+        // Written with the status it belongs to, so a drain never sees one
+        // without the other.
+        if let pairOffer { inboxPairOffer = pairOffer }
         readinessLock.unlock()
     }
 
@@ -780,13 +872,18 @@ final class SpeakersScene: Scene {
         lastReadinessKick = clock()
         let make = makeSourceClient
         let starter = routing.macStarter
+        let offered = macPairOffered
+        let serial = readinessProbeCount
         DispatchQueue.global().async { [weak self] in
             let (readiness, data, output) = Self.readMacStatus(make())
             // Installed: LaunchServices or its socket knows it, or it just
             // answered. Asking never starts it.
             let answered = readiness != .checking && readiness != .notRunning
+            // `p Pair`: asked beside every status, never acted on by itself.
+            let offer = offered()
             self?.publishReadiness(readiness, data: data, output: output,
-                                   installed: answered || starter.isInstalled)
+                                   installed: answered || starter.isInstalled,
+                                   pairOffer: (serial, offer))
         }
     }
 
@@ -1356,6 +1453,22 @@ final class SpeakersScene: Scene {
                 changed = true
             }
         }
+        readinessLock.lock()
+        let freshOffer = inboxPairOffer; inboxPairOffer = nil
+        readinessLock.unlock()
+        if let freshOffer {
+            if freshOffer.offered != macPairOffer { macPairOffer = freshOffer.offered; changed = true }
+            // The first status after a pairing success: before the switch, a
+            // ready one shows the switch screen, as a start's ready does.
+            if let after = switchScreenAfterProbe, freshOffer.serial >= after {
+                switchScreenAfterProbe = nil
+                if !dataSwitched, macDataReadiness(bridgeDataReadiness) == .ready {
+                    showingSwitchScreen = true
+                    changed = true
+                }
+            }
+        }
+        if drainMacPairing() { changed = true }
         if drainDataInbox() { changed = true }
         if drainLeaveQuestion() { changed = true }
         // The switch screen shows itself ONCE, the first time SpanDAC on this
@@ -1497,7 +1610,9 @@ final class SpeakersScene: Scene {
         }
         if reentered { spandac?.activated() }
         // A pairing countdown redraws once a second on its own.
-        if spandacRows.contains(where: { if case .waitingForAllow = $0.state { return true }; return false }) {
+        let macCountdown: Bool = { if case .waitingForAllow? = macPairingPhase { return true }; return false }()
+        if macCountdown
+            || spandacRows.contains(where: { if case .waitingForAllow = $0.state { return true }; return false }) {
             let second = Int(clock().timeIntervalSinceReferenceDate)
             if second != lastCountdownSecond { lastCountdownSecond = second; changed = true }
         }
@@ -1863,7 +1978,13 @@ final class SpeakersScene: Scene {
             case .spandacMac:
                 var detail: SpanDACRowDetail
                 if !switched {
-                    detail = macDataRowDetail(macDataState)
+                    detail = macDataRowDetail(macDataState, now: now)
+                } else if let phase = macPairingPhase {
+                    // A pairing this tab started owns the row, before or after
+                    // the switch.
+                    detail = macDataRowDetail(.pairing(phase), now: now)
+                } else if macRowNeedsPairing, let failure = macPairingFailure, failure != .cancelled {
+                    detail = macDataRowDetail(.pairingFailed(failure), now: now)
                 } else if macInstalled == false {
                     detail = macDataRowDetail(.notInstalled)
                 } else {
@@ -2137,6 +2258,10 @@ final class SpeakersScene: Scene {
         let displayRows = self.displayRows
         let rowCount = displayRows.count   // always ≥ 1 (the Mac's row is always present)
 
+        // Esc on a pairing with SpanDAC on this Mac comes first: it cancels,
+        // it never leaves the tab.
+        if case .escape = key, macPairing.cancel() { return .redraw }
+
         // A y/n question from forgetting, and Esc on a pairing, come first.
         if let spandac {
             if case .escape = key, spandac.cancel() {
@@ -2204,6 +2329,13 @@ final class SpeakersScene: Scene {
         case .char("e"), .char("E"):
             toggleEQ()
             return .redraw
+        case .char("p"):
+            // Pair with SpanDAC on this Mac while its socket still works:
+            // only on its row, only when offered (score M2).
+            guard displayRows.indices.contains(cursor), displayRows[cursor] == .spandacMac,
+                  macPairOfferShown else { return .none }
+            beginMacPairing()
+            return .redraw
         case .up:
             cursor = max(0, cursor - 1); return .redraw
         case .down:
@@ -2235,9 +2367,19 @@ final class SpeakersScene: Scene {
                         let starter = routing.macStarter
                         DispatchQueue.global().async { starter.bringForward() }
                         return .redraw
+                    case .needsPairing, .pairAgain, .pairingFailed:
+                        // Brings SpanDAC forward and pairs (score M2).
+                        beginMacPairing()
+                        return .redraw
                     default:
                         return .none
                     }
+                }
+                // No pair, or a refused one: Enter pairs, once at a time.
+                if macRowNeedsPairing {
+                    guard !macPairing.isPairing else { return .none }
+                    beginMacPairing()
+                    return .redraw
                 }
                 // Only a ready Mac row plays; any other state says why on the
                 // row itself, so Enter does nothing (no switch, no toast).

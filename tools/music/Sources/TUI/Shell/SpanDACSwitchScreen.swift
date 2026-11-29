@@ -112,16 +112,56 @@ enum MacDataRowState: Equatable {
     case startFailed(String)
     /// Anything else, in its own words.
     case other(String)
+    /// No Mac pair, no socket, and the loopback link listening: Enter pairs
+    /// (score M2). "needs pairing  Enter to pair".
+    case needsPairing
+    /// The loopback link refused this MusicTUI's pair (TLS -9864/-9820/-9846):
+    /// SpanDAC on this Mac no longer knows it. The pair is kept until a new
+    /// one replaces it; Enter pairs again.
+    case pairAgain
+    /// A pairing this tab started is running.
+    case pairing(MacPairingPhase)
+    /// The last pairing this tab started failed; shown in place of
+    /// `needsPairing` / `pairAgain` until the next Enter. Enter tries again.
+    case pairingFailed(SpanDACPairFailure)
+}
+
+/// The Mac row's status says it needs pairing (the router's `notPaired`).
+/// Matched by the router's own sentence, so the two cannot drift apart.
+func macSpanDACNeedsPairing(_ readiness: SourceReadiness) -> Bool {
+    readiness == .unavailable(SpanDACLinkFailure.notPaired.macSentence)
+}
+
+/// The Mac row's status says SpanDAC on this Mac refused the pair (any of the
+/// router's refused handshakes; the sentence does not carry the code).
+func macSpanDACRefusedPair(_ readiness: SourceReadiness) -> Bool {
+    readiness == .unavailable(SpanDACLinkFailure.refused(0).macSentence)
+}
+
+/// Whether the last Mac status came back over the control socket: anything
+/// but no answer. Only meaningful beside an offer, which already requires no
+/// Mac pair and the socket file (so the router used the socket).
+func macSocketAnswered(_ readiness: SourceReadiness) -> Bool {
+    readiness != .checking && readiness != .notRunning
+        && readiness != SourceReadiness.from(SourceAppError.timedOut)
 }
 
 /// Decides the Mac row before the switch. `installed` is nil until asked;
 /// `startOutcome` is the last start this tab asked for (nil once a later
 /// status reads ready, or before any).
 func macDataRowState(readiness: SourceReadiness, installed: Bool?, starting: Bool,
-                     startOutcome: MacSpanDACStartOutcome?) -> MacDataRowState {
+                     startOutcome: MacSpanDACStartOutcome?, pairing: MacPairingPhase? = nil,
+                     pairingFailure: SpanDACPairFailure? = nil) -> MacDataRowState {
     if starting { return .starting }
+    // A pairing in progress owns the row, even a ready one (`p` while the
+    // socket still works).
+    if let pairing { return .pairing(pairing) }
     let data = macDataReadiness(readiness)
     if data == .ready { return .ready }
+    if macSpanDACNeedsPairing(data) || macSpanDACRefusedPair(data) {
+        if let pairingFailure, pairingFailure != .cancelled { return .pairingFailed(pairingFailure) }
+        return macSpanDACNeedsPairing(data) ? .needsPairing : .pairAgain
+    }
     switch startOutcome {
     case .notInstalled?: return .notInstalled
     case .notAuthorized?: return .needsAccess
@@ -138,9 +178,22 @@ func macDataRowState(readiness: SourceReadiness, installed: Bool?, starting: Boo
     }
 }
 
+/// This Mac's row after a refused pair, before and after the switch.
+let macPairAgainText = "SpanDAC on this Mac no longer knows MusicTUI  Enter to pair again"
+/// The status line after a pairing with SpanDAC on this Mac succeeded.
+let macPairedNotice = "Paired with SpanDAC on this Mac."
+
 /// Every word the Mac row shows before the switch.
-func macDataRowDetail(_ state: MacDataRowState) -> SpanDACRowDetail {
+func macDataRowDetail(_ state: MacDataRowState, now: Date = Date()) -> SpanDACRowDetail {
     switch state {
+    case .needsPairing: return SpanDACRowDetail(text: "needs pairing  Enter to pair", tone: .warning)
+    case .pairAgain: return SpanDACRowDetail(text: macPairAgainText, tone: .warning)
+    case .pairing(.opening): return SpanDACRowDetail(text: "opening SpanDAC to pair\u{2026}", tone: .active)
+    case .pairing(.waitingForAllow(let code, let deadline)):
+        return SpanDACRowDetail(text: "Click Allow in SpanDAC on this Mac  code \(code)  "
+                                    + "\(minutesSecondsLeft(until: deadline, now: now)) left",
+                                tone: .active)
+    case .pairingFailed(let failure): return SpanDACRowDetail(text: failure.macPairRowText, tone: .warning)
     case .checking: return SpanDACRowDetail(text: "checking\u{2026}", tone: .neutral)
     case .notInstalled: return SpanDACRowDetail(text: MacSpanDACStartOutcome.notInstalled.sentence, tone: .warning)
     case .ready: return SpanDACRowDetail(text: "ready  Enter to switch MusicTUI to SpanDAC", tone: .ready)
