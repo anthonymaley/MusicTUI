@@ -192,9 +192,9 @@ final class MacSpanDACPairingTests: XCTestCase {
         XCTAssertEqual(text(.pairAgain), "SpanDAC on this Mac no longer knows MusicTUI  Enter to pair again")
         XCTAssertEqual(text(.pairing(.opening)), "opening SpanDAC to pair\u{2026}")
         XCTAssertEqual(text(.pairing(.waitingForAllow(code: "123 456", deadline: now.addingTimeInterval(120)))),
-                       "Click Allow in SpanDAC on this Mac  code 123 456  2:00 left")
+                       "Click Allow in SpanDAC on this Mac  2:00 left")
         XCTAssertEqual(text(.pairing(.waitingForAllow(code: "123 456", deadline: now.addingTimeInterval(65)))),
-                       "Click Allow in SpanDAC on this Mac  code 123 456  1:05 left")
+                       "Click Allow in SpanDAC on this Mac  1:05 left")
         XCTAssertEqual(text(.pairingFailed(.busy)), "pairing with something else  Enter to try again")
         XCTAssertEqual(text(.pairingFailed(.windowClosed)), "not ready to pair  Enter to try again")
         XCTAssertEqual(text(.pairingFailed(.tooMany)), "asked MusicTUI to wait  try again shortly")
@@ -588,8 +588,9 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
         XCTAssertEqual(r.driver.begun.count, 1)
 
         (try XCTUnwrap(r.driver.last)).events(.code("123 456", sourceName: "SpanDAC"))
-        XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("Click Allow in SpanDAC on this Mac  code 123 456") },
+        XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("Click Allow in SpanDAC on this Mac  ") },
                       macRow(r.scene))
+        XCTAssertFalse(macRow(r.scene).contains("123 456"), "the Mac row shows no code: \(macRow(r.scene))")
         XCTAssertEqual(r.scene.footerHint, "Esc Cancel pairing")
 
         XCTAssertNil((try XCTUnwrap(r.driver.last)).save(SpanDACPairResult(sourceID: sourceID, sourceName: "SpanDAC",
@@ -751,8 +752,9 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
         XCTAssertEqual(r.scene.handle(.enter), .redraw)
         XCTAssertTrue(wait { r.driver.begun.count == 1 })
         (try XCTUnwrap(r.driver.last)).events(.code("654 321", sourceName: "SpanDAC"))
-        XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("Click Allow in SpanDAC on this Mac  code 654 321") },
+        XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("Click Allow in SpanDAC on this Mac  ") },
                       macRow(r.scene))
+        XCTAssertFalse(macRow(r.scene).contains("654 321"), "the Mac row shows no code: \(macRow(r.scene))")
         XCTAssertEqual(r.scene.handle(.escape), .redraw)
         XCTAssertTrue(tick(r) { self.macRow(r.scene).contains("not paired  Enter to pair") }, macRow(r.scene))
     }

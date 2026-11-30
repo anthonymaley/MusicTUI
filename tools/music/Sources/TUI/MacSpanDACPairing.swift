@@ -6,9 +6,9 @@
 // SpanDAC opens its pairing gate only while it is the active app; then the
 // pairing port 47322 is polled for up to five seconds, and the session runs
 // over `SpanDACNetworkPairing(fixedHost: "127.0.0.1")`. SpanDAC's window shows
-// the code and Allow / Don't allow; MusicTUI answers its own side at once,
-// exactly as the network flow does, and the row says "Click Allow in SpanDAC
-// on this Mac  code NNN NNN  m:ss left" until the person does.
+// Allow / Don't allow (no code on this Mac, ruling 2026-11-29); MusicTUI
+// answers its own side at once, exactly as the network flow does, and the row
+// says "Click Allow in SpanDAC on this Mac  m:ss left" until the person does.
 //
 // **One Mac pair.** The pair is saved to `mac-paired.json` (never
 // `paired.json`) and REPLACES any earlier Mac pair: the router takes the

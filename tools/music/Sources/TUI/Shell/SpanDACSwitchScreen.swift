@@ -204,8 +204,10 @@ func macDataRowDetail(_ state: MacDataRowState, now: Date = Date()) -> SpanDACRo
     case .pairAgain: return SpanDACRowDetail(text: macPairAgainText, tone: .warning)
     case .pairDamaged: return SpanDACRowDetail(text: macPairDamagedText, tone: .warning)
     case .pairing(.opening): return SpanDACRowDetail(text: "opening SpanDAC to pair\u{2026}", tone: .active)
-    case .pairing(.waitingForAllow(let code, let deadline)):
-        return SpanDACRowDetail(text: "Click Allow in SpanDAC on this Mac  code \(code)  "
+    case .pairing(.waitingForAllow(_, let deadline)):
+        // No code: SpanDAC's Allow sheet on this Mac does not show one
+        // (ruling 2026-11-29). The code still exists in the exchange.
+        return SpanDACRowDetail(text: "Click Allow in SpanDAC on this Mac  "
                                     + "\(minutesSecondsLeft(until: deadline, now: now)) left",
                                 tone: .active)
     case .pairingFailed(let failure): return SpanDACRowDetail(text: failure.macPairRowText, tone: .warning)
