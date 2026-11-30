@@ -151,9 +151,12 @@ func macSpanDACDamagedPair(_ readiness: SourceReadiness) -> Bool {
 
 /// Whether the last Mac status came back over the control socket: anything
 /// but no answer. Only meaningful beside an offer, which already requires no
-/// Mac pair and the socket file (so the router used the socket).
+/// Mac pair and the socket file (so the router used the socket). "Needs
+/// pairing" is the router's own answer, never the socket's: a dead socket file
+/// beside a listening loopback port reads that way, and then Enter pairs, so
+/// `p Pair` is not drawn beside it.
 func macSocketAnswered(_ readiness: SourceReadiness) -> Bool {
-    readiness != .checking && readiness != .notRunning
+    readiness != .checking && readiness != .notRunning && !macSpanDACNeedsPairing(readiness)
         && readiness != SourceReadiness.from(SourceAppError.timedOut)
 }
 

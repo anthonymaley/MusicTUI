@@ -18,6 +18,15 @@
 // "needs pairing". Nothing: not running, so the starter's start-and-retry
 // stays as it is.
 //
+// **A dead socket file is not an answer.** With no pair, a socket file that is
+// there but REFUSES the connect (nothing listening: SpanDAC quit and left it)
+// is tried once; on that refusal, and only that one, the paired port is asked,
+// and if it listens the Mac is unpaired (pairing is offered, the request fails
+// "needs pairing"), otherwise "not running". Timeouts, resets, bad replies and
+// permission errors keep their own words, and nothing is ever resent another
+// way. The client never touches the file. With a pair, a refused socket after
+// a refused TLS connect stays "not running".
+//
 // **Fail closed.** A pairs file that cannot be used safely is refused in its
 // own words, with or without a socket: a credential check that failed is
 // never something to route around. The check and the read are one read, and
@@ -177,7 +186,17 @@ struct MacSpanDACLink: MacSpanDACRouting {
         case .unavailable(let why):
             throw SourceAppError.macLink(why)
         case .socket:
-            return try socketExchange(line, timeout)
+            do {
+                return try socketExchange(line, timeout)
+            } catch is SpanDACConnectRefused {
+                // The socket file is there and nobody listens (a SpanDAC that
+                // quit left it). Nothing was sent. With the paired port
+                // listening, this Mac is simply not paired, exactly as when
+                // there is no file; with nothing there, "not running". The
+                // request is never resent another way.
+                if listening() { throw SourceAppError.macLink(.notPaired) }
+                throw SourceAppError.notRunning
+            }
         case .unpaired:
             throw SourceAppError.macLink(.notPaired)
         case .none:
@@ -187,15 +206,25 @@ struct MacSpanDACLink: MacSpanDACRouting {
                 return try tlsExchange(record, endpoint, line, timeout)
             } catch is SpanDACConnectRefused {
                 switch Self.afterTLS(.connectRefused, socketExists: socketThere) {
-                case .socket: return try socketExchange(line, timeout)
+                case .socket: return try fallBackToSocket(line, timeout)
                 case .fail(let error): throw error
                 }
             } catch SourceAppError.link(let failure) {
                 switch Self.afterTLS(.link(failure), socketExists: socketThere) {
-                case .socket: return try socketExchange(line, timeout)
+                case .socket: return try fallBackToSocket(line, timeout)
                 case .fail(let error): throw error
                 }
             }
+        }
+    }
+
+    /// The socket after a refused TLS connect. A pair exists here, so a socket
+    /// that is refused too is "not running" (never "unpaired").
+    private func fallBackToSocket(_ line: String, _ timeout: TimeInterval) throws -> String {
+        do {
+            return try socketExchange(line, timeout)
+        } catch is SpanDACConnectRefused {
+            throw SourceAppError.notRunning
         }
     }
 
@@ -246,7 +275,7 @@ struct MacSpanDACLink: MacSpanDACRouting {
             listening: { tcpAccepts(host: host, port: pairedPort, timeout: probeTimeout) },
             socketExchange: { line, timeout in
                 try SourceAppStationSearch.sendOverUnixPath(SourceAppStationSearch.socketPath, line: line,
-                                                            timeout: timeout)
+                                                            timeout: timeout, reportsRefusedConnect: true)
             })
     }
 

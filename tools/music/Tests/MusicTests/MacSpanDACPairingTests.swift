@@ -728,6 +728,30 @@ final class MacSpanDACPairingOutputTabTests: XCTestCase {
         XCTAssertEqual(r.starter.bringForwardCalls, 0)
     }
 
+    func testADeadSocketWithTheLoopbackListeningOffersEnterNotAParallelP() throws {
+        // The offer says "no pair, socket file there, loopback listening", which a
+        // dead socket file also satisfies; the router then answers "needs pairing"
+        // (not a socket answer), so the row says Enter pairs and `p` is not drawn.
+        let r = rig(data: .declined, offered: { true })
+        XCTAssertTrue(macRow(r.scene).contains("needs pairing  Enter to pair"), macRow(r.scene))
+        put(r.scene, on: .spandacMac)
+        XCTAssertTrue(r.scene.footerHint.contains("Enter Pair"), r.scene.footerHint)
+        XCTAssertFalse(r.scene.footerHint.contains("p Pair"), r.scene.footerHint)
+        XCTAssertEqual(r.scene.handle(.char("p")), .none)
+        usleep(100_000)
+        XCTAssertTrue(r.driver.begun.isEmpty, "p did nothing")
+        XCTAssertEqual(r.scene.handle(.enter), .redraw)
+        XCTAssertTrue(wait { r.driver.begun.count == 1 }, "Enter pairs")
+        XCTAssertEqual(r.starter.ensureCalls, 0, "no second SpanDAC is started")
+    }
+
+    func testANeedsPairingStatusIsNotASocketAnswer() {
+        XCTAssertFalse(macSocketAnswered(.unavailable(SpanDACLinkFailure.notPaired.macSentence)))
+        XCTAssertFalse(macSocketAnswered(.notRunning))
+        XCTAssertTrue(macSocketAnswered(.ready))
+        XCTAssertTrue(macSocketAnswered(.unavailable("plug in your DAC")))
+    }
+
     func testPOnAnyOtherRowDoesNothing() {
         let unpaired = Unpaired()
         unpaired.set(socketReady: true)

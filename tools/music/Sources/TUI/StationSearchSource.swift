@@ -383,7 +383,16 @@ struct SourceAppStationSearch: StationSearching {
 
     /// One request over the Unix socket at `path`, never routed. Only the
     /// router and `send` call it.
-    static func sendOverUnixPath(_ path: String, line: String, timeout: TimeInterval) throws -> String {
+    ///
+    /// `reportsRefusedConnect` is the Mac link's: a connect refused outright
+    /// (ECONNREFUSED: the file is there and nobody listens, which is what a quit
+    /// SpanDAC leaves behind) then throws `SpanDACConnectRefused` instead of
+    /// `.notRunning`, so the router can tell it from every other failure. It is
+    /// only ever thrown at the connect, before any byte of the request is sent.
+    /// ENOENT, EACCES, a timeout and everything after the connect keep their
+    /// words. Off for every other caller.
+    static func sendOverUnixPath(_ path: String, line: String, timeout: TimeInterval,
+                                  reportsRefusedConnect: Bool = false) throws -> String {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let bytes = Array(path.utf8)
@@ -418,6 +427,8 @@ struct SourceAppStationSearch: StationSearching {
         }
         if connected != 0 {
             switch errno {
+            case ECONNREFUSED where reportsRefusedConnect:
+                throw SpanDACConnectRefused()
             case ENOENT, ECONNREFUSED:
                 throw SourceAppError.notRunning
             case EACCES, EPERM:

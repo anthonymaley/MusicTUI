@@ -252,6 +252,136 @@ final class MacSpanDACLinkTests: XCTestCase {
         XCTAssertEqual(calls.listening, 1)
     }
 
+    // MARK: - A dead socket file does not block pairing (live finding 2026-11-29)
+
+    /// A link whose socket exchange throws `error` (what the live closure throws
+    /// when the Unix connect is refused outright).
+    private func linkWithSocketThrowing(_ error: Error, pairs: [SpanDACPairRecord] = [], listening: Bool,
+                                        port: UInt16 = 1, calls: Calls) -> MacSpanDACLink {
+        var link = MacSpanDACLink(
+            loadPairs: { .success(pairs) },
+            socketExists: { true },
+            listening: { calls.listening += 1; return listening },
+            socketExchange: { line, _ in calls.socket.append(line); throw error })
+        link.endpoint = ("127.0.0.1", port)
+        return link
+    }
+
+    func testNoPairARefusedSocketWithTheLoopbackListeningIsUnpairedAndOffersPairing() {
+        let calls = Calls()
+        let error = thrown { try self.linkWithSocketThrowing(SpanDACConnectRefused(), listening: true, calls: calls)
+            .send(line: "x", timeout: 1) }
+        XCTAssertEqual(error, .macLink(.notPaired))
+        XCTAssertEqual(error?.message, "SpanDAC on this Mac needs pairing; press Enter on its row in the Output tab")
+        XCTAssertEqual(calls.socket, ["x"], "the socket is tried once, and the request is never resent another way")
+        XCTAssertEqual(calls.listening, 1)
+        XCTAssertNotEqual(error, .notRunning, "not 'not running', which would start a second SpanDAC")
+    }
+
+    func testNoPairARefusedSocketAndNothingOnTheLoopbackIsStillNotRunning() {
+        let calls = Calls()
+        XCTAssertEqual(thrown { try self.linkWithSocketThrowing(SpanDACConnectRefused(), listening: false, calls: calls)
+            .send(line: "x", timeout: 1) }, .notRunning)
+        XCTAssertEqual(calls.listening, 1)
+    }
+
+    func testNoPairASocketThatAnswersAlwaysWinsAndTheLoopbackIsNotProbed() throws {
+        let calls = Calls()
+        XCTAssertEqual(try link(socketExists: true, listening: true, calls: calls).send(line: "x", timeout: 1),
+                       #"{"ok":true,"via":"socket"}"#)
+        XCTAssertEqual(calls.listening, 0)
+    }
+
+    func testNoPairAnyOtherSocketFailureKeepsItsOwnWordsAndNeverProbesOrResends() {
+        let others: [SourceAppError] = [.timedOut, .socketUnavailable("permission denied"), .unreadable, .notRunning]
+        for failure in others {
+            let calls = Calls()
+            XCTAssertEqual(thrown { try self.linkWithSocketThrowing(failure, listening: true, calls: calls)
+                .send(line: "x", timeout: 1) }, failure, "\(failure)")
+            XCTAssertEqual(calls.socket, ["x"], "\(failure): one attempt")
+            XCTAssertEqual(calls.listening, 0, "\(failure): only an outright refusal asks the loopback port")
+        }
+    }
+
+    func testWithAPairARefusedSocketAfterARefusedConnectStaysNotRunning() throws {
+        let server = try LoopbackPSKServer(identity: identity, key: key, reply: #"{"ok":true}"#)
+        let closedPort = server.port
+        server.stopAndWaitUntilClosed()
+        let calls = Calls()
+        // TLS refused, the socket refused too: today's "not running", whatever the paired port does.
+        XCTAssertEqual(thrown { try self.linkWithSocketThrowing(SpanDACConnectRefused(), pairs: [self.record()],
+                                                                listening: true, port: closedPort, calls: calls)
+            .send(line: "x", timeout: 5) }, .notRunning)
+        XCTAssertEqual(calls.socket, ["x"])
+        XCTAssertEqual(calls.listening, 0, "a pair never turns into 'unpaired'")
+    }
+
+    // MARK: - The socket connect says when it was refused outright
+
+    /// A Unix socket file in a temporary directory with nobody listening: bind,
+    /// then close, which leaves the file behind (what a quit SpanDAC left).
+    private func staleSocket() throws -> String {
+        let dir = NSTemporaryDirectory() + "mlk-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        let path = dir + "/c.sock"
+        let fd = try bindUnix(path)
+        close(fd)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        return path
+    }
+
+    private func bindUnix(_ path: String, listen: Bool = false) throws -> Int32 {
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let bytes = Array(path.utf8)
+        let capacity = MemoryLayout.size(ofValue: addr.sun_path)
+        try XCTUnwrap(bytes.count < capacity ? true : nil)
+        withUnsafeMutablePointer(to: &addr.sun_path) { raw in
+            raw.withMemoryRebound(to: CChar.self, capacity: capacity) { dst in
+                for (i, b) in bytes.enumerated() { dst[i] = CChar(bitPattern: b) }
+                dst[bytes.count] = 0
+            }
+        }
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        XCTAssertEqual(bound, 0)
+        if listen { XCTAssertEqual(Darwin.listen(fd, 4), 0) }
+        return fd
+    }
+
+    func testAStaleSocketFileReportsARefusedConnectOnlyWhenAsked() throws {
+        let path = try staleSocket()
+        XCTAssertThrowsError(try SourceAppStationSearch.sendOverUnixPath(path, line: "x", timeout: 1,
+                                                                         reportsRefusedConnect: true)) {
+            XCTAssertTrue($0 is SpanDACConnectRefused, "\($0)")
+        }
+        // Today's words for every other caller.
+        XCTAssertEqual(thrown { try SourceAppStationSearch.sendOverUnixPath(path, line: "x", timeout: 1) }, .notRunning)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path), "the client never removes the socket file")
+    }
+
+    func testAMissingSocketFileIsNotARefusedConnect() {
+        let path = NSTemporaryDirectory() + "mlk-missing-\(UUID().uuidString.prefix(8)).sock"
+        XCTAssertEqual(thrown { try SourceAppStationSearch.sendOverUnixPath(path, line: "x", timeout: 1,
+                                                                            reportsRefusedConnect: true) }, .notRunning)
+    }
+
+    func testASocketThatAcceptsTheConnectAndNeverAnswersIsATimeoutNotARefusedConnect() throws {
+        let dir = NSTemporaryDirectory() + "mlk-\(UUID().uuidString.prefix(8))"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        let fd = try bindUnix(dir + "/c.sock", listen: true)
+        defer { close(fd) }
+        XCTAssertEqual(thrown { try SourceAppStationSearch.sendOverUnixPath(dir + "/c.sock", line: "x", timeout: 0.3,
+                                                                            reportsRefusedConnect: true) }, .timedOut)
+    }
+
     func testUnusablePairingsAreRefusedInTheirOwnWordsAndTheSocketIsNotUsed() {
         let calls = Calls()
         let why = "SpanDAC pairings are unavailable: its folder /x is not private to you (it must be mode 0700)."
