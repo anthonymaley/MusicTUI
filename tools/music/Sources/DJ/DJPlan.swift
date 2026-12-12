@@ -55,10 +55,10 @@ func djFailedLine(_ text: String) -> String { "The DJ couldn't read that: \(text
 /// Said (and the coordinator's own sentence) when an artist mix would play on the MusicTUI output,
 /// the Mac DAC route included (D3: artist mixes stay iPhone and iPad only).
 let djArtistMixSpanDACOnly =
-    "The DJ plays artist mixes on an iPhone or iPad SpanDAC only. Pick one on the Output tab."
+    "The DJ plays artist mixes on an iPhone or iPad \(companionName) only. Pick one on the Output tab."
 
 /// An artist mix reads Apple's catalogue through SpanDAC.
-let djArtistMixNeedsSpanDACData = "The DJ's artist mixes need SpanDAC data on this Mac."
+let djArtistMixNeedsSpanDACData = "The DJ's artist mixes need \(companionName) data on this Mac."
 
 let djChangedLine = "The output or music source changed since the DJ answered; nothing played. Ask again."
 
@@ -71,7 +71,7 @@ func djNoGenreSongs(genre: String, days: Int) -> String {
 let djLibraryReadTimedOut = "MusicTUI took too long to read your library, so the DJ couldn't use it. Nothing played."
 let djLibraryMisaligned = "MusicTUI's library read didn't line up, so the DJ didn't use it. Nothing played."
 let djNeedsNewerSpanDAC =
-    "The DJ needs a newer SpanDAC to pick genres from your SpanDAC library. Update SpanDAC."
-let djSpanDACLibraryChanged = "SpanDAC's library changed since the DJ chose these songs, so nothing played. Ask again."
+    "The DJ needs a newer \(companionName) to pick genres from your \(companionName) library. Update \(companionName)."
+let djSpanDACLibraryChanged = "\(companionName)'s library changed since the DJ chose these songs, so nothing played. Ask again."
 let djGenreNeedsAliases =
-    "Some of those songs have no identity MusicTUI can play by, so nothing played. Pick SpanDAC on the Output tab."
+    "Some of those songs have no identity MusicTUI can play by, so nothing played. Pick \(companionName) on the Output tab."

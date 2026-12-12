@@ -233,12 +233,12 @@ struct MarkedSetSpanDACRows: Equatable {
 /// A marked item SpanDAC could not read: the whole play fails, naming it, in
 /// SpanDAC's own words.
 func markedSpanDACReadFailedLine(_ name: String, _ detail: String) -> String {
-    "Couldn't read '\(name)' from SpanDAC, so nothing played: \(detail)"
+    "Couldn't read '\(name)' from \(companionName), so nothing played: \(detail)"
 }
 
 /// A marked item SpanDAC holds no playable song for.
 func markedSpanDACEmptyLine(_ name: String) -> String {
-    "'\(name)' has no songs SpanDAC can play, so nothing played."
+    "'\(name)' has no songs \(companionName) can play, so nothing played."
 }
 
 /// A marked set whose reads did not all come from one SpanDAC snapshot (a
@@ -246,7 +246,7 @@ func markedSpanDACEmptyLine(_ name: String) -> String {
 /// refused whole, as the artist play refuses (`listedArtistAlbumRows`), never
 /// played as a queue that mixes two libraries.
 func markedSetSpanDACChangedLine(_ name: String) -> String {
-    "SpanDAC's library changed while '\(name)' was being read, so nothing played. Try again."
+    "\(companionName)'s library changed while '\(name)' was being read, so nothing played. Try again."
 }
 
 /// A marked set read from a SpanDAC whose `slice.libraryAlbums` page names no
@@ -257,13 +257,13 @@ func markedSetSpanDACChangedLine(_ name: String) -> String {
 /// `list_rev` on every playlist page it serves and answers `slice.listRev`, so
 /// either one missing means an older build.
 func markedSetSpanDACUnbracketedLine(_ name: String) -> String {
-    "This SpanDAC build can't confirm '\(name)' was read from one library, so nothing played. Update SpanDAC."
+    "This \(companionName) build can't confirm '\(name)' was read from one library, so nothing played. Update \(companionName)."
 }
 
 /// A marked set whose `slice.queue` request would not fit the 64 KiB request
 /// frame (`SourceAppControl.maximumRequestBytes`): refused whole, never cut short.
 func markedSetTooLargeForSpanDACLine(_ songs: Int) -> String {
-    "\(groupedCount(songs)) songs are more than SpanDAC can take in one queue, so nothing played. "
+    "\(groupedCount(songs)) songs are more than \(companionName) can take in one queue, so nothing played. "
         + "Mark fewer albums or playlists."
 }
 
@@ -648,7 +648,7 @@ private func playMarkedSetFromSpanDAC(_ items: [MarkedItem], shuffle: Bool, stam
         status.post(line, untilStateChange: skippedUnavailable > 0 || read.skippedVideos > 0
                         || read.skippedNotInLibrary > 0 || repeatedSongs > 0)
     } catch let error as MusicProviderError {
-        throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on SpanDAC.")
+        throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionName).")
     } catch let error as SourceAppError {
         throw ActionError(message: error.message)
     }

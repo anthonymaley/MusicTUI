@@ -101,7 +101,7 @@ struct DJSpanDACGenreClient: DJSpanDACGenreSource {
     // MARK: the reply
 
     private static func bad(_ what: String, of op: String = djGenreUnheardOp) -> DJGenreSourceError {
-        .failed("SpanDAC's \(op == djGenreUnheardOp ? "genre" : "library check") reply \(what)")
+        .failed("\(companionName)'s \(op == djGenreUnheardOp ? "genre" : "library check") reply \(what)")
     }
 
     private static func int(_ value: Any?) -> Int? {

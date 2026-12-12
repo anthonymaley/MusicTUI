@@ -60,7 +60,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: PlaylistAppleScriptSpy())
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} SpanDAC library (58)")
+            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionName) library (58)")
         }, "the header never showed the visible count of 58")
     }
 
@@ -76,7 +76,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: PlaylistAppleScriptSpy())
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} SpanDAC library (2)")
+            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionName) library (2)")
         }, "the header counted a temp container")
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertFalse(out.contains("__album__"), "a temp container was rendered: \(out)")
@@ -167,7 +167,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
                                    warmUpSleep: { _ in })
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("SpanDAC is still preparing your library - press r to retry")
+            s.render(frame: frame, snapshot: idle).contains("\(companionName) is still preparing your library - press r to retry")
         }, "it never gave up visibly")
     }
 
@@ -200,7 +200,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: spy)
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("This SpanDAC build can't list your playlists \u{2014} update SpanDAC")
+            s.render(frame: frame, snapshot: idle).contains("This \(companionName) build can't list your playlists \u{2014} update \(companionName)")
         })
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertFalse(out.contains("Top 25"), "a Music.app row appeared after an older-SpanDAC refusal")

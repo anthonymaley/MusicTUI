@@ -190,8 +190,8 @@ final class PlaySyncWorkerTests: XCTestCase {
         one.unidentified = 1
         var many = FakeRunner.quiet
         many.unidentified = 3
-        for (result, sentence) in [(one, "1 play SpanDAC couldn't identify was not counted"),
-                                   (many, "3 plays SpanDAC couldn't identify were not counted")] {
+        for (result, sentence) in [(one, "1 play \(companionName) couldn't identify was not counted"),
+                                   (many, "3 plays \(companionName) couldn't identify were not counted")] {
             let log = PostLog()
             makeWorker(bridge: true, runner: FakeRunner(result: result), log: log).tickOnce()
             XCTAssertEqual(log.items, [Posted(text: sentence, error: false, ttl: 6)])
@@ -233,7 +233,7 @@ final class PlaySyncWorkerTests: XCTestCase {
 
         for (name, result) in [("no-op", noop), ("lock busy", busy), ("unreadable", unreadable),
                                ("too new", tooNew), ("unsafe", unsafe), ("Music.app quit", musicQuit),
-                               ("SpanDAC not running", bridgeDown), ("SpanDAC too old", bridgeOld),
+                               ("\(companionName) not running", bridgeDown), ("\(companionName) too old", bridgeOld),
                                ("fetch failed", fetchFailed)] {
             let runner = FakeRunner(result: result)
             let log = PostLog()

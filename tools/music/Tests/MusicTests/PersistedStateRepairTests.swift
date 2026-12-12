@@ -119,7 +119,7 @@ final class PersistedStateRepairTests: XCTestCase {
 
     func testBlockedStateRefusesSoundWithTheFinishSwitchingSentence() {
         XCTAssertEqual(finishSwitchingToSpanDAC,
-                       "MusicTUI hasn't finished switching to SpanDAC. Open Output to finish, or stop using SpanDAC there.")
+                       "MusicTUI hasn't finished switching to \(companionName). Open Output to finish, or stop using \(companionName) there.")
         for fixture in fixtures() {
             for surface in InvocationSurface.allCases {
                 let c = Rig(modeJSON: fixture.modeJSON, dataJSON: fixture.dataJSON).coordinator(surface)

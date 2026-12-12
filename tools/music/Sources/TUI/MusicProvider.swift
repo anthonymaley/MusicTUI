@@ -271,25 +271,25 @@ protocol MusicDataProvider: DiscoverProviding, StationProviding, CataloguePlayin
 /// these reports the same "update SpanDAC" a contract mismatch would.
 extension MusicDataProvider {
     func libraryAlbums(cursor: String?, limit: Int) throws -> MusicPage {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list your albums — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list your albums — update \(companionName)")
     }
     func libraryArtists(cursor: String?, limit: Int) throws -> MusicPage {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list your artists — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list your artists — update \(companionName)")
     }
     func albumTracks(albumID: String) throws -> MusicList {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list an album's tracks — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list an album's tracks — update \(companionName)")
     }
     func artistAlbums(artistID: String) throws -> MusicList {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list an artist's albums — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list an artist's albums — update \(companionName)")
     }
     func artistSongs(artistID: String) throws -> MusicList {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't play an artist — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't play an artist — update \(companionName)")
     }
     func libraryPlaylists(cursor: String?, limit: Int) throws -> MusicPage {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list your playlists — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list your playlists — update \(companionName)")
     }
     func playlistTracks(playlistID: String, cursor: String?, limit: Int) throws -> MusicPage {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list a playlist's tracks — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list a playlist's tracks — update \(companionName)")
     }
     /// F4/C4: a provider written before `for_queue` existed (every fake in
     /// `BridgeLibraryPlaySceneTests`/`BridgePlaylistsPlaySceneTests` predating
@@ -366,13 +366,13 @@ extension MusicDataProvider {
     var catalogueAvailable: Bool { true }
 
     func discoverRails(limit: Int) throws -> [DiscoverRail] {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't show Discover — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't show Discover — update \(companionName)")
     }
     func containerTracks(for item: DiscoverItem) throws -> [DiscoverItem] {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't list a Discover item's tracks — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't list a Discover item's tracks — update \(companionName)")
     }
     func searchStations(term: String, limit: Int) throws -> [Station] {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't search stations — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't search stations — update \(companionName)")
     }
     func liveStations() throws -> [Station] {
         throw MusicProviderError.notImplemented(BridgeMusicProvider.unsupportedSentence(forWireOp: "slice.liveStations"))
@@ -385,10 +385,10 @@ extension MusicDataProvider {
         throw MusicProviderError.notImplemented(BridgeMusicProvider.unsupportedSentence(forWireOp: "slice.station"))
     }
     func playStation(id: String, name: String, url: String?) throws {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't play a station — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't play a station — update \(companionName)")
     }
     func playCatalogue(ids: [String]) throws -> Int {
-        throw MusicProviderError.notImplemented("This SpanDAC build can't play catalogue songs — update SpanDAC")
+        throw MusicProviderError.notImplemented("This \(companionName) build can't play catalogue songs — update \(companionName)")
     }
     func searchCatalogue(term: String, limit: Int) throws -> [CatalogueRecord] {
         throw MusicProviderError.notImplemented(BridgeMusicProvider.unsupportedSentence(forWireOp: "slice.search"))
@@ -501,7 +501,7 @@ enum LibraryWarmUp {
     /// What a list, or a play, says when it has run out of patience. Distinct
     /// from the "still going" line, because a person needs to know it has
     /// STOPPED.
-    static let gaveUp = "SpanDAC is still preparing your library"
+    static let gaveUp = "\(companionName) is still preparing your library"
 }
 
 /// How a list asks again when SpanDAC answered from a snapshot it was still
@@ -694,7 +694,7 @@ func bridgeQueueRows(_ rows: [MusicRow], shuffle: Bool, startAt: Int) -> [MusicR
 /// `PlaylistsScene`), so the plural rule is written once.
 func bridgeUnavailableSongsNotice(_ n: Int) -> String {
     guard n > 0 else { return "" }
-    return n == 1 ? "1 song isn't available to SpanDAC." : "\(n) songs aren't available to SpanDAC."
+    return n == 1 ? "1 song isn't available to \(companionName)." : "\(n) songs aren't available to \(companionName)."
 }
 
 /// The lead of a SpanDAC play footer when the output left entries out (Anthony,

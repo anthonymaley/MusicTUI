@@ -387,14 +387,14 @@ enum SpanDACPairFailure: Equatable {
     /// The status-line sentence (section 4.3).
     var sentence: String {
         switch self {
-        case .windowClosed: return "SpanDAC is not ready to pair; open it on the device."
-        case .busy: return "SpanDAC is pairing with another Mac; try again in a moment."
-        case .tooMany: return "SpanDAC asked this Mac to wait before pairing again."
-        case .version: return "SpanDAC uses a different pairing version; update MusicTUI or SpanDAC."
-        case .codesDiffer: return "Codes differ; nothing was paired. Try again from SpanDAC."
-        case .timedOut: return "Pairing timed out; nothing was paired. Try again from SpanDAC."
+        case .windowClosed: return "\(companionName) is not ready to pair; open it on the device."
+        case .busy: return "\(companionName) is pairing with another Mac; try again in a moment."
+        case .tooMany: return "\(companionName) asked this Mac to wait before pairing again."
+        case .version: return "\(companionName) uses a different pairing version; update MusicTUI or \(companionName)."
+        case .codesDiffer: return "Codes differ; nothing was paired. Try again from \(companionName)."
+        case .timedOut: return "Pairing timed out; nothing was paired. Try again from \(companionName)."
         case .broken(let why): return "Pairing failed (\(why)); nothing was paired."
-        case .disconnected: return "SpanDAC closed the pairing connection; nothing was paired."
+        case .disconnected: return "\(companionName) closed the pairing connection; nothing was paired."
         case .notSaved(let why): return "Couldn't save the pairing on this Mac (\(why)); nothing was paired."
         case .cancelled: return "Pairing cancelled; nothing was paired."
         }
@@ -518,7 +518,7 @@ struct SpanDACPairingController {
             }
             guard let peer = SpanDACPair.publicKey(x963: pkS),
                   var z = try? SpanDACPair.sharedSecret(privateKey, peer) else {
-                return fail(.broken("SpanDAC's key is not usable"), abort: SpanDACPairMessage.Reason.format)
+                return fail(.broken("\(companionName)'s key is not usable"), abort: SpanDACPairMessage.Reason.format)
             }
             transcript = SpanDACPair.transcript(cid: controllerID, sid: sourceID, cname: controllerName,
                                                 sname: sourceName, pkC: publicKey, pkS: pkS, nC: nonce, nS: nS)
@@ -601,7 +601,7 @@ struct SpanDACPairingController {
              SpanDACPairMessage.Reason.confirm: return .codesDiffer
         case SpanDACPairMessage.Reason.timeout: return .timedOut
         case SpanDACPairMessage.Reason.tooMany: return .tooMany
-        default: return .broken("SpanDAC aborted: \(reason)")
+        default: return .broken("\(companionName) aborted: \(reason)")
         }
     }
 }

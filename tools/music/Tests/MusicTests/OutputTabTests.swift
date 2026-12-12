@@ -14,7 +14,7 @@ final class OutputTabTests: XCTestCase {
         let rows = outputDisplayRows(speakerCount: 2, mode: .musicApp, sourceReady: .ready)
         XCTAssertEqual(rows.first, .modeHeader)
         XCTAssertEqual(rows[1], .mode(.musicApp))
-        XCTAssertFalse(rows.contains(.mode(.source)), "SpanDAC on this Mac is no longer an output row")
+        XCTAssertFalse(rows.contains(.mode(.source)), "\(companionName) on this Mac is no longer an output row")
         XCTAssertTrue(rows.contains(.catalogHeader))
         XCTAssertEqual(rows.last, .speaker(1))
     }
@@ -52,10 +52,10 @@ final class OutputTabTests: XCTestCase {
         XCTAssertTrue(SourceReadiness.ready.canSelect)
         XCTAssertEqual(SourceReadiness.ready.label, "ready")
 
-        let reasons = ["SpanDAC is not running",
-                       "SpanDAC was denied Apple Music access",
+        let reasons = ["\(companionName) is not running",
+                       "\(companionName) was denied Apple Music access",
                        "Apple Music access is restricted on this Mac",
-                       "SpanDAC speaks a different version (2); update one of them"]
+                       "\(companionName) speaks a different version (2); update one of them"]
         for reason in reasons {
             let state = SourceReadiness.unavailable(reason)
             XCTAssertFalse(state.canSelect, "\(reason) must not be selectable")
@@ -189,8 +189,8 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
     private func modeOnDisk() -> PlaybackMode { PlaybackModeStore(path: dir + "/mode.json").mode() }
 
     private let agreed = [
-        "SPANDAC IS SET UP ON THIS MAC",
-        "Switch MusicTUI to SpanDAC?",
+        "MUSICTUI COMPANION IS SET UP ON THIS MAC",
+        "Switch MusicTUI to \(companionName)?",
         "+ Search, Discover and Radio come straight from Apple Music. No developer key.",
         "+ Lossless to your DAC, on this Mac, your iPhone or iPad, when you pick one in Output.",
         "= Your library and new music still play on MusicTUI and your speakers.",
@@ -210,20 +210,21 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
 
         let wide = lines(s)
         let text = wide.joined(separator: "\n")
-        XCTAssertTrue(wide.contains { $0.contains("SPANDAC  not set up on this Mac") }, text)
+        XCTAssertTrue(wide.contains { $0.contains("MUSICTUI COMPANION  not set up on this Mac") }, text)
         XCTAssertTrue(text.contains("Lossless to your DAC, and Apple Music without a developer key."), text)
-        XCTAssertTrue(text.contains("Install SpanDAC on this Mac to start. Your iPhone and iPad work with it once it's set up."), text)
-        XCTAssertTrue(text.contains("iPhone  seen on your network \u{00B7} needs SpanDAC on this Mac first"), text)
-        XCTAssertTrue(text.contains("Studio iPad  seen on your network \u{00B7} needs SpanDAC on this Mac first"), text)
+        // The longer name wraps this sentence onto two lines at 100 columns, so read it as prose.
+        XCTAssertTrue(prose(s, width: 100).contains("Install \(companionName) on this Mac to start. Your iPhone and iPad work with it once it's set up."), text)
+        XCTAssertTrue(text.contains("iPhone  seen on your network \u{00B7} needs \(companionName) on this Mac first"), text)
+        XCTAssertTrue(text.contains("Studio iPad  seen on your network \u{00B7} needs \(companionName) on this Mac first"), text)
         XCTAssertTrue(text.contains("\u{254C}"), "the box is dashed: \(text)")
-        XCTAssertFalse(text.contains("Studio Mac"), "no row for a SpanDAC that is not here")
-        XCTAssertFalse(text.contains("Stop using SpanDAC"), "nothing to stop: data is MusicTUI's own")
+        XCTAssertFalse(text.contains("Studio Mac"), "no row for a \(companionName) that is not here")
+        XCTAssertFalse(text.contains("Stop using \(companionName)"), "nothing to stop: data is MusicTUI's own")
 
         let narrow = prose(s, width: 60)
-        for sentence in ["SPANDAC not set up on this Mac",
+        for sentence in ["MUSICTUI COMPANION not set up on this Mac",
                          "Lossless to your DAC, and Apple Music without a developer key.",
-                         "Install SpanDAC on this Mac to start. Your iPhone and iPad work with it once it's set up.",
-                         "iPhone seen on your network \u{00B7} needs SpanDAC on this Mac first"] {
+                         "Install \(companionName) on this Mac to start. Your iPhone and iPad work with it once it's set up.",
+                         "iPhone seen on your network \u{00B7} needs \(companionName) on this Mac first"] {
             XCTAssertTrue(narrow.contains(sentence), "60 columns: \(sentence)\n\(narrow)")
         }
 
@@ -248,7 +249,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         let s = scene(data: .declined, answer: MacAnswer(ready), outputs: outputs, status: status)
         let text = lines(s).joined(separator: "\n")
         for name in ["iPhone", "Studio iPad", "Kitchen iPad"] {
-            XCTAssertTrue(lines(s).contains { $0.contains(name) && $0.contains("needs SpanDAC on this Mac first") },
+            XCTAssertTrue(lines(s).contains { $0.contains(name) && $0.contains("needs \(companionName) on this Mac first") },
                           "\(name)\n\(text)")
         }
         XCTAssertFalse(s.displayRowsForTest.contains { if case .spandac = $0 { return true }; return false },
@@ -273,7 +274,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         let answer = MacAnswer(notRunning)
         let clock = Clock()
         let s = scene(data: .none, answer: answer, clock: clock)
-        XCTAssertFalse(s.isShowingSwitchScreen, "not before SpanDAC on this Mac reads ready")
+        XCTAssertFalse(s.isShowingSwitchScreen, "not before \(companionName) on this Mac reads ready")
         XCTAssertNil(bytes("data.json"))
 
         answer.set(ready)
@@ -321,12 +322,12 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         let s = scene(data: .none, answer: MacAnswer(disconnected))
         XCTAssertTrue(tick(s) { s.isShowingSwitchScreen }, "the Mac reads ready for data")
         XCTAssertEqual(s.bridgeReadinessForTest,
-                       .unavailable("SpanDAC lost its connection to Apple Music's player. Relaunch SpanDAC to play again."),
+                       .unavailable("\(companionName) lost its connection to Apple Music's player. Relaunch \(companionName) to play again."),
                        "the Output side still reads not ready")
         let finished = watchData(s)
         XCTAssertEqual(s.handle(.enter), .redraw)
         XCTAssertTrue(wait { finished.count == 1 })
-        XCTAssertEqual(data().0, .spandacMac, "data switched to SpanDAC")
+        XCTAssertEqual(data().0, .spandacMac, "data switched to \(companionName)")
     }
 
     func testEscDeclinesAndEnterOnTheMacRowAsksAgain() {
@@ -339,10 +340,10 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertEqual(data().1, .declined)
         XCTAssertEqual(s.routingForTest.dataEpoch, 0, "Not now switches nothing")
 
-        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("ready  Enter to switch MusicTUI to SpanDAC") },
+        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("ready  Enter to switch MusicTUI to \(companionName)") },
                       lines(s).joined(separator: "\n"))
         put(s, on: .spandacMac)
-        XCTAssertTrue(s.footerHint.contains("Enter Switch to SpanDAC"), s.footerHint)
+        XCTAssertTrue(s.footerHint.contains("Enter Switch to \(companionName)"), s.footerHint)
         XCTAssertEqual(s.handle(.enter), .redraw)
         XCTAssertTrue(s.isShowingSwitchScreen, "Enter on the Mac row asks again")
         _ = s.handle(.escape)
@@ -366,7 +367,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertEqual(s.routingForTest.mode, .musicApp)
         XCTAssertEqual(s.routingForTest.dataEpoch, 1)
         XCTAssertEqual(s.routingForTest.epoch, 0)
-        XCTAssertEqual(status.current()?.text, "MusicTUI now gets its music data from SpanDAC.")
+        XCTAssertEqual(status.current()?.text, "MusicTUI now gets its music data from \(companionName).")
         // From here the Mac row is an output again, as before.
         put(s, on: .spandacMac)
         XCTAssertTrue(s.footerHint.contains("Enter Play here"), s.footerHint)
@@ -393,9 +394,9 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                                            options: .regularExpression)
                      .trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        XCTAssertEqual(words, agreed + ["Enter  Switch to SpanDAC       Esc  Not now"],
+        XCTAssertEqual(words, agreed + ["Enter  Switch to \(companionName)       Esc  Not now"],
                        lines(s).joined(separator: "\n"))
-        XCTAssertEqual(s.footerHint, "Enter Switch to SpanDAC   Esc Not now")
+        XCTAssertEqual(s.footerHint, "Enter Switch to \(companionName)   Esc Not now")
         for width in [60, 40] {
             let text = prose(s, width: width)
             for sentence in agreed { XCTAssertTrue(text.contains(sentence), "\(width): \(sentence)\n\(text)") }
@@ -418,12 +419,12 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                 return XCTFail("no box at \(width):\n" + all.joined(separator: "\n"))
             }
             let inside = all[top...bottom].joined(separator: "\n")
-            XCTAssertTrue(inside.contains("Enter  Switch to SpanDAC"), "\(width):\n\(inside)")
+            XCTAssertTrue(inside.contains("Enter  Switch to \(companionName)"), "\(width):\n\(inside)")
             XCTAssertTrue(inside.contains("Esc  Not now"), "\(width):\n\(inside)")
         }
         // Narrow terminals draw no box; the keys still sit with the question.
         let narrow = lines(s, width: 40).joined(separator: "\n")
-        XCTAssertTrue(narrow.contains("Enter  Switch to SpanDAC"), narrow)
+        XCTAssertTrue(narrow.contains("Enter  Switch to \(companionName)"), narrow)
         XCTAssertTrue(narrow.contains("Esc  Not now"), narrow)
     }
 
@@ -461,7 +462,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
     func testNeedsAccessEnterBringsSpanDACForward() {
         let starter = FakeMacStarter(installed: true)
         let s = scene(data: .none, answer: MacAnswer(notAuthorized), starter: starter)
-        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("needs Apple Music access  Enter to open SpanDAC") },
+        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("needs Apple Music access  Enter to open \(companionName)") },
                       lines(s).joined(separator: "\n"))
         XCTAssertFalse(s.isShowingSwitchScreen)
         put(s, on: .spandacMac)
@@ -496,7 +497,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                     }
                     let label = "\(name), installed \(installed), \(data)"
                     XCTAssertEqual(starter.anyCalls, 0, label)
-                    XCTAssertEqual(dataClients.count, 0, "open data never builds a SpanDAC data client: \(label)")
+                    XCTAssertEqual(dataClients.count, 0, "open data never builds a \(companionName) data client: \(label)")
                 }
             }
         }
@@ -512,8 +513,8 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                        [.spandacMac, .spandac(phone), .stopUsingSpanDAC, .speaker(0)])
         let shown = lines(s)
         guard let phoneLine = shown.firstIndex(where: { $0.contains("iPhone") }),
-              let stop = shown.firstIndex(where: { $0.contains("Stop using SpanDAC for music data") }),
-              let header = shown.firstIndex(where: { $0.contains("MUSICTUI") }) else {
+              let stop = shown.firstIndex(where: { $0.contains("Stop using \(companionName) for music data") }),
+              let header = shown.firstIndex(where: { $0.contains("MUSICTUI") && !$0.contains("MUSICTUI COMPANION") }) else {
             return XCTFail(shown.joined(separator: "\n"))
         }
         XCTAssertLessThan(phoneLine, stop)
@@ -534,12 +535,12 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
             XCTAssertTrue(tick(s) { s.displayRowsForTest.first == .stopUsingSpanDAC }, "\(label): \(s.displayRowsForTest)")
             let raw = s.render(frame: shellLayout(width: 100, height: 30), snapshot: outputTabSnapshot())
             let shown = screenText(raw, width: 100, height: 30)
-            guard let stop = shown.firstIndex(where: { $0.contains("Stop using SpanDAC for music data") }),
-                  let header = shown.firstIndex(where: { $0.contains("SPANDAC") && !$0.contains("Stop using") }) else {
+            guard let stop = shown.firstIndex(where: { $0.contains("Stop using \(companionName) for music data") }),
+                  let header = shown.firstIndex(where: { $0.contains("MUSICTUI COMPANION") && !$0.contains("Stop using") }) else {
                 return XCTFail("\(label)\n" + shown.joined(separator: "\n"))
             }
             XCTAssertLessThan(stop, header, "\(label): at the top of the tab")
-            XCTAssertTrue(raw.contains("\(ANSICode.amber)Stop using SpanDAC for music data"), "\(label): drawn amber")
+            XCTAssertTrue(raw.contains("\(ANSICode.amber)Stop using \(companionName) for music data"), "\(label): drawn amber")
         }
         var n = 0
         func sub() -> String {
@@ -569,7 +570,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         let finished = watchData(s)
         put(s, on: .stopUsingSpanDAC)
         XCTAssertEqual(s.handle(.enter), .redraw)
-        let question = "Stop using SpanDAC for music data? MusicTUI goes back to its own library and search.  y Yes  n No"
+        let question = "Stop using \(companionName) for music data? MusicTUI goes back to its own library and search.  y Yes  n No"
         XCTAssertTrue(prose(s, width: 100).contains(question.replacingOccurrences(of: "  ", with: " ")),
                       lines(s).joined(separator: "\n"))
         XCTAssertEqual(s.footerHint, "y Yes  n No")
@@ -588,7 +589,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertTrue(wait { finished.count == 1 })
         XCTAssertEqual(data().0, .open)
         XCTAssertEqual(data().1, .declined)
-        XCTAssertEqual(modeOnDisk(), .musicApp, "the SpanDAC output was left first")
+        XCTAssertEqual(modeOnDisk(), .musicApp, "the \(companionName) output was left first")
         XCTAssertEqual(s.routingForTest.dataEpoch, 1)
         XCTAssertEqual(s.routingForTest.epoch, 1)
         XCTAssertEqual(status.current()?.text, "MusicTUI is using its own music data again.")
@@ -643,7 +644,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertEqual(PlaybackModeStore(path: other + "/mode.json").mode(), .source, "never left unconfirmed")
         XCTAssertEqual(running.routingForTest.selection, .outputBlocked(stored: .source))
         XCTAssertTrue(tick(running) {
-            self.lines(running).contains { $0.contains("Couldn't confirm SpanDAC on this Mac paused") }
+            self.lines(running).contains { $0.contains("Couldn't confirm \(companionName) on this Mac paused") }
         }, lines(running).joined(separator: "\n"))
         XCTAssertEqual(running.displayRowsForTest.first, .stopUsingSpanDAC, "still offered, to retry")
     }

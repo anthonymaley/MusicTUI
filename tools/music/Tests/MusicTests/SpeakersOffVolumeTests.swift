@@ -276,7 +276,7 @@ final class SpeakersOffVolumeTests: XCTestCase {
         actions.waitUntilIdle()
         XCTAssertEqual(scripts(), [])
         XCTAssertEqual(volume(s, "Kitchen"), 33)
-        XCTAssertEqual(status.current()?.text, "Volume is MusicTUI only; SpanDAC plays at the Mac's output level.")
+        XCTAssertEqual(status.current()?.text, "Volume is MusicTUI only; \(companionName) plays at the Mac's output level.")
     }
 
     func testArrowsOnAHeldRowStillActOnNothingAndSayNothing() throws {

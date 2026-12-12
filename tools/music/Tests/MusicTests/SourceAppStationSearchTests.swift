@@ -85,7 +85,7 @@ final class SourceAppStationSearchTests: XCTestCase {
         let reply = #"{"ok":false,"op":"slice.searchStations","error":{"kind":"busy","detail":"SpanDAC is handling too many requests at once; try again in a moment."}}"#
         XCTAssertThrowsError(try search(replying: reply).searchStations(term: "x")) { error in
             XCTAssertEqual(error as? SourceAppError, .busy)
-            XCTAssertEqual((error as? SourceAppError)?.message, "SpanDAC is busy; try again in a moment.")
+            XCTAssertEqual((error as? SourceAppError)?.message, "\(companionName) is busy; try again in a moment.")
         }
     }
 
@@ -123,9 +123,9 @@ final class SourceAppStationSearchTests: XCTestCase {
     // MARK: the messages a person actually reads
 
     func testEveryFailureSaysSomethingActionable() {
-        XCTAssertEqual(SourceAppError.notRunning.message, "SpanDAC is not running")
-        XCTAssertEqual(SourceAppError.notAuthorized.message, "SpanDAC has no Apple Music access")
+        XCTAssertEqual(SourceAppError.notRunning.message, "\(companionName) is not running")
+        XCTAssertEqual(SourceAppError.notAuthorized.message, "\(companionName) has no Apple Music access")
         XCTAssertTrue(SourceAppError.refused("boom").message.contains("boom"))
-        XCTAssertEqual(SourceAppError.unreadable.message, "SpanDAC sent an unreadable reply")
+        XCTAssertEqual(SourceAppError.unreadable.message, "\(companionName) sent an unreadable reply")
     }
 }

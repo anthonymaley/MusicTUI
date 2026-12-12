@@ -242,7 +242,7 @@ func notPairableNowText(_ reason: String) -> String {
     switch reason {
     case "busy": return "pairing with another Mac  try again in a moment"
     case "too_many": return "asked this Mac to wait  try again shortly"
-    case "closed": return "not ready to pair  open SpanDAC on it"
+    case "closed": return "not ready to pair  open \(companionName) on it"
     default: return reason
     }
 }
@@ -272,7 +272,7 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
         return SpanDACRowDetail(text: dac.isEmpty ? "ready" : "ready  \(dac)", tone: .ready)
     case .notPaired(let pairable):
         return SpanDACRowDetail(text: pairable ? "not paired  Enter to pair"
-                                               : "not paired  open SpanDAC on it to pair",
+                                               : "not paired  open \(companionName) on it to pair",
                                 tone: .neutral)
     case .notPairableNow(let reason):
         return SpanDACRowDetail(text: notPairableNowText(reason), tone: .warning)
@@ -294,7 +294,7 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
         }
         return SpanDACRowDetail(text: why, tone: .warning)
     case .unreachable(let why):
-        return SpanDACRowDetail(text: isThisMac ? "\(why)  open it on this Mac" : "not seen  open SpanDAC on it",
+        return SpanDACRowDetail(text: isThisMac ? "\(why)  open it on this Mac" : "not seen  open \(companionName) on it",
                                 tone: .warning)
     case .localNetworkBlocked:
         return SpanDACRowDetail(text: SpanDACLinkFailure.localNetworkDenied.note, tone: .warning)
@@ -303,7 +303,7 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
     case .needsMacSpanDAC:
         // Compile-only arm (C-SEED-ROW): a later step owns this row's real
         // wording and behaviour.
-        return SpanDACRowDetail(text: "needs SpanDAC on this Mac first", tone: .warning)
+        return SpanDACRowDetail(text: "needs \(companionName) on this Mac first", tone: .warning)
     }
 }
 
@@ -318,7 +318,7 @@ func playingThroughText(mode: PlaybackMode, activeSpeakers: [String], spandacDev
         let name = musicTUIOutputName
         return (activeSpeakers.isEmpty ? name : name + arrow + activeSpeakers.joined(separator: ", "), nil)
     }
-    var path = "SpanDAC" + arrow + spandacDevice
+    var path = companionName + arrow + spandacDevice
     if state == .ready {
         let dac = spandacOutputDetail(output)
         if !dac.isEmpty { path += arrow + dac }
@@ -385,15 +385,15 @@ final class SpeakersScene: Scene {
                 // Before the switch, Enter on this Mac's row is about music
                 // data: switch, start SpanDAC, or open it for access.
                 switch macDataState {
-                case .ready: return "\(move)   Enter Switch to SpanDAC   \(always)"
-                case .notRunning, .startFailed: return "\(move)   Enter Start SpanDAC   \(always)"
-                case .needsAccess: return "\(move)   Enter Open SpanDAC   \(always)"
+                case .ready: return "\(move)   Enter Switch to \(companionName)   \(always)"
+                case .notRunning, .startFailed: return "\(move)   Enter Start \(companionName)   \(always)"
+                case .needsAccess: return "\(move)   Enter Open \(companionName)   \(always)"
                 default: return "\(move)   \(always)"
                 }
             }
             return "\(move)   Enter Play here   \(always)"
         case .stopUsingSpanDAC?:
-            return "\(move)   Enter Stop using SpanDAC   \(always)"
+            return "\(move)   Enter Stop using \(companionName)   \(always)"
         case .spandac?:
             let forget = currentSpanDACRow?.paired == true ? "   f Forget" : ""
             return "\(move)   Enter Play here\(forget)   \(always)"
@@ -863,7 +863,7 @@ final class SpeakersScene: Scene {
     /// was waiting becomes live).
     private func acceptSpanDACData() {
         let make = makeSourceClient
-        actions.run("SpanDAC") { [weak self] in
+        actions.run(companionName) { [weak self] in
             guard let self else { return }
             defer { self.dataActionFinishedForTest?() }
             let result = try self.routing.acceptSpanDACData(readiness: {
@@ -877,7 +877,7 @@ final class SpeakersScene: Scene {
     /// shows itself again. Nothing switches.
     private func declineSpanDACData() {
         guard routing.ceremony == .neverShown else { return }
-        actions.run("SpanDAC") { [weak self] in
+        actions.run(companionName) { [weak self] in
             guard let self else { return }
             defer { self.dataActionFinishedForTest?() }
             try self.routing.declineSpanDACData()
@@ -893,7 +893,7 @@ final class SpeakersScene: Scene {
     private func stopUsingSpanDAC() {
         let starter = routing.macStarter
         let socketExists = macSocketExists
-        actions.run("SpanDAC") { [weak self] in
+        actions.run(companionName) { [weak self] in
             guard let self else { return }
             defer { self.dataActionFinishedForTest?() }
             let client = self.makeSourceClient()
@@ -1000,7 +1000,7 @@ final class SpeakersScene: Scene {
     }
 
     static func leaveQuestionText(_ q: LeaveQuestion) -> String {
-        "Can't reach \(q.device). It may still be playing. Leave it and use \(q.targetName ?? "SpanDAC")?"
+        "Can't reach \(q.device). It may still be playing. Leave it and use \(q.targetName ?? companionName)?"
     }
 
     private func currentKeyAndActivation() -> (keys: Int, activation: Int) {
@@ -1072,7 +1072,7 @@ final class SpeakersScene: Scene {
         // output actually being left.
         let deviceNames = Dictionary(spandacRows.map { ($0.sourceID, $0.name) }, uniquingKeysWith: { first, _ in first })
         let (keysAtEnter, activationAtEnter) = currentKeyAndActivation()
-        let targetLabel = targetName ?? (target == .musicApp ? musicTUIOutputName : "SpanDAC")
+        let targetLabel = targetName ?? (target == .musicApp ? musicTUIOutputName : companionName)
         actions.run("Output") { [weak self] in
             guard let self else { return }
             // Fires on every exit from this closure — including a thrown
@@ -1085,7 +1085,7 @@ final class SpeakersScene: Scene {
             let leaving = leaveUnreached.map { $0.outgoing == outgoingNow && $0.epoch == epochNow } ?? false
             let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? "that device"
             if let expected = onlyIfEpoch, self.routing.epoch != expected {
-                self.status.post("Paired with \(targetName ?? "SpanDAC"). Press Enter to play there.")
+                self.status.post("Paired with \(targetName ?? companionName). Press Enter to play there.")
                 return
             }
             // Through the injected factory, like the probe. Building a real
@@ -1147,14 +1147,14 @@ final class SpeakersScene: Scene {
                 // cleared; after an unconfirmed leave it was not.
                 if leftUnanswered, let refusal = error as? ActionError,
                    refusal.message.hasPrefix("Couldn't save the playback mode") {
-                    throw ActionError(message: "Couldn't save the playback mode; still using SpanDAC on \(outgoingDevice), which could not be reached.")
+                    throw ActionError(message: "Couldn't save the playback mode; still using \(companionName) on \(outgoingDevice), which could not be reached.")
                 }
                 throw error
             }
             // After an unconfirmed leave the success line carries the reminder.
             let reminder: (String) -> Bool = { newOutput in
                 guard leftUnanswered else { return false }
-                self.status.post("Now using \(newOutput). SpanDAC on \(outgoingDevice) may still be playing.",
+                self.status.post("Now using \(newOutput). \(companionName) on \(outgoingDevice) may still be playing.",
                                  ttl: macSoundNoticeSeconds)
                 return true
             }
@@ -1173,16 +1173,16 @@ final class SpeakersScene: Scene {
                 case .networkSource(let id):
                     self.leaveMacDACRoute()
                     self.spandac?.probe(id)
-                    if !reminder("SpanDAC on \(targetName ?? "the network")") {
-                        self.status.post("Output: SpanDAC · \(targetName ?? "on the network")")
+                    if !reminder("\(companionName) on \(targetName ?? "the network")") {
+                        self.status.post("Output: \(companionName) · \(targetName ?? "on the network")")
                     }
                 case .source:
                     // The selection is committed and the outgoing player is
                     // paused and cleared (inside `switchMode`): only now may
                     // SpanDAC move the Mac's sound output to its DAC.
                     self.makeMacOutputTheDAC(client)
-                    if !reminder("SpanDAC on \(self.macName)") {
-                        self.status.post("Output: SpanDAC · \(self.macName)")
+                    if !reminder("\(companionName) on \(self.macName)") {
+                        self.status.post("Output: \(companionName) · \(self.macName)")
                     }
                 case .musicApp where macDACRoute:
                     self.applyMacDACRoute(client)
@@ -1196,7 +1196,7 @@ final class SpeakersScene: Scene {
                     let notice = macSoundStillOnTheDAC(read.macOutput)
                     if leftUnanswered {
                         // Both facts, the reminder first.
-                        let head = "Now using \(musicTUIOutputName). SpanDAC on \(outgoingDevice) may still be playing."
+                        let head = "Now using \(musicTUIOutputName). \(companionName) on \(outgoingDevice) may still be playing."
                         self.status.post(notice.map { head + " " + $0 } ?? head, ttl: macSoundNoticeSeconds)
                     } else {
                         self.status.post(musicTUIOutputLine(read.macOutput), ttl: notice == nil ? 3 : macSoundNoticeSeconds)
@@ -1240,7 +1240,7 @@ final class SpeakersScene: Scene {
         inboxOutputProblem = .some(problem)
         readinessLock.unlock()
         publishReadiness(fresh.readiness, data: fresh.dataReadiness, output: fresh.output)
-        if let problem { status.post("SpanDAC is selected, but \(problem)") }
+        if let problem { status.post("\(companionName) is selected, but \(problem)") }
     }
 
     /// The Mac row (Mac route, 2026-11-14): the MusicTUI output, played to the
@@ -1556,7 +1556,7 @@ final class SpeakersScene: Scene {
         switch routing.mode {
         case .networkSource(let id):
             if let row = spandacRows.first(where: { $0.sourceID == id }) { return (row.name, row.state, row.output) }
-            return ("SpanDAC", .checking, nil)
+            return (companionName, .checking, nil)
         case .source, .musicApp:
             return (macName, macRowState, macOutput)
         }
@@ -1773,7 +1773,7 @@ final class SpeakersScene: Scene {
         }
         if noMacBox {
             if y <= bottom {
-                let note = truncText(NoMacSpanDACCopy.note, to: max(0, contentW - 9))
+                let note = truncText(NoMacSpanDACCopy.note, to: max(0, contentW - NoMacSpanDACCopy.title.count - 2))
                 out += sectionLine("\(ANSICode.bold)\(ANSICode.cyan)\(NoMacSpanDACCopy.title)\(ANSICode.reset)  \(ANSICode.amber)\(note)\(ANSICode.reset)")
                 y += 1
             }
@@ -1800,7 +1800,7 @@ final class SpeakersScene: Scene {
             }
         } else if y <= bottom {
             let subtitle = "lossless to your DAC \u{00B7} pick one and it plays there"
-            let header = "\(ANSICode.bold)\(ANSICode.cyan)SPANDAC\(ANSICode.reset)  \(ANSICode.dim)\(truncText(subtitle, to: max(0, contentW - 9)))\(ANSICode.reset)"
+            let header = "\(ANSICode.bold)\(ANSICode.cyan)\(NoMacSpanDACCopy.title)\(ANSICode.reset)  \(ANSICode.dim)\(truncText(subtitle, to: max(0, contentW - NoMacSpanDACCopy.title.count - 2)))\(ANSICode.reset)"
             out += sectionLine(header)
             y += 1
         }

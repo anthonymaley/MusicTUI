@@ -254,7 +254,7 @@ final class BridgeSurfaceWireTests: XCTestCase {
             let wire = Wire(#"{"ok":true,"op":"slice.queue","skipped_unavailable":\#(raw)}"#)
             XCTAssertThrowsError(try control(wire).queueReportingSkips(catalogIDs: ["1", "2"]), raw) {
                 XCTAssertEqual($0 as? SourceAppError, .malformedReply(
-                    "SpanDAC's queue reply has a skipped_unavailable that is not a count"), raw)
+                    "\(companionName)'s queue reply has a skipped_unavailable that is not a count"), raw)
             }
         }
     }
@@ -353,7 +353,7 @@ final class BridgeSurfaceWireTests: XCTestCase {
         for read in newReads {
             XCTAssertThrowsError(try read.call(control(Wire(refusal(read.op, kind: "busy"))))) {
                 XCTAssertEqual($0 as? SourceAppError, .busy, read.op)
-                XCTAssertEqual(($0 as? SourceAppError)?.message, "SpanDAC is busy; try again in a moment.")
+                XCTAssertEqual(($0 as? SourceAppError)?.message, "\(companionName) is busy; try again in a moment.")
             }
         }
     }

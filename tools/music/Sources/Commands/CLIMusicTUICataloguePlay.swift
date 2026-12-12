@@ -41,7 +41,7 @@ struct RefusingCLIMusicTUICataloguePlay: CLIMusicTUICataloguePlaying {
 
 /// Said when SpanDAC could not confirm the add (CHOSEN wording).
 func cliSpanDACAddOutcomeUnknown(_ title: String) -> String {
-    "Couldn't confirm SpanDAC added '\(title)' to your library, so nothing was played. "
+    "Couldn't confirm \(companionName) added '\(title)' to your library, so nothing was played. "
         + "Run the same command again to check."
 }
 

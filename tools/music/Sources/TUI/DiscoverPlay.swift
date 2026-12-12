@@ -202,7 +202,7 @@ enum DiscoverPlayOutcome: Equatable {
 
 /// What the person reads when SpanDAC could not confirm it made the
 /// container (CHOSEN wording, score C-ADD).
-let discoverOutcomeUnknownText = "Couldn't confirm SpanDAC made the playlist. Press Enter again to check."
+let discoverOutcomeUnknownText = "Couldn't confirm \(companionName) made the playlist. Press Enter again to check."
 
 func isExpiredToken(_ error: Error) -> Bool {
     guard let authError = error as? AuthError else { return false }

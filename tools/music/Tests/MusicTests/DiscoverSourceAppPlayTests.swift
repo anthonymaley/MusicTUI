@@ -57,7 +57,7 @@ final class DiscoverSourceAppPlayTests: XCTestCase {
         }
         XCTAssertThrowsError(try client.play(catalogID: "1")) { error in
             XCTAssertEqual(error as? SourceAppError, .busy)
-            XCTAssertEqual((error as? SourceAppError)?.message, "SpanDAC is busy; try again in a moment.")
+            XCTAssertEqual((error as? SourceAppError)?.message, "\(companionName) is busy; try again in a moment.")
         }
     }
 

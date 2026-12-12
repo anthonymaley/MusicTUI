@@ -160,7 +160,7 @@ final class SpanDACLibraryRelationsTests: XCTestCase {
 
     func testAnErrorWithoutADetailStillFails() {
         XCTAssertThrowsError(try read(#"{"ok":false}"#)) { error in
-            XCTAssertEqual(error as? SpanDACLibraryOpError, .failed("SpanDAC refused."))
+            XCTAssertEqual(error as? SpanDACLibraryOpError, .failed("\(companionName) refused."))
         }
     }
 

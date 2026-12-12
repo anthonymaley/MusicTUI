@@ -361,7 +361,7 @@ final class DiscoverScene: Scene {
     /// search's same-numbered request (handle/tick thread).
     private var searchSession = 0
 
-    static let searchNeedsSpanDAC = "Search needs SpanDAC on this Mac."
+    static let searchNeedsSpanDAC = "Search needs \(companionName) on this Mac."
     static let searchDataSourceChanged = "Data source changed while searching; search again."
     /// Results per kind (Apple's order), and one artist's albums (one page).
     static let searchLimit = 10
@@ -716,7 +716,7 @@ final class DiscoverScene: Scene {
             try require(!catalogIDs.isEmpty, "'\(title)': no tracks to play.")
             try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: false,
                        musicAppTitle: title,
-                       bridgeToast: "Playing '\(title)' on SpanDAC — \(catalogIDs.count) tracks.",
+                       bridgeToast: "Playing '\(title)' on \(companionName) — \(catalogIDs.count) tracks.",
                        expecting: (epoch: keypressEpoch, dataEpoch: read.dataEpoch),
                        origin: Self.origin(of: read, singleTrack: false),
                        copy: discoverCopyRequest(container: item, rows: tracks, selected: 0)
@@ -793,8 +793,8 @@ final class DiscoverScene: Scene {
             try self.route(.discoverTrackPlay, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: containerTitle,
                        bridgeToast: catalogIDs.count == 1
-                           ? "Playing \(trackName) on SpanDAC."
-                           : "Playing \(trackName) on SpanDAC — \(catalogIDs.count) tracks.",
+                           ? "Playing \(trackName) on \(companionName)."
+                           : "Playing \(trackName) on \(companionName) — \(catalogIDs.count) tracks.",
                        expecting: expecting, origin: origin,
                        track: (title: trackName, artist: trackArtist), copy: copy,
                        albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows)
@@ -1066,7 +1066,7 @@ final class DiscoverScene: Scene {
     /// Said when SpanDAC could not confirm a single track's add (CHOSEN
     /// wording, the container sentence's twin).
     static func addOutcomeUnknown(_ title: String) -> String {
-        "Couldn't confirm SpanDAC added '\(title)'. Press Enter again to check."
+        "Couldn't confirm \(companionName) added '\(title)'. Press Enter again to check."
     }
     static let signInToBrowse = "Sign in to see your Discover feed (music auth setup)."
 

@@ -164,7 +164,7 @@ struct BridgeMusicProvider: MusicDataProvider {
             return SpanDACPlayResult(queue: .none, skippedUnavailable: sent.skippedUnavailable,
                                      skippedNotInLibrary: sent.skippedNotInLibrary,
                                      skippedRepeated: sent.skippedRepeated, queueToken: sent.queueToken,
-                                     statusUnconfirmed: error.errorDescription ?? "SpanDAC's status could not be read")
+                                     statusUnconfirmed: error.errorDescription ?? "\(companionName)'s status could not be read")
         }
         return SpanDACPlayResult(queue: queue, skippedUnavailable: sent.skippedUnavailable,
                                  skippedNotInLibrary: sent.skippedNotInLibrary,
@@ -358,7 +358,7 @@ struct BridgeMusicProvider: MusicDataProvider {
     static func translate(_ error: SourceAppError) -> MusicProviderError {
         switch error {
         case .notAuthorized:
-            return .unavailable("SpanDAC has not been granted Apple Music access")
+            return .unavailable("\(companionName) has not been granted Apple Music access")
         case .warming(let why, let retryAfter):
             // Carried through with its hint intact. Flattening it into
             // `unavailable` would turn "ask again in a second" into "your
@@ -378,7 +378,7 @@ struct BridgeMusicProvider: MusicDataProvider {
             // field is.
             return .unavailable(what)
         case .unreadable:
-            return .unavailable("SpanDAC sent a reply this build cannot read")
+            return .unavailable("\(companionName) sent a reply this build cannot read")
         case .unsupported(let op):
             // D6: an OLDER Bridge that predates this op. Additive, not a
             // contract mismatch — the op name (the wire string `send` carried
@@ -400,41 +400,41 @@ struct BridgeMusicProvider: MusicDataProvider {
     static func unsupportedSentence(forWireOp op: String) -> String {
         switch op {
         case "slice.libraryAlbums":
-            return "This SpanDAC build can't list your albums — update SpanDAC"
+            return "This \(companionName) build can't list your albums — update \(companionName)"
         case "slice.libraryArtists":
-            return "This SpanDAC build can't list your artists — update SpanDAC"
+            return "This \(companionName) build can't list your artists — update \(companionName)"
         case "slice.libraryAlbumTracks":
-            return "This SpanDAC build can't list an album's tracks — update SpanDAC"
+            return "This \(companionName) build can't list an album's tracks — update \(companionName)"
         case "slice.libraryArtistAlbums":
-            return "This SpanDAC build can't list an artist's albums — update SpanDAC"
+            return "This \(companionName) build can't list an artist's albums — update \(companionName)"
         case "slice.libraryArtistSongs":
-            return "This SpanDAC build can't play an artist — update SpanDAC"
+            return "This \(companionName) build can't play an artist — update \(companionName)"
         case "slice.libraryPlaylists":
-            return "This SpanDAC build can't list your playlists — update SpanDAC"
+            return "This \(companionName) build can't list your playlists — update \(companionName)"
         case "slice.libraryPlaylistTracks":
-            return "This SpanDAC build can't list a playlist's tracks — update SpanDAC"
+            return "This \(companionName) build can't list a playlist's tracks — update \(companionName)"
         case "slice.search":
-            return "This SpanDAC build can't search the catalogue — update SpanDAC"
+            return "This \(companionName) build can't search the catalogue — update \(companionName)"
         case "slice.liveStations":
-            return "This SpanDAC build can't list live stations — update SpanDAC"
+            return "This \(companionName) build can't list live stations — update \(companionName)"
         case "slice.personalStations":
-            return "This SpanDAC build can't show your personal station — update SpanDAC"
+            return "This \(companionName) build can't show your personal station — update \(companionName)"
         case "slice.station":
-            return "This SpanDAC build can't look up a station — update SpanDAC"
+            return "This \(companionName) build can't look up a station — update \(companionName)"
         case "slice.recentTracks":
-            return "This SpanDAC build can't show your listening history — update SpanDAC"
+            return "This \(companionName) build can't show your listening history — update \(companionName)"
         case "slice.heavyRotation":
-            return "This SpanDAC build can't show heavy rotation — update SpanDAC"
+            return "This \(companionName) build can't show heavy rotation — update \(companionName)"
         case "slice.playLibrary":
-            return "This SpanDAC build can't play a whole list — update SpanDAC"
+            return "This \(companionName) build can't play a whole list — update \(companionName)"
         case "slice.listRev":
-            return "This SpanDAC build can't read a list's revision — update SpanDAC"
+            return "This \(companionName) build can't read a list's revision — update \(companionName)"
         case "slice.libraryArtwork":
-            return "This SpanDAC build can't send library covers — update SpanDAC"
+            return "This \(companionName) build can't send library covers — update \(companionName)"
         case catalogueArtistAlbumsOp:
-            return "This SpanDAC build can't list an artist's catalogue albums — update SpanDAC"
+            return "This \(companionName) build can't list an artist's catalogue albums — update \(companionName)"
         default:
-            return "SpanDAC doesn't serve that yet — update SpanDAC"
+            return "\(companionName) doesn't serve that yet — update \(companionName)"
         }
     }
 }

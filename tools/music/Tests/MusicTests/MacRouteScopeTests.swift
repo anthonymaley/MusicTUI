@@ -61,7 +61,7 @@ final class MacRouteScopeTests: XCTestCase {
                                                  musicApp: { _ in ran = true },
                                                  source: { _ in XCTFail("source ran") }, unaffected: {})) {
             XCTAssertEqual(($0 as? ActionError)?.message,
-                           "The DJ plays artist mixes on an iPhone or iPad SpanDAC only. Pick one on the Output tab.")
+                           "The DJ plays artist mixes on an iPhone or iPad \(companionName) only. Pick one on the Output tab.")
         }
         XCTAssertFalse(ran)
     }

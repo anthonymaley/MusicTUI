@@ -196,11 +196,11 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         XCTAssertEqual(discoverAlbumPlayingOwnedTail(song: song), "from 'Song Quokka'")
         XCTAssertEqual(discoverAlbumRepeatedSongText(album: album),
                        "'Album Zebra' lists the same song twice, so MusicTUI couldn't tell which one it added; nothing played.")
-        XCTAssertEqual(discoverAlbumTooManyText, "SpanDAC takes at most 100 songs at once; nothing played.")
+        XCTAssertEqual(discoverAlbumTooManyText, "\(companionName) takes at most 100 songs at once; nothing played.")
         XCTAssertEqual(discoverAlbumRecentlyCleanedText(album: album),
                        "Apple Music hasn't caught up with songs MusicTUI removed from 'Album Zebra' a moment ago; try again in a minute or two. Nothing played.")
         XCTAssertEqual(discoverAlbumRelationsUnreadableText(album: album),
-                       "SpanDAC couldn't check which songs from 'Album Zebra' are already in your library; nothing was added and nothing played.")
+                       "\(companionName) couldn't check which songs from 'Album Zebra' are already in your library; nothing was added and nothing played.")
         XCTAssertEqual(discoverAlbumBeforeSetText(album: album),
                        "MusicTUI couldn't read your library in time to play 'Album Zebra' safely; nothing was added and nothing played.")
         XCTAssertEqual(discoverAlbumMaybeAddedText(album: album),

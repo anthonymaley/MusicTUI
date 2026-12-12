@@ -951,7 +951,7 @@ final class NowPlayingScene: Scene {
     private func renderBridgeEmpty(_ bridge: BridgeNow, frame: ShellFrame, into base: String) -> String {
         var out = base
         out += ANSICode.moveTo(row: frame.bodyY + 1, col: 3)
-        out += truncText(bridgeStatusLine(bridge) ?? "Nothing playing on SpanDAC.", to: frame.width - 6)
+        out += truncText(bridgeStatusLine(bridge) ?? "Nothing playing on \(companionName).", to: frame.width - 6)
         out += ANSICode.moveTo(row: frame.bodyY + 2, col: 3)
         out += "\(ANSICode.dim)Press \(ANSICode.reset)4\(ANSICode.dim) to browse playlists, \(ANSICode.reset)3\(ANSICode.dim) for Library.\(ANSICode.reset)"
         return out
@@ -1174,7 +1174,7 @@ final class NowPlayingScene: Scene {
                     // Music.app: the pause is attempted, then its own status
                     // decides, and only a player still going is an error.
                     source: { try require(try confirmBridgeNotPlaying($0.control),
-                                          "Couldn't pause SpanDAC.") },
+                                          "Couldn't pause \(companionName).") },
                     unaffected: {})
             }
         }
@@ -1515,7 +1515,7 @@ final class NowPlayingScene: Scene {
 
     /// Why a row cannot be set: Order and Genius have no SpanDAC equivalent.
     private func spanDACRowUnavailable(_ row: Int) -> String {
-        "\(ControlGrid.labels[row]) isn't available on SpanDAC."
+        "\(ControlGrid.labels[row]) isn't available on \(companionName)."
     }
 
     /// Shuffle on SpanDAC. An older build that does not list `slice.shuffle`

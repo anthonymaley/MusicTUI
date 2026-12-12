@@ -881,10 +881,10 @@ final class RoutingCoordinator {
             let ready = readiness()
             // CHOSEN wording, like the switch's own.
             guard ready == .ready else {
-                throw ActionError(message: "SpanDAC on this Mac is \(ready.label); MusicTUI is still using its own music data.")
+                throw ActionError(message: "\(companionName) on this Mac is \(ready.label); MusicTUI is still using its own music data.")
             }
             guard store.accept() else {
-                throw ActionError(message: "Couldn't save the switch to SpanDAC; MusicTUI is still using its own music data.")
+                throw ActionError(message: "Couldn't save the switch to \(companionName); MusicTUI is still using its own music data.")
             }
             state.lock(); accepted = true; ceremonyState = .accepted; _dataEpoch += 1; state.unlock()
             return .switched(to: .spandacMac)
@@ -944,7 +944,7 @@ final class RoutingCoordinator {
                 // CHOSEN wording: say what did change.
                 var why = "Couldn't save the change of music source"
                 if outputMoved { why += "; Output is now \(name(.musicApp))" }
-                why += accepted ? ", still using SpanDAC for music data." : "."
+                why += accepted ? ", still using \(companionName) for music data." : "."
                 if let outputProblem { why += " \(outputProblem)." }
                 throw ActionError(message: why)
             }
@@ -1037,7 +1037,7 @@ final class RoutingCoordinator {
                 let why = ready.label.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 throw ActionError(message: "\(why). Still using \(name(outgoing)).")
             }
-            throw ActionError(message: "SpanDAC on this Mac is \(ready.label); still using \(name(outgoing))")
+            throw ActionError(message: "\(companionName) on this Mac is \(ready.label); still using \(name(outgoing))")
         }
 
         let paused = (try? pauseOutgoing(outgoing)) ?? false
@@ -1400,8 +1400,8 @@ final class RoutingCoordinator {
     private func name(_ mode: PlaybackMode) -> String {
         switch mode {
         case .musicApp: return musicTUIOutputName
-        case .source:   return "SpanDAC on this Mac"
-        case .networkSource: return "SpanDAC"
+        case .source:   return "\(companionName) on this Mac"
+        case .networkSource: return companionName
         }
     }
 

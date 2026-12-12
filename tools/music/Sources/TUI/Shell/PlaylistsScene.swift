@@ -57,11 +57,11 @@ func bridgePlaylistPlayMessage(name: String, queued: Int, skippedVideos: Int, sk
     let base: String
     if v == 0 {
         // Byte-identical to Part A's shipped album sentence: never singular.
-        base = "Playing '\(name)' on SpanDAC \u{2014} \(n) tracks."
+        base = "Playing '\(name)' on \(companionName) \u{2014} \(n) tracks."
     } else if startAt <= 1 {
-        base = "Playing \(n) of \(queued + v) from '\(name)' on SpanDAC: \(v) video\(v == 1 ? "" : "s") skipped."
+        base = "Playing \(n) of \(queued + v) from '\(name)' on \(companionName): \(v) video\(v == 1 ? "" : "s") skipped."
     } else {
-        base = "Playing '\(name)' on SpanDAC from track \(startAt) \u{2014} \(n) track\(n == 1 ? "" : "s"); "
+        base = "Playing '\(name)' on \(companionName) from track \(startAt) \u{2014} \(n) track\(n == 1 ? "" : "s"); "
              + "\(v) video\(v == 1 ? "" : "s") in this playlist skipped."
     }
     // The songs SpanDAC left out because they are not in the library lead the
@@ -114,7 +114,7 @@ final class PlaylistsScene: Scene {
     /// selectable, and names no playlist — nothing honest can supply a count
     /// or a name list in Bridge mode (no AppleScript read, and
     /// `playlist-meta.json` is Music.app's own stale, name-keyed data).
-    static let bridgeMissingNote = "Some of your playlists aren't in SpanDAC's library."
+    static let bridgeMissingNote = "Some of your playlists aren't in \(companionName)'s library."
     /// The MusicTUI rail's failed names read, on the rail itself.
     static let musicAppReadFailedText = "Couldn't read your playlists - press r to retry"
 
@@ -301,7 +301,7 @@ final class PlaylistsScene: Scene {
         return BridgeListFeed<MusicRow>(
             fetch: { [weak self] cursor, limit in
                 guard let self, let provider = self.makeProvider() else {
-                    throw MusicProviderError.unavailable("SpanDAC is not the selected output")
+                    throw MusicProviderError.unavailable("\(companionName) is not the selected output")
                 }
                 return try provider.libraryPlaylists(cursor: cursor, limit: limit)
             },
@@ -873,8 +873,8 @@ final class PlaylistsScene: Scene {
     enum RefreshText {
         /// SpanDAC was not asked to rebuild (no capability, or the ask failed):
         /// the list is only read again, which still helps after a SpanDAC restart.
-        static let notAsked = "Reading your playlists from SpanDAC again\u{2026}"
-        static let deferred = "SpanDAC can't refresh right now; showing the list it has. Try again in a minute."
+        static let notAsked = "Reading your playlists from \(companionName) again\u{2026}"
+        static let deferred = "\(companionName) can't refresh right now; showing the list it has. Try again in a minute."
         static let refreshing = "Refreshing your playlists\u{2026}"
         static let alreadyRefreshing = "Already refreshing your playlists\u{2026}"
         /// The second sentence because a newly made EMPTY playlist was absent from
@@ -882,9 +882,9 @@ final class PlaylistsScene: Scene {
         /// listed it within 3 minutes of its first song; SpanDAC pushes nothing,
         /// so the person presses r again.
         static let installed = "Playlists refreshed. New playlists need a song; press r again."
-        static let failed = "SpanDAC couldn't refresh your playlists; showing the list it has."
-        static let restarted = "SpanDAC restarted; showing its fresh list."
-        static let stillRefreshing = "SpanDAC is still refreshing; press r again shortly."
+        static let failed = "\(companionName) couldn't refresh your playlists; showing the list it has."
+        static let restarted = "\(companionName) restarted; showing its fresh list."
+        static let stillRefreshing = "\(companionName) is still refreshing; press r again shortly."
         static let readFailed = "Couldn't read your playlists."
     }
 
@@ -1575,7 +1575,7 @@ final class PlaylistsScene: Scene {
             bridgeFailure = nil
             bridgeDone = false
             playlistsFeed.start()
-            status.post("Asking SpanDAC for your playlists again\u{2026}")
+            status.post("Asking \(companionName) for your playlists again\u{2026}")
             return .none
         // The MusicTUI rail's failed names read: `r` reads again (one read,
         // joining any still in flight).
@@ -1743,7 +1743,7 @@ final class PlaylistsScene: Scene {
         let feed = BridgeListFeed<MusicRow>(
             fetch: { [weak self] cursor, limit in
                 guard let self, let provider = self.makeProvider() else {
-                    throw MusicProviderError.unavailable("SpanDAC is not the selected output")
+                    throw MusicProviderError.unavailable("\(companionName) is not the selected output")
                 }
                 return try provider.playlistTracks(playlistID: pid, cursor: cursor, limit: limit)
             },
@@ -1800,7 +1800,7 @@ final class PlaylistsScene: Scene {
                     routing: routing, stamp: stamp, provider: provider,
                     rows: skippedVideos == nil ? nil : rows, listRev: listRev,
                     startAt: startAt, startRequired: startRequired, shuffle: shuffle,
-                    emptyMessage: "'\(name)' has no songs SpanDAC can play.",
+                    emptyMessage: "'\(name)' has no songs \(companionName) can play.",
                     readRevision: {
                         try retryingWhileWarming(budget: budget, onWarming: onWarming, sleep: warmUpSleep) {
                             try provider.listRev(kind: .playlist, id: playlistID)
@@ -1934,7 +1934,7 @@ final class PlaylistsScene: Scene {
             } catch let e as MusicProviderError {
                 // Bridge's own words reach the footer — the over-100 bound,
                 // the repeated-title refusal, and every other refusal alike.
-                throw ActionError(message: e.errorDescription ?? "SpanDAC couldn't play that.")
+                throw ActionError(message: e.errorDescription ?? "\(companionName) couldn't play that.")
             }
         }
     }
@@ -2313,8 +2313,8 @@ final class PlaylistsScene: Scene {
         // today (`listY = bodyTop + 2` there too).
         out += ANSICode.moveTo(row: bodyTop + 1, col: z.railX)
         let header = bridgeDone
-            ? "Playlists \u{2014} SpanDAC library (\(groupedCount(bridgePlaylistHeaderCount(shown: bridgePlaylistRows.count, wireTotal: bridgeTotal))))"
-            : "Playlists \u{2014} SpanDAC library"
+            ? "Playlists \u{2014} \(companionName) library (\(groupedCount(bridgePlaylistHeaderCount(shown: bridgePlaylistRows.count, wireTotal: bridgeTotal))))"
+            : "Playlists \u{2014} \(companionName) library"
         out += "\(ANSICode.dim)\(header)\(ANSICode.reset)"
 
         let listY = bodyTop + 2

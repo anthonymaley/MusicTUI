@@ -20,38 +20,38 @@ import Foundation
 /// starts it when it isn't running.") is a note on behaviour, implemented by
 /// the routing and the starter, and deliberately not drawn.
 enum SpanDACSwitchCopy {
-    static let eyebrow = "SPANDAC IS SET UP ON THIS MAC"
-    static let question = "Switch MusicTUI to SpanDAC?"
+    static let eyebrow = "\(companionName.uppercased()) IS SET UP ON THIS MAC"
+    static let question = "Switch MusicTUI to \(companionName)?"
     static let points = [
         "+ Search, Discover and Radio come straight from Apple Music. No developer key.",
         "+ Lossless to your DAC, on this Mac, your iPhone or iPad, when you pick one in Output.",
         "= Your library and new music still play on MusicTUI and your speakers.",
     ]
-    static let keys = "Enter Switch to SpanDAC   Esc Not now"
+    static let keys = "Enter Switch to \(companionName)   Esc Not now"
     /// The same keys, drawn inside the box under the promise.
-    static let enterKey = "Enter  Switch to SpanDAC"
+    static let enterKey = "Enter  Switch to \(companionName)"
     static let escKey = "Esc  Not now"
 }
 
-/// The SPANDAC section when SpanDAC is not on this Mac (canvas copy).
+/// The MUSICTUI COMPANION section when SpanDAC is not on this Mac (canvas copy).
 enum NoMacSpanDACCopy {
-    static let title = "SPANDAC"
+    static let title = companionName.uppercased()
     static let note = "not set up on this Mac"
     static let pitch = "Lossless to your DAC, and Apple Music without a developer key."
-    static let install = "Install SpanDAC on this Mac to start. Your iPhone and iPad work with it once it's set up."
+    static let install = "Install \(companionName) on this Mac to start. Your iPhone and iPad work with it once it's set up."
     /// Prefix for a SpanDAC on the network while there is none on this Mac.
     static let seen = "seen on your network"
 }
 
 /// The way back to MusicTUI's own music data (Anthony, 2026-09-28 12:19).
-let stopUsingSpanDACText = "Stop using SpanDAC for music data"
+let stopUsingSpanDACText = "Stop using \(companionName) for music data"
 /// Asked before anything happens. CHOSEN wording (score default); drawn as
 /// the sentence, then its keys, which never break apart.
-let stopUsingSpanDACAsk = "Stop using SpanDAC for music data? MusicTUI goes back to its own library and search."
+let stopUsingSpanDACAsk = "Stop using \(companionName) for music data? MusicTUI goes back to its own library and search."
 let stopUsingSpanDACKeys = "y Yes  n No"
 let stopUsingSpanDACQuestion = stopUsingSpanDACAsk + "  " + stopUsingSpanDACKeys
 /// Toasts after the person's answer. CHOSEN wording.
-let switchedToSpanDACData = "MusicTUI now gets its music data from SpanDAC."
+let switchedToSpanDACData = "MusicTUI now gets its music data from \(companionName)."
 let backToMusicTUIData = "MusicTUI is using its own music data again."
 /// The top line while a stored SpanDAC output waits on the switch. CHOSEN.
 let waitingOnTheSwitchToSpanDAC = "not ready  switch not finished"
@@ -64,18 +64,18 @@ let waitingOnTheSwitchToSpanDAC = "not ready  switch not finished"
 /// so a wording change there turns "needs Apple Music access" into the plain
 /// reason on the Mac row (still shown, never a guess).
 private let macSpanDACAccessSentences: Set<String> = [
-    "SpanDAC has not been granted Apple Music access yet",
-    "SpanDAC was denied Apple Music access",
+    "\(companionName) has not been granted Apple Music access yet",
+    "\(companionName) was denied Apple Music access",
     "Apple Music access is restricted on this Mac",
-    "SpanDAC could not read its Apple Music access",
-    "SpanDAC has no Apple Music access",
+    "\(companionName) could not read its Apple Music access",
+    "\(companionName) has no Apple Music access",
 ]
 
 /// Reasons that are only about the DAC. Music DATA does not need a DAC, so a
 /// SpanDAC that answers, authorized, with no DAC plugged in can still serve it.
 private let macSpanDACDACOnlySentences: Set<String> = [
     "plug in your DAC",
-    "SpanDAC is still checking for a DAC",
+    "\(companionName) is still checking for a DAC",
 ]
 
 /// Whether SpanDAC on this Mac can serve music DATA, from its status: ready
@@ -143,9 +143,9 @@ func macDataRowDetail(_ state: MacDataRowState) -> SpanDACRowDetail {
     switch state {
     case .checking: return SpanDACRowDetail(text: "checking\u{2026}", tone: .neutral)
     case .notInstalled: return SpanDACRowDetail(text: MacSpanDACStartOutcome.notInstalled.sentence, tone: .warning)
-    case .ready: return SpanDACRowDetail(text: "ready  Enter to switch MusicTUI to SpanDAC", tone: .ready)
+    case .ready: return SpanDACRowDetail(text: "ready  Enter to switch MusicTUI to \(companionName)", tone: .ready)
     case .notRunning: return SpanDACRowDetail(text: "not running  Enter to start it", tone: .warning)
-    case .needsAccess: return SpanDACRowDetail(text: "needs Apple Music access  Enter to open SpanDAC", tone: .warning)
+    case .needsAccess: return SpanDACRowDetail(text: "needs Apple Music access  Enter to open \(companionName)", tone: .warning)
     case .starting: return SpanDACRowDetail(text: startingSpanDAC, tone: .active)
     case .startFailed(let why): return SpanDACRowDetail(text: why, tone: .warning)
     case .other(let why): return SpanDACRowDetail(text: why, tone: .warning)

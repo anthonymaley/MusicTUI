@@ -21,7 +21,7 @@ final class CLIBridgeGateTests: XCTestCase {
             XCTAssertEqual(cliBridgeRefusal(action, mode: .source), cliBridgeNotServedReason(action), "\(action)")
         }
         XCTAssertEqual(cliBridgeRefusal(.cliPlayQuery, mode: .source),
-                       "SpanDAC output is selected, and music play <words> isn't available from the CLI on SpanDAC yet. Use it from the TUI, or switch Output to MusicTUI.")
+                       "\(companionName) output is selected, and music play <words> isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
     }
 
     /// A dispatched verb is not gated. If one ever were, "go ahead as it

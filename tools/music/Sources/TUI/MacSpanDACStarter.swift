@@ -28,11 +28,11 @@ extension MacSpanDACStartOutcome {
         case .ready:
             return ""
         case .notInstalled:
-            return "SpanDAC isn't installed on this Mac."
+            return "\(companionName) isn't installed on this Mac."
         case .notAuthorized:
-            return "SpanDAC needs Apple Music access. Open SpanDAC on this Mac and allow it."
+            return "\(companionName) needs Apple Music access. Open \(companionName) on this Mac and allow it."
         case .timedOut:
-            return "SpanDAC on this Mac didn't start. Open it from your Applications folder."
+            return "\(companionName) on this Mac didn't start. Open it from your Applications folder."
         case .failed(let why):
             return why
         }
@@ -197,16 +197,16 @@ func liveMacSpanDACIsRunning() -> Bool {
 /// there silently stops this probe reporting `.notAuthorized` and it reads as
 /// `.notYetReady` (retried until the 15 s bound, then `.timedOut`) instead.
 private let macSpanDACNotAuthorizedSentences: Set<String> = [
-    "SpanDAC has not been granted Apple Music access yet",
-    "SpanDAC was denied Apple Music access",
+    "\(companionName) has not been granted Apple Music access yet",
+    "\(companionName) was denied Apple Music access",
     "Apple Music access is restricted on this Mac",
-    "SpanDAC could not read its Apple Music access",
+    "\(companionName) could not read its Apple Music access",
 ]
 
 /// What a person reads when SpanDAC on this Mac answers but speaks a
 /// different contract from this MusicTUI. CHOSEN wording.
 let macSpanDACNotCompatibleSentence =
-    "SpanDAC on this Mac is a different version from MusicTUI. Update SpanDAC, then try again."
+    "\(companionName) on this Mac is a different version from MusicTUI. Update \(companionName), then try again."
 
 /// The live probe: one `slice.status` over the Mac's own Unix socket.
 /// Starting SpanDAC on this Mac is for music DATA, so this reads
@@ -420,4 +420,4 @@ extension SourceAppClient {
 }
 
 /// Shown while `ensureStarted()` is in flight (C-START).
-let startingSpanDAC = "Starting SpanDAC…"
+let startingSpanDAC = "Starting \(companionName)…"

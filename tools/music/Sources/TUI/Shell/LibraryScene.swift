@@ -121,9 +121,9 @@ func listedArtistAlbumRows(albums: MusicList, trackRange: ClosedRange<Int>?, nam
                            stillCurrent: () -> Bool, readTracks: (String) throws -> MusicList,
                            rereadAlbums: () throws -> MusicList) throws -> [MusicRow] {
     guard let instance = albums.libraryInstance else {
-        throw ActionError(message: "Playing an artist needs a newer SpanDAC. Update SpanDAC, then try again.")
+        throw ActionError(message: "Playing an artist needs a newer \(companionName). Update \(companionName), then try again.")
     }
-    let changed = ActionError(message: "SpanDAC's library changed while '\(name)' was being read, so nothing played. Try again.")
+    let changed = ActionError(message: "\(companionName)'s library changed while '\(name)' was being read, so nothing played. Try again.")
     let listed = albums.rows.map { LibraryAlbum(id: $0.id, name: $0.title, artist: $0.artist, trackCount: $0.trackCount ?? 0) }
     var rows: [MusicRow] = []
     for i in filteredAlbumIndices(albums: listed, trackRange: trackRange, filter: "") {
@@ -305,7 +305,7 @@ final class LibraryScene: Scene {
         return BridgeListFeed<LibraryAlbum>(
             fetch: { [weak self] cursor, limit in
                 guard let self, let provider = self.makeProvider() else {
-                    throw MusicProviderError.unavailable("SpanDAC is not the selected output")
+                    throw MusicProviderError.unavailable("\(companionName) is not the selected output")
                 }
                 return try provider.libraryAlbums(cursor: cursor, limit: limit)
             },
@@ -318,7 +318,7 @@ final class LibraryScene: Scene {
         return BridgeListFeed<LibraryArtist>(
             fetch: { [weak self] cursor, limit in
                 guard let self, let provider = self.makeProvider() else {
-                    throw MusicProviderError.unavailable("SpanDAC is not the selected output")
+                    throw MusicProviderError.unavailable("\(companionName) is not the selected output")
                 }
                 return try provider.libraryArtists(cursor: cursor, limit: limit)
             },
@@ -1112,7 +1112,7 @@ final class LibraryScene: Scene {
             /// rule 3 forbids.
             func finish(_ failure: MusicProviderError?, firstRead: Bool) -> Bool {
                 guard let scene = self else { return false }   // see `scene` above
-                let sentence = failure.map { $0.errorDescription ?? "SpanDAC couldn't read your library" }
+                let sentence = failure.map { $0.errorDescription ?? "\(companionName) couldn't read your library" }
                 scene.inboxLock.lock()
                 if firstRead, scene.bridgeSongsWalkToken == token { scene.bridgeWalkInFlight = false }
                 let stillCurrent = scene.songsWalkEpoch == epoch   // else: reset since -> the ending is dropped too
@@ -1263,7 +1263,7 @@ final class LibraryScene: Scene {
                 } catch {
                     guard let self else { return }
                     let sentence = (error as? MusicProviderError)?.errorDescription
-                        ?? "Couldn't read that artist's albums from SpanDAC."
+                        ?? "Couldn't read that artist's albums from \(companionName)."
                     self.inboxLock.lock()
                     if self.artistsSourceEpoch == epoch, self.artistAlbumsReaskToken == token {
                         self.pendingArtistAlbumsFailure = (artistID, epoch, sentence)
@@ -1677,7 +1677,7 @@ final class LibraryScene: Scene {
             inboxLock.unlock()
         } catch {
             let sentence = (error as? MusicProviderError)?.errorDescription
-                ?? "Couldn't read that album's tracks from SpanDAC."
+                ?? "Couldn't read that album's tracks from \(companionName)."
             inboxLock.lock()
             bridgeTracksInbox.append((albumID, epochSource, epoch, .failure(sentence), job))
             inboxLock.unlock()
@@ -2471,7 +2471,7 @@ final class LibraryScene: Scene {
             // "press r to retry" retries the list the person is looking at.
             if songsFromBridge, isSongList, bridgeFailure != nil {
                 retryBridgeSongs()
-                status.post("Asking SpanDAC for your library again\u{2026}")
+                status.post("Asking \(companionName) for your library again\u{2026}")
                 return .none
             }
             // C2 item 7: a failed Bridge Albums or Artists list resets and
@@ -2486,7 +2486,7 @@ final class LibraryScene: Scene {
                 albumsFetchStarted = false
                 albumsDone = false
                 bridgeAlbumsFailure = nil
-                status.post("Asking SpanDAC for your library again\u{2026}")
+                status.post("Asking \(companionName) for your library again\u{2026}")
                 return .none
             }
             if artistsSource == .bridge, isArtistList, bridgeArtistsFailure != nil {
@@ -2499,7 +2499,7 @@ final class LibraryScene: Scene {
                 artistsFetchStarted = false
                 artistsDone = false
                 bridgeArtistsFailure = nil
-                status.post("Asking SpanDAC for your library again\u{2026}")
+                status.post("Asking \(companionName) for your library again\u{2026}")
                 return .none
             }
             loads.manualRetry()
@@ -2930,7 +2930,7 @@ final class LibraryScene: Scene {
                 } catch let error as MusicProviderError {
                     // Bridge's own sentence, or the footer reduces it to the
                     // four useless words "Play failed."
-                    throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on SpanDAC.")
+                    throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionName).")
                 } catch let error as SourceAppError {
                     throw ActionError(message: error.message)
                 }
@@ -3055,7 +3055,7 @@ final class LibraryScene: Scene {
                 let planned = try planLibraryPlay(
                     routing: routing, stamp: stamp, provider: provider, rows: rows, listRev: listRev,
                     startAt: startAt, startRequired: startRequired, shuffle: shuffle,
-                    emptyMessage: "'\(title)' has no songs SpanDAC can play.",
+                    emptyMessage: "'\(title)' has no songs \(companionName) can play.",
                     readRevision: {
                         try retryingWhileWarming(budget: budget, onWarming: onWarming, sleep: sleep) {
                             try provider.listRev(kind: .album, id: albumID)
@@ -3144,11 +3144,11 @@ final class LibraryScene: Scene {
                     return
                 }
                 let queuedCount = (ids?.count ?? 0) - skippedUnavailable
-                var footer = "Playing '\(title)' on SpanDAC \u{2014} \(queuedCount) tracks."
+                var footer = "Playing '\(title)' on \(companionName) \u{2014} \(queuedCount) tracks."
                 if skippedUnavailable > 0 { footer += " " + bridgeUnavailableSongsNotice(skippedUnavailable) }
                 status.post(footer, untilStateChange: skippedUnavailable > 0)
             } catch let error as MusicProviderError {
-                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on SpanDAC.")
+                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionName).")
             } catch let error as SourceAppError {
                 throw ActionError(message: error.message)
             }
@@ -3205,7 +3205,7 @@ final class LibraryScene: Scene {
                 let planned = try planLibraryPlay(
                     routing: routing, stamp: stamp, provider: provider, rows: listed, listRev: nil,
                     startAt: 1, startRequired: false, shuffle: shuffle,
-                    emptyMessage: "'\(name)' has no songs SpanDAC can play.",
+                    emptyMessage: "'\(name)' has no songs \(companionName) can play.",
                     readRevision: { throw ActionError(message: sourceChangedNothingPlayed) },
                     readRows: { (listed, nil) })
                 let songRows = planned.rows ?? listed
@@ -3252,11 +3252,11 @@ final class LibraryScene: Scene {
                     return
                 }
                 let queuedCount = ids.count - skippedUnavailable
-                var footer = "Playing '\(name)' on SpanDAC \u{2014} \(queuedCount) tracks."
+                var footer = "Playing '\(name)' on \(companionName) \u{2014} \(queuedCount) tracks."
                 if skippedUnavailable > 0 { footer += " " + bridgeUnavailableSongsNotice(skippedUnavailable) }
                 status.post(footer, untilStateChange: skippedUnavailable > 0)
             } catch let error as MusicProviderError {
-                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on SpanDAC.")
+                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionName).")
             } catch let error as SourceAppError {
                 throw ActionError(message: error.message)
             }
@@ -3807,12 +3807,12 @@ final class LibraryScene: Scene {
         switch nav.subView {
         case .songs:
             guard songsFromBridge else { return nil }
-            return sourceLine("Songs", "SpanDAC library",
+            return sourceLine("Songs", "\(companionName) library",
                               count: bridgeSongTotal ?? (songsLoaded ? songs.count : nil))
         case .albums:
             switch albumsSource {
             case .bridge:
-                return sourceLine("Albums", "SpanDAC library",
+                return sourceLine("Albums", "\(companionName) library",
                                   count: bridgeAlbumTotal ?? (albumsLoaded ? albums.count : nil))
             case .musicApp:
                 guard tabShowsTwoLibraries else { return nil }
@@ -3826,7 +3826,7 @@ final class LibraryScene: Scene {
             // rather than made up — "Artists count shows only at the list level".
             switch artistsSource {
             case .bridge:
-                return sourceLine("Artists", "SpanDAC library",
+                return sourceLine("Artists", "\(companionName) library",
                                   count: (isArtistList && artistsLoaded) ? (bridgeArtistTotal ?? artists.count) : nil)
             case .musicApp:
                 guard tabShowsTwoLibraries else { return nil }

@@ -248,7 +248,7 @@ final class DJGenrePickTests: XCTestCase {
 
     func testTheNewerSpanDACErrorHasItsSentence() {
         XCTAssertEqual(DJGenreSourceError.needsNewerSpanDAC.message, djNeedsNewerSpanDAC)
-        XCTAssertTrue(djNeedsNewerSpanDAC.contains("newer SpanDAC"))
+        XCTAssertTrue(djNeedsNewerSpanDAC.contains("newer \(companionName)"))
     }
 
     func testEverySourceErrorHasWords() {

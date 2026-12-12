@@ -152,7 +152,7 @@ enum LibraryArtworkReply: Equatable {
     /// envelope is `malformedReply`.
     static func decode(_ reply: [String: Any]) throws -> LibraryArtworkReply {
         func malformed(_ what: String) -> SourceAppError {
-            .malformedReply("SpanDAC's \(sourceLibraryArtworkOp) reply \(what)")
+            .malformedReply("\(companionName)'s \(sourceLibraryArtworkOp) reply \(what)")
         }
         guard let artwork = reply["artwork"] as? [String: Any] else { throw malformed("is missing artwork") }
         guard SourceAppControl.index(artwork["v"]) == 1, artwork["source"] as? String == "rendered" else {

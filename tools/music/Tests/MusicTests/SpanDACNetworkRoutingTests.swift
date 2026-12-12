@@ -129,7 +129,7 @@ final class SpanDACNetworkRoutingTests: XCTestCase {
                                               pauseOutgoing: { _ in XCTFail("paused before readiness"); return true },
                                               dropQueue: { _ in })) {
             XCTAssertEqual(($0 as? ActionError)?.message,
-                           "SpanDAC no longer recognises this Mac; pair again. Still using MusicTUI.")
+                           "\(companionName) no longer recognises this Mac; pair again. Still using MusicTUI.")
         }
         XCTAssertEqual(c.mode, .musicApp)
     }
@@ -213,8 +213,8 @@ final class SpanDACNetworkRoutingTests: XCTestCase {
 
     func testTheCLILockRefusalNamesANetworkSpanDAC() {
         XCTAssertEqual(OutputLock.cliModeChangedMessage(now: .networkSource(ipad)),
-                       "Output changed to a SpanDAC on the network while this command ran; nothing was changed.")
+                       "Output changed to a \(companionName) on the network while this command ran; nothing was changed.")
         XCTAssertEqual(OutputLock.cliModeChangedMessage(now: .source),
-                       "Output changed to SpanDAC on this Mac while this command ran; nothing was changed.")
+                       "Output changed to \(companionName) on this Mac while this command ran; nothing was changed.")
     }
 }

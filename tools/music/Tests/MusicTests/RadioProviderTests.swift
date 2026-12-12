@@ -371,7 +371,7 @@ final class RadioProviderTests: XCTestCase {
         loadBoth(r)
 
         XCTAssertEqual(r.scene.live, [])
-        XCTAssertEqual(r.scene.message, "✗ This SpanDAC build can't list live stations — update SpanDAC")
+        XCTAssertEqual(r.scene.message, "✗ This \(companionName) build can't list live stations — update \(companionName)")
         XCTAssertEqual(r.scene.personal.map(\.name), ["SpanDAC Personal"])
         XCTAssertTrue(r.rest.urls.isEmpty, "a SpanDAC failure fell back to REST")
     }

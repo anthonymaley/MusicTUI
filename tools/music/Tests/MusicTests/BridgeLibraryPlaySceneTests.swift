@@ -160,7 +160,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
         XCTAssertNil(wire.sent("slice.queue").first?["skip_repeated"],
                      "a Library album play does not ask the output to drop repeats")
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 'In Rainbows' on SpanDAC \u{2014} 2 tracks. 1 song isn't available to SpanDAC."
+            status.current()?.text == "Playing 'In Rainbows' on \(companionName) \u{2014} 2 tracks. 1 song isn't available to \(companionName)."
         }, "got: \(String(describing: status.current()?.text))")
         // A song that will not play: the notice stays past any short timeout.
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
@@ -245,8 +245,8 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
     func testAnAlbumQueueAcceptedWhoseStatusReadFailsKeepsItsUnavailableCountAndSendsTheQueueOnce() {
         let r = playWithStatusFailingAfterTheQueue(.album, statusAfterQueue: statusRefusedAfterQueue, unavailable: 1)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "an accepted queue is never sent again")
-        XCTAssertEqual(r.footer, "Play was requested, but SpanDAC didn't confirm 'In Rainbows' started."
-                       + " 1 song isn't available to SpanDAC.")
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'In Rainbows' started."
+                       + " 1 song isn't available to \(companionName).")
         XCTAssertEqual(r.stays, true, "an unconfirmed play's line stays until something changes")
         XCTAssertEqual(r.routing.spanDACPlay()?.token, "tok-1", "the accepted queue's token is kept")
         XCTAssertEqual(r.routing.spanDACPlay()?.rows.map(\.id), ["t1", "t2", "t3", "t4"], "the rows sent are kept")
@@ -255,15 +255,15 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
     func testAnAlbumQueueAcceptedWhoseStatusIsWarmingDoesNotReplayTheQueue() {
         let r = playWithStatusFailingAfterTheQueue(.album, statusAfterQueue: statusWarmingAfterQueue, unavailable: 2)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "a status that is warming must not re-send an accepted queue")
-        XCTAssertEqual(r.footer, "Play was requested, but SpanDAC didn't confirm 'In Rainbows' started."
-                       + " 2 songs aren't available to SpanDAC.")
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'In Rainbows' started."
+                       + " 2 songs aren't available to \(companionName).")
     }
 
     func testAnArtistQueueAcceptedWhoseStatusReadFailsKeepsItsUnavailableCountAndSendsTheQueueOnce() {
         let r = playWithStatusFailingAfterTheQueue(.artist, statusAfterQueue: statusWarmingAfterQueue, unavailable: 2)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "an accepted queue is never sent again")
-        XCTAssertEqual(r.footer, "Play was requested, but SpanDAC didn't confirm 'Radiohead' started."
-                       + " 2 songs aren't available to SpanDAC.")
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'Radiohead' started."
+                       + " 2 songs aren't available to \(companionName).")
         XCTAssertEqual(r.stays, true)
         XCTAssertEqual(r.routing.spanDACPlay()?.token, "tok-1")
     }
@@ -271,7 +271,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
     func testASongQueueAcceptedWhoseStatusIsWarmingSaysItWasRequestedAndSendsTheQueueOnce() {
         let r = playWithStatusFailingAfterTheQueue(.song, statusAfterQueue: statusWarmingAfterQueue)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "a status that is warming must not re-send an accepted queue")
-        XCTAssertEqual(r.footer, "Play was requested, but SpanDAC didn't confirm 'Nude' started.")
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'Nude' started.")
         XCTAssertEqual(r.stays, true)
         XCTAssertEqual(r.routing.spanDACPlay()?.token, "tok-1")
     }
@@ -319,7 +319,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
 
     func testAReadableStatusAfterTheAlbumQueueStillPostsTheOrdinaryLine() {
         let r = playWithStatusFailingAfterTheQueue(.album, statusAfterQueue: readableStatus, unavailable: 1)
-        XCTAssertEqual(r.footer, "Playing 'In Rainbows' on SpanDAC \u{2014} 3 tracks. 1 song isn't available to SpanDAC.")
+        XCTAssertEqual(r.footer, "Playing 'In Rainbows' on \(companionName) \u{2014} 3 tracks. 1 song isn't available to \(companionName).")
     }
 
     func testPOnAnArtistWithTwoUnavailableSongsAppendsThePluralNotice() {
@@ -346,7 +346,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
         // as `false`.
         XCTAssertEqual(wire.sent("slice.queue").first?["start_required"] as? Bool, false)
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 'Radiohead' on SpanDAC \u{2014} 2 tracks. 2 songs aren't available to SpanDAC."
+            status.current()?.text == "Playing 'Radiohead' on \(companionName) \u{2014} 2 tracks. 2 songs aren't available to \(companionName)."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -367,7 +367,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleQueued(wire))
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 'In Rainbows' on SpanDAC \u{2014} 3 tracks."
+            status.current()?.text == "Playing 'In Rainbows' on \(companionName) \u{2014} 3 tracks."
         }, "got: \(String(describing: status.current()?.text))")
         // Everything plays: a transient status, which still expires.
         XCTAssertEqual(status.current()?.staysUntilStateChange, false)
@@ -387,8 +387,8 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
         _ = s.handle(.enter)
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("SpanDAC has not been granted Apple Music access")
-        }, "the pane never showed SpanDAC's own sentence")
+            s.render(frame: frame, snapshot: idle).contains("\(companionName) has not been granted Apple Music access")
+        }, "the pane never showed \(companionName)'s own sentence")
     }
 
     func testAnEmptyAlbumRefusesWithNoQueue() {

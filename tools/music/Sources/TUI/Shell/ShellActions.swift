@@ -200,7 +200,7 @@ final class ActionRunner {
     /// Actions whose failure means something did not play or did not switch:
     /// their error stays until the next state change. Any other action's
     /// error (volume, seek, favorite, EQ...) is a transient status.
-    static let wontPlayLabels: Set<String> = startingLabels.union(["Output", "SpanDAC"])
+    static let wontPlayLabels: Set<String> = startingLabels.union(["Output", companionName])
 
     /// Actions after which an earlier play's late "hasn't started" result
     /// must not speak: anything that starts, pauses, skips or switches.

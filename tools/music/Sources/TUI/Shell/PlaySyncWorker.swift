@@ -44,8 +44,8 @@ final class PlaySyncWorker {
     /// `1 play SpanDAC couldn't identify was not counted` / `N plays … were not counted`.
     static func unidentifiedSentence(_ count: Int) -> String {
         count == 1
-            ? "1 play SpanDAC couldn't identify was not counted"
-            : "\(count) plays SpanDAC couldn't identify were not counted"
+            ? "1 play \(companionName) couldn't identify was not counted"
+            : "\(count) plays \(companionName) couldn't identify were not counted"
     }
 
     /// `Plays waiting: <why Music.app could not be used> — run music sync-plays`.

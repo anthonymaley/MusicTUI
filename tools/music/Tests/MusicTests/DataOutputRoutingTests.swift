@@ -590,7 +590,7 @@ final class DataOutputRoutingTests: XCTestCase {
             var asked = 0
             XCTAssertThrowsError(try c.acceptSpanDACData(readiness: { asked += 1; return readiness })) {
                 XCTAssertEqual(self.message($0),
-                               "SpanDAC on this Mac is \(readiness.label); MusicTUI is still using its own music data.")
+                               "\(companionName) on this Mac is \(readiness.label); MusicTUI is still using its own music data.")
             }
             XCTAssertEqual(asked, 1, "readiness is read inside the boundary, once")
             XCTAssertNil(rig.bytes(rig.dataPath), "nothing was written")
@@ -621,7 +621,7 @@ final class DataOutputRoutingTests: XCTestCase {
         let rig = Rig(output: .musicApp, accepted: false, dataStorePath: "/dev/null/cannot/data.json")
         let c = rig.coordinator()
         XCTAssertThrowsError(try c.acceptSpanDACData(readiness: { .ready })) {
-            XCTAssertEqual(self.message($0), "Couldn't save the switch to SpanDAC; MusicTUI is still using its own music data.")
+            XCTAssertEqual(self.message($0), "Couldn't save the switch to \(companionName); MusicTUI is still using its own music data.")
         }
         XCTAssertEqual(c.dataEpoch, 0)
         XCTAssertEqual(c.data, .open)
@@ -641,7 +641,7 @@ final class DataOutputRoutingTests: XCTestCase {
                                                   readiness: { log.append("readiness"); return .ready },
                                                   pauseOutgoing: { _ in log.append("pause"); return true },
                                                   dropQueue: { _ in log.append("drop") })) {
-                XCTAssertEqual(self.message($0), "Switch MusicTUI to SpanDAC first. Still using MusicTUI.")
+                XCTAssertEqual(self.message($0), "Switch MusicTUI to \(companionName) first. Still using MusicTUI.")
             }
             XCTAssertEqual(log.log, [])
             XCTAssertEqual(c.mode, .musicApp)
@@ -707,7 +707,7 @@ final class DataOutputRoutingTests: XCTestCase {
         let rig = Rig(output: .networkSource(ipad), accepted: true)
         let c = rig.coordinator()
         let result = try c.stopUsingSpanDACData(pauseOutgoing: { _ in false }, dropQueue: { _ in XCTFail("dropped") })
-        XCTAssertEqual(result, .outputStillBlocked(why: "Couldn't confirm SpanDAC paused; still using it"))
+        XCTAssertEqual(result, .outputStillBlocked(why: "Couldn't confirm \(companionName) paused; still using it"))
         XCTAssertTrue(DataProviderStore(path: rig.dataPath).read() == (.open, .declined))
         XCTAssertEqual(PlaybackModeStore(path: rig.modePath).mode(), .networkSource(ipad))
         XCTAssertEqual(c.selection, .outputBlocked(stored: .networkSource(ipad)))
@@ -750,7 +750,7 @@ final class DataOutputRoutingTests: XCTestCase {
         let open = Rig(output: .musicApp, accepted: false).coordinator()
         collect { _ = try open.switchMode(to: .source, readiness: { .ready }, pauseOutgoing: { _ in true }, dropQueue: { _ in }) }
         collect { _ = try open.acceptSpanDACData(readiness: { .notRunning }) }
-        XCTAssertTrue(sentences.contains("SpanDAC on this Mac is SpanDAC is not running; still using MusicTUI"), "\(sentences)")
+        XCTAssertTrue(sentences.contains("\(companionName) on this Mac is \(companionName) is not running; still using MusicTUI"), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't confirm MusicTUI paused; still using it"), "\(sentences)")
         XCTAssertTrue(sentences.contains("SpanDAC is asleep. Still using MusicTUI."), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't clear MusicTUI's queue; still using it"), "\(sentences)")

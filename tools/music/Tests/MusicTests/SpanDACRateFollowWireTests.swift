@@ -133,6 +133,6 @@ final class SpanDACRateFollowWireTests: XCTestCase {
         XCTAssertThrowsError(try old.rateRequest(SourceAppControl.rateFenceBody(fence: 1))) {
             XCTAssertEqual($0 as? SourceAppError, .unsupported("slice.rateFence"))
         }
-        XCTAssertTrue(sourceRateFollowUpdateSentence.contains("Update SpanDAC"))
+        XCTAssertTrue(sourceRateFollowUpdateSentence.contains("Update \(companionName)"))
     }
 }

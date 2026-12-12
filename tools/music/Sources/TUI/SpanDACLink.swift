@@ -60,14 +60,14 @@ enum SpanDACLinkFailure: Error, Equatable {
     /// selection refusal).
     var sentence: String {
         switch self {
-        case .notPaired: return "This Mac is not paired with that SpanDAC; pair it from the Output tab."
+        case .notPaired: return "This Mac is not paired with that \(companionName); pair it from the Output tab."
         case .pairingsUnavailable(let why): return why
-        case .notFound: return "SpanDAC was not found on this network."
-        case .asleep: return "SpanDAC is asleep or closed; open it on the device."
+        case .notFound: return "\(companionName) was not found on this network."
+        case .asleep: return "\(companionName) is asleep or closed; open it on the device."
         case .refused(let status): return SpanDACLinkFailure.refusalSentence(status)
-        case .unsafeCipher: return "SpanDAC negotiated an unsafe cipher; update it"
-        case .noAnswer: return "SpanDAC did not answer in time."
-        case .forgotten: return "SpanDAC was forgotten on this Mac."
+        case .unsafeCipher: return "\(companionName) negotiated an unsafe cipher; update it"
+        case .noAnswer: return "\(companionName) did not answer in time."
+        case .forgotten: return "\(companionName) was forgotten on this Mac."
         case .localNetworkDenied:
             return "macOS is blocking Local Network access; allow it for your terminal in System Settings."
         }
@@ -79,9 +79,9 @@ enum SpanDACLinkFailure: Error, Equatable {
         case .notPaired: return "not paired · Enter to pair"
         case .pairingsUnavailable: return "pairings unavailable · see ~/.config/music/spandac"
         case .notFound: return "not found on this network"
-        case .asleep: return "asleep or closed · open SpanDAC on the device"
+        case .asleep: return "asleep or closed · open \(companionName) on the device"
         case .refused(let status): return SpanDACLinkFailure.refusalSentence(status)
-        case .unsafeCipher: return "unsafe cipher · update SpanDAC"
+        case .unsafeCipher: return "unsafe cipher · update \(companionName)"
         case .noAnswer: return "did not answer in time"
         case .forgotten: return "forgotten"
         case .localNetworkDenied: return "blocked  allow Local Network for your terminal in System Settings"
@@ -118,10 +118,10 @@ enum SpanDACLinkFailure: Error, Equatable {
     /// with what to do. Any other status is a refusal too, named by number.
     static func refusalSentence(_ status: OSStatus) -> String {
         switch status {
-        case -9864: return "SpanDAC no longer recognises this Mac; pair again"
+        case -9864: return "\(companionName) no longer recognises this Mac; pair again"
         case -9820, -9846: return "The pairing secret does not match; forget and pair again"
-        case -9858: return "SpanDAC refused the connection"
-        default: return "SpanDAC refused the connection (TLS \(status))"
+        case -9858: return "\(companionName) refused the connection"
+        default: return "\(companionName) refused the connection (TLS \(status))"
         }
     }
 }

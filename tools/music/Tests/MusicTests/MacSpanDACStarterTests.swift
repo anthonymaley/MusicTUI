@@ -128,7 +128,7 @@ final class MacSpanDACStarterTests: XCTestCase {
         let outcome = starter.ensureStarted()
         XCTAssertEqual(outcome, .timedOut)
         XCTAssertEqual(outcome.sentence,
-                       "SpanDAC on this Mac didn't start. Open it from your Applications folder.")
+                       "\(companionName) on this Mac didn't start. Open it from your Applications folder.")
         // 15s bound at a 250ms cadence: exactly 60 pauses land on the deadline.
         XCTAssertEqual(clock.waits.count, 60)
         XCTAssertTrue(clock.waits.allSatisfy { $0 == 0.25 })
@@ -141,21 +141,21 @@ final class MacSpanDACStarterTests: XCTestCase {
         var probeCount = 0
         let starter = makeStarter(
             launch: { _ in launchCount += 1 },
-            probe: { probeCount += 1; return .failed("SpanDAC on this Mac said no.") })
+            probe: { probeCount += 1; return .failed("\(companionName) on this Mac said no.") })
 
-        XCTAssertEqual(starter.ensureStarted(), .failed("SpanDAC on this Mac said no."))
+        XCTAssertEqual(starter.ensureStarted(), .failed("\(companionName) on this Mac said no."))
         XCTAssertEqual(launchCount, 1)
         let probeCountAfterFirstAttempt = probeCount
 
         // Sticky: a second call returns the same outcome without launching or
         // polling again.
-        XCTAssertEqual(starter.ensureStarted(), .failed("SpanDAC on this Mac said no."))
+        XCTAssertEqual(starter.ensureStarted(), .failed("\(companionName) on this Mac said no."))
         XCTAssertEqual(launchCount, 1)
         XCTAssertEqual(probeCount, probeCountAfterFirstAttempt)
 
         // A new attempt tries again.
         starter.newAttempt()
-        XCTAssertEqual(starter.ensureStarted(), .failed("SpanDAC on this Mac said no."))
+        XCTAssertEqual(starter.ensureStarted(), .failed("\(companionName) on this Mac said no."))
         XCTAssertEqual(launchCount, 2)
     }
 
@@ -190,7 +190,7 @@ final class MacSpanDACStarterTests: XCTestCase {
     func testAContractMismatchIsATerminalNotCompatibleResult() {
         let reply = #"{"ok":true,"status":{"playback":"idle","authorization":"authorized","contract":\#(sourceContractVersion + 1),"output":{"dac":"connected"}}}"#
         let client = SourceAppClient(path: "/nonexistent/starter-probe.sock", transport: { _, _ in reply })
-        let expected = "SpanDAC on this Mac is a different version from MusicTUI. Update SpanDAC, then try again."
+        let expected = "\(companionName) on this Mac is a different version from MusicTUI. Update \(companionName), then try again."
         XCTAssertEqual(liveMacSpanDACProbe(client: client), .failed(expected))
 
         let clock = FakeClock()
@@ -222,7 +222,7 @@ final class MacSpanDACStarterTests: XCTestCase {
         let outcome = starter.ensureStarted()
         XCTAssertEqual(outcome, .notAuthorized)
         XCTAssertEqual(outcome.sentence,
-                       "SpanDAC needs Apple Music access. Open SpanDAC on this Mac and allow it.")
+                       "\(companionName) needs Apple Music access. Open \(companionName) on this Mac and allow it.")
         // Never brings the app forward by itself; only a person's Enter does.
         XCTAssertEqual(activateCount, 0)
 
@@ -310,7 +310,7 @@ final class MacSpanDACStarterTests: XCTestCase {
     // MARK: - Which app is SpanDAC for Mac
 
     private let probeURL = URL(fileURLWithPath: "/Applications/SMPProbe.app")
-    private let macURL = URL(fileURLWithPath: "/Applications/SpanDAC.app")
+    private let macURL = URL(fileURLWithPath: "/Applications/\(companionName).app")
     private let legacyURL = URL(fileURLWithPath: "/Applications/MusicTUISource.app")
 
     private func executable(_ url: URL) -> String? {

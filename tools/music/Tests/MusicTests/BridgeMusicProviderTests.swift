@@ -119,7 +119,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC has not been granted Apple Music access"))
+                           .unavailable("\(companionName) has not been granted Apple Music access"))
         }
     }
 
@@ -163,7 +163,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page contains a row with no id"),
+                           .unavailable("\(companionName)'s library page contains a row with no id"),
                            "a malformed row was quietly dropped, shortening the library")
         }
     }
@@ -176,7 +176,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page contains a row with no title (id c)"))
+                           .unavailable("\(companionName)'s library page contains a row with no title (id c)"))
         }
     }
 
@@ -192,7 +192,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page contains a row with no kind (id a)"))
+                           .unavailable("\(companionName)'s library page contains a row with no kind (id a)"))
         }
     }
 
@@ -208,7 +208,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(absent).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page is missing next_cursor"),
+                           .unavailable("\(companionName)'s library page is missing next_cursor"),
                            "a page with no cursor at all was read as the last page")
         }
 
@@ -228,7 +228,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page has a next_cursor that is neither text nor null"))
+                           .unavailable("\(companionName)'s library page has a next_cursor that is neither text nor null"))
         }
     }
 
@@ -241,7 +241,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page is missing generation"))
+                           .unavailable("\(companionName)'s library page is missing generation"))
         }
     }
 
@@ -252,7 +252,7 @@ final class BridgeMusicProviderTests: XCTestCase {
         """])
         XCTAssertThrowsError(try provider(wire).librarySongs(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .unavailable("SpanDAC's library page is missing total"))
+                           .unavailable("\(companionName)'s library page is missing total"))
         }
     }
 

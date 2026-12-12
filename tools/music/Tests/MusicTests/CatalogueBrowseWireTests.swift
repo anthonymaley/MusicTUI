@@ -61,8 +61,8 @@ final class CatalogueBrowseWireTests: XCTestCase {
     private static let oldCapabilities = status(["slice.search", "slice.containerTracks"])
     private static let emptySearch = #"{"ok":true,"op":"slice.search","records":[]}"#
 
-    private static let newerNote = "Artists need a newer SpanDAC on this Mac."
-    private static let couldNotCheckNote = "Couldn't check SpanDAC for artist search."
+    private static let newerNote = "Artists need a newer \(companionName) on this Mac."
+    private static let couldNotCheckNote = "Couldn't check \(companionName) for artist search."
 
     // MARK: - The slice.search request
 
@@ -276,10 +276,10 @@ final class CatalogueBrowseWireTests: XCTestCase {
         }
         XCTAssertThrowsError(try provider(Wire(reply)).artistAlbums(artistID: "1", limit: 25)) {
             XCTAssertEqual($0 as? MusicProviderError, .notImplemented(
-                "This SpanDAC build can't list an artist's catalogue albums — update SpanDAC"))
+                "This \(companionName) build can't list an artist's catalogue albums — update \(companionName)"))
         }
         XCTAssertEqual(BridgeMusicProvider.unsupportedSentence(forWireOp: "slice.artistAlbums"),
-                       "This SpanDAC build can't list an artist's catalogue albums — update SpanDAC")
+                       "This \(companionName) build can't list an artist's catalogue albums — update \(companionName)")
     }
 
     /// SpanDAC's own refusal sentence (404 `unresolvable`) reaches the person

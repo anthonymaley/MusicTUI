@@ -55,7 +55,7 @@ struct SpanDACLibraryRelations: SpanDACLibraryRelationsReading {
 
     func relations(catalogueIDs: [String]) throws -> [String: [String?]] {
         guard let line = Self.encode(["op": spandacLibraryRelationsOp, "ids": catalogueIDs]) else {
-            throw SpanDACLibraryOpError.failed("Couldn't write the request to SpanDAC.")
+            throw SpanDACLibraryOpError.failed("Couldn't write the request to \(companionName).")
         }
         let raw: String
         do {
@@ -77,7 +77,7 @@ struct SpanDACLibraryRelations: SpanDACLibraryRelationsReading {
 
     // MARK: Wire
 
-    private static let unreadableText = "SpanDAC sent an unreadable reply."
+    private static let unreadableText = "\(companionName) sent an unreadable reply."
     private static let unreadable = SpanDACLibraryOpError.failed(unreadableText)
 
     private static func encode(_ body: [String: Any]) -> String? {
@@ -95,7 +95,7 @@ struct SpanDACLibraryRelations: SpanDACLibraryRelationsReading {
 
     private static func detail(of reply: [String: Any]) -> String {
         let error = reply["error"] as? [String: Any]
-        return error?["detail"] as? String ?? "SpanDAC refused."
+        return error?["detail"] as? String ?? "\(companionName) refused."
     }
 
     /// W3: the rows of an ok reply as id -> aliases, or nil when `items` is

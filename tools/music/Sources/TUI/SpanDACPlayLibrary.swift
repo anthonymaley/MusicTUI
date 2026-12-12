@@ -111,13 +111,13 @@ extension SourceAppControl {
         // Fail closed: a revision that is missing, blank or for another kind of
         // list would prove nothing about the list the play names.
         guard (reply["kind"] as? String) == kind.rawValue else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceListRevOp) reply is for another kind of list")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceListRevOp) reply is for another kind of list")
         }
         guard let rev = Self.listRev(reply["list_rev"]) else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceListRevOp) reply has no list_rev")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceListRevOp) reply has no list_rev")
         }
         guard let count = Self.index(reply["count"]) else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceListRevOp) reply has a count that is not a count")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceListRevOp) reply has a count that is not a count")
         }
         return SpanDACListRev(listRev: rev, count: count)
     }
@@ -181,7 +181,7 @@ extension SourceAppControl {
                                   readingWith control: SourceAppControl) throws -> SpanDACPlayResult {
         func count(_ key: String) throws -> Int {
             guard let n = index(reply[key]) else {
-                throw SourceAppError.malformedReply("SpanDAC's \(sourcePlayLibraryOp) reply has a \(key) that is not a count")
+                throw SourceAppError.malformedReply("\(companionName)'s \(sourcePlayLibraryOp) reply has a \(key) that is not a count")
             }
             return n
         }
@@ -191,11 +191,11 @@ extension SourceAppControl {
         let notInLibrary = reply["skipped_not_in_library"] == nil ? 0 : try count("skipped_not_in_library")
         guard let wireStatus = reply["status"] as? [String: Any],
               let status = decodeStatus(wireStatus, readingWith: control) else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourcePlayLibraryOp) reply has no status")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourcePlayLibraryOp) reply has no status")
         }
         guard let token = queueToken(reply["queue_token"]), status.queueToken == token else {
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(sourcePlayLibraryOp) reply has no queue_token, or two that differ")
+                "\(companionName)'s \(sourcePlayLibraryOp) reply has no queue_token, or two that differ")
         }
         return SpanDACPlayResult(queue: bridgeNow(from: status).queue,
                                  skippedUnavailable: unavailable, skippedVideos: videos,

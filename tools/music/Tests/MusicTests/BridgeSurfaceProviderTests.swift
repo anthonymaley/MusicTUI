@@ -213,19 +213,19 @@ final class BridgeSurfaceProviderTests: XCTestCase {
     }
 
     private let newReads: [NewRead] = [
-        NewRead(op: "slice.search", sentence: "This SpanDAC build can't search the catalogue — update SpanDAC") {
+        NewRead(op: "slice.search", sentence: "This \(companionName) build can't search the catalogue — update \(companionName)") {
             try $0.searchCatalogue(term: "x", limit: 10) },
-        NewRead(op: "slice.liveStations", sentence: "This SpanDAC build can't list live stations — update SpanDAC") {
+        NewRead(op: "slice.liveStations", sentence: "This \(companionName) build can't list live stations — update \(companionName)") {
             try $0.liveStations() },
         NewRead(op: "slice.personalStations",
-                sentence: "This SpanDAC build can't show your personal station — update SpanDAC") {
+                sentence: "This \(companionName) build can't show your personal station — update \(companionName)") {
             try $0.personalStations() },
-        NewRead(op: "slice.station", sentence: "This SpanDAC build can't look up a station — update SpanDAC") {
+        NewRead(op: "slice.station", sentence: "This \(companionName) build can't look up a station — update \(companionName)") {
             try $0.station(id: "ra.1") as Any },
         NewRead(op: "slice.recentTracks",
-                sentence: "This SpanDAC build can't show your listening history — update SpanDAC") {
+                sentence: "This \(companionName) build can't show your listening history — update \(companionName)") {
             try $0.recentTracks(limit: 10) },
-        NewRead(op: "slice.heavyRotation", sentence: "This SpanDAC build can't show heavy rotation — update SpanDAC") {
+        NewRead(op: "slice.heavyRotation", sentence: "This \(companionName) build can't show heavy rotation — update \(companionName)") {
             try $0.heavyRotation(limit: 10) },
     ]
 
@@ -243,7 +243,7 @@ final class BridgeSurfaceProviderTests: XCTestCase {
     func testNewReadsTranslateRefusalsAsTheLibraryReadsDo() {
         for read in newReads {
             let cases: [(String, MusicProviderError)] = [
-                (refusal(read.op, "unauthorized"), .unavailable("SpanDAC has not been granted Apple Music access")),
+                (refusal(read.op, "unauthorized"), .unavailable("\(companionName) has not been granted Apple Music access")),
                 (refusal(read.op, "warming", "w", extra: #","retry_after":2"#), .warming("w", retryAfter: 2)),
                 (refusal(read.op, "stale_generation", "s"), .staleGeneration("s")),
                 (refusal(read.op, "not_found", "SpanDAC's words"), .refused("SpanDAC's words")),
@@ -254,7 +254,7 @@ final class BridgeSurfaceProviderTests: XCTestCase {
                 }
             }
             XCTAssertThrowsError(try read.call(provider(Wire { _ in throw SourceAppError.notRunning })), read.op) {
-                XCTAssertEqual($0 as? MusicProviderError, .unavailable("SpanDAC is not running"), read.op)
+                XCTAssertEqual($0 as? MusicProviderError, .unavailable("\(companionName) is not running"), read.op)
             }
         }
     }
@@ -303,21 +303,21 @@ final class BridgeSurfaceProviderTests: XCTestCase {
         let album = DiscoverItem(id: "1", name: "A", subtitle: nil, url: nil, artworkURL: nil,
                                  detail: .album(trackCount: nil, year: nil, genre: nil))
         let cases: [(String, () throws -> Any)] = [
-            ("This SpanDAC build can't show Discover — update SpanDAC", { try p.discoverRails(limit: 30) }),
-            ("This SpanDAC build can't list a Discover item's tracks — update SpanDAC",
+            ("This \(companionName) build can't show Discover — update \(companionName)", { try p.discoverRails(limit: 30) }),
+            ("This \(companionName) build can't list a Discover item's tracks — update \(companionName)",
              { try p.containerTracks(for: album) }),
-            ("This SpanDAC build can't search stations — update SpanDAC",
+            ("This \(companionName) build can't search stations — update \(companionName)",
              { try p.searchStations(term: "x", limit: 25) }),
-            ("This SpanDAC build can't list live stations — update SpanDAC", { try p.liveStations() }),
-            ("This SpanDAC build can't show your personal station — update SpanDAC", { try p.personalStations() }),
-            ("This SpanDAC build can't look up a station — update SpanDAC", { try p.station(id: "ra.1") as Any }),
-            ("This SpanDAC build can't play a station — update SpanDAC",
+            ("This \(companionName) build can't list live stations — update \(companionName)", { try p.liveStations() }),
+            ("This \(companionName) build can't show your personal station — update \(companionName)", { try p.personalStations() }),
+            ("This \(companionName) build can't look up a station — update \(companionName)", { try p.station(id: "ra.1") as Any }),
+            ("This \(companionName) build can't play a station — update \(companionName)",
              { try p.playStation(id: "ra.1", name: "S", url: nil) }),
-            ("This SpanDAC build can't play catalogue songs — update SpanDAC", { try p.playCatalogue(ids: ["1"]) }),
-            ("This SpanDAC build can't search the catalogue — update SpanDAC",
+            ("This \(companionName) build can't play catalogue songs — update \(companionName)", { try p.playCatalogue(ids: ["1"]) }),
+            ("This \(companionName) build can't search the catalogue — update \(companionName)",
              { try p.searchCatalogue(term: "x", limit: 10) }),
-            ("This SpanDAC build can't show your listening history — update SpanDAC", { try p.recentTracks(limit: 10) }),
-            ("This SpanDAC build can't show heavy rotation — update SpanDAC", { try p.heavyRotation(limit: 10) }),
+            ("This \(companionName) build can't show your listening history — update \(companionName)", { try p.recentTracks(limit: 10) }),
+            ("This \(companionName) build can't show heavy rotation — update \(companionName)", { try p.heavyRotation(limit: 10) }),
         ]
         for (sentence, call) in cases {
             XCTAssertThrowsError(try call(), sentence) {

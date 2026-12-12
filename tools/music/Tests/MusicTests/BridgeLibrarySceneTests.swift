@@ -350,7 +350,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertTrue(settle(s) { s.songsForTest.count == 2 })
 
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertTrue(out.contains("Songs \u{2014} SpanDAC library (15,646)"),
+        XCTAssertTrue(out.contains("Songs \u{2014} \(companionName) library (15,646)"),
                       "the list did not say which library it is showing: \(out)")
         wire.release(at: 1)
     }
@@ -390,7 +390,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
 
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertFalse(out.contains("Aquarama"), "a row from the old generation survived: \(out)")
-        XCTAssertTrue(out.contains("Songs \u{2014} SpanDAC library (2)"),
+        XCTAssertTrue(out.contains("Songs \u{2014} \(companionName) library (2)"),
                       "the count is still the old observation's: \(out)")
     }
 
@@ -420,12 +420,12 @@ final class BridgeLibrarySceneTests: XCTestCase {
         toSongs(s)
 
         XCTAssertTrue(settle(s) { status.current() != nil }, "the failure was silent")
-        XCTAssertEqual(status.current()?.text, "SpanDAC has not been granted Apple Music access")
+        XCTAssertEqual(status.current()?.text, "\(companionName) has not been granted Apple Music access")
         XCTAssertTrue(s.songsForTest.isEmpty, "a failed SpanDAC read produced rows anyway")
         XCTAssertFalse(spy.wasAsked, "SpanDAC mode fell back to the AppleScript library")
 
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertTrue(out.contains("SpanDAC has not been granted Apple Music access"),
+        XCTAssertTrue(out.contains("\(companionName) has not been granted Apple Music access"),
                       "the list showed a generic message: \(out)")
         XCTAssertFalse(out.contains("(no songs)"), "a refusal rendered as an empty library: \(out)")
     }
@@ -455,8 +455,8 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertEqual(s.songsForTest.map(\.id), ["i.aaa", "i.ccc"])
         XCTAssertEqual(wire.sent("slice.librarySongs").count, 2)
         // The count is Bridge's, read from the wire, never assumed here.
-        XCTAssertTrue(s.render(frame: frame, snapshot: idle).contains("Songs \u{2014} SpanDAC library (15,697)"),
-                      "the count did not come from SpanDAC: \(s.render(frame: frame, snapshot: idle))")
+        XCTAssertTrue(s.render(frame: frame, snapshot: idle).contains("Songs \u{2014} \(companionName) library (15,697)"),
+                      "the count did not come from \(companionName): \(s.render(frame: frame, snapshot: idle))")
     }
 
     // MARK: - Not ready yet is not empty
@@ -534,7 +534,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
                        "the retries were not bounded at \(LibraryWarmUp.maxTotalWait)s of waiting")
 
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertTrue(out.contains("SpanDAC is still preparing your library - press r to retry"),
+        XCTAssertTrue(out.contains("\(companionName) is still preparing your library - press r to retry"),
                       "the list did not say it had stopped: \(out)")
         XCTAssertFalse(out.contains("(no songs)"), "it rendered as an empty library: \(out)")
     }
@@ -554,7 +554,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertTrue(settle(s) { s.songsForTest.count == 1 }, "a stale page was refused")
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertTrue(out.contains("Aquarama"))
-        XCTAssertTrue(out.contains("Songs \u{2014} SpanDAC library (15,697)"))
+        XCTAssertTrue(out.contains("Songs \u{2014} \(companionName) library (15,697)"))
         XCTAssertFalse(out.contains("Preparing your library"), "freshness was reported as warming: \(out)")
         XCTAssertFalse(out.contains("press r to retry"), "freshness was reported as a failure: \(out)")
     }
@@ -726,7 +726,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertEqual(wire.sent("slice.librarySongs").count, 1)
 
         _ = s.handle(.char("r"))
-        XCTAssertEqual(status.current()?.text, "Asking SpanDAC for your library again\u{2026}")
+        XCTAssertEqual(status.current()?.text, "Asking \(companionName) for your library again\u{2026}")
         XCTAssertTrue(settle(s) { s.songsForTest.count == 3 }, "the retry never re-read SpanDAC")
         XCTAssertEqual(s.songsForTest.map(\.id), ["i.aaa", "i.bbb", "i.ccc"])
     }
@@ -752,18 +752,18 @@ final class BridgeLibrarySceneTests: XCTestCase {
         toSongs(s)
         XCTAssertTrue(settle(s) { s.songsForTest.count == 3 })
         XCTAssertTrue(s.render(frame: frame, snapshot: idle)
-                       .contains("Songs \u{2014} SpanDAC library (15,646)"))
+                       .contains("Songs \u{2014} \(companionName) library (15,646)"))
 
         go(s, to: .albums)
         XCTAssertTrue(settle(s) { s.render(frame: frame, snapshot: idle).contains("In Rainbows") })
         XCTAssertTrue(s.render(frame: frame, snapshot: idle)
-                       .contains("Albums \u{2014} SpanDAC library (3,012)"),
+                       .contains("Albums \u{2014} \(companionName) library (3,012)"),
                       "the Albums count did not come from the wire: \(s.render(frame: frame, snapshot: idle))")
 
         go(s, to: .artists)
         XCTAssertTrue(settle(s) { s.render(frame: frame, snapshot: idle).contains("Radiohead") })
         XCTAssertTrue(s.render(frame: frame, snapshot: idle)
-                       .contains("Artists \u{2014} SpanDAC library (1,801)"),
+                       .contains("Artists \u{2014} \(companionName) library (1,801)"),
                       "the Artists count did not come from the wire: \(s.render(frame: frame, snapshot: idle))")
     }
 

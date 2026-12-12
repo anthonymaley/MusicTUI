@@ -33,7 +33,7 @@ extension SpanDACCataloguePlayer {
         } catch SpanDACLibraryOpError.notOffered {
             return .refused(updateSpanDACToPlayOnMusicTUI)
         } catch {
-            return .refused("SpanDAC couldn't check your library, so nothing was played. "
+            return .refused("\(companionName) couldn't check your library, so nothing was played. "
                             + error.localizedDescription)
         }
         let missing = distinct.filter { id in
@@ -47,7 +47,7 @@ extension SpanDACCataloguePlayer {
                 return .outcomeUnknown(title: title)
             } catch {
                 if case SpanDACLibraryOpError.notOffered = error { return .refused(updateSpanDACToPlayOnMusicTUI) }
-                return .refused("SpanDAC couldn't add '\(title)' to your library, so nothing was played. "
+                return .refused("\(companionName) couldn't add '\(title)' to your library, so nothing was played. "
                                 + error.localizedDescription)
             }
         }

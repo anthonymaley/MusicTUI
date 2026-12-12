@@ -163,7 +163,7 @@ final class SpanDACOutputTabTests: XCTestCase {
             seen: [sighting(other, name: "Kitchen iPad"), sighting(ipad, name: "Studio iPad")],
             probes: [:], pairing: nil, forgetPrompt: nil, selected: nil)
         XCTAssertEqual(rows.map(\.name), ["Studio iPad", "Kitchen iPad"])
-        XCTAssertEqual(rows.map(\.note), ["checking…", "not paired · open SpanDAC on it to pair"])
+        XCTAssertEqual(rows.map(\.note), ["checking…", "not paired · open \(companionName) on it to pair"])
         XCTAssertEqual(rows.map(\.state), [.checking, .notPaired(pairable: false)])
         XCTAssertEqual(rows.map(\.ready), [false, false], "seen on the network is never ready")
 
@@ -191,7 +191,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         let asleep = spandacOutputRows(paired: [record(ipad, name: "Studio iPad")], seen: [],
                                        probes: [ipad: .unreachable(SpanDACLinkFailure.asleep.note)],
                                        pairing: nil, forgetPrompt: nil, selected: nil)
-        XCTAssertEqual(asleep.first?.state, .unreachable("asleep or closed · open SpanDAC on the device"))
+        XCTAssertEqual(asleep.first?.state, .unreachable("asleep or closed · open \(companionName) on the device"))
     }
 
     /// `ready` is exactly `state == .ready`, for every state a row can take.
@@ -253,8 +253,8 @@ final class SpanDACOutputTabTests: XCTestCase {
         waitUntil { o.rows(selected: nil).allSatisfy { $0.note != "checking…" } }
         XCTAssertEqual(row(o, ipad)?.note, "ready")
         XCTAssertEqual(row(o, ipad)?.output, SourceOutputInfo(dac: .connected, name: "SSL 2+", maxRateHz: 192000))
-        XCTAssertEqual(row(o, other)?.note, "asleep or closed · open SpanDAC on the device")
-        XCTAssertEqual(row(o, other)?.state, .unreachable("asleep or closed · open SpanDAC on the device"))
+        XCTAssertEqual(row(o, other)?.note, "asleep or closed · open \(companionName) on the device")
+        XCTAssertEqual(row(o, other)?.state, .unreachable("asleep or closed · open \(companionName) on the device"))
     }
 
     /// A SpanDAC that answers with no DAC on its cable is not ready, with the
@@ -277,7 +277,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         let o = outputs(pairs: pairs, reply: { _ in self.playerDisconnected })
         o.activated()
         waitUntil { self.row(o, self.ipad)?.state != .checking }
-        let sentence = "SpanDAC lost its connection to Apple Music's player. Relaunch SpanDAC to play again."
+        let sentence = "\(companionName) lost its connection to Apple Music's player. Relaunch \(companionName) to play again."
         XCTAssertEqual(row(o, ipad)?.state, .notReady(sentence))
         XCTAssertEqual(row(o, ipad)?.ready, false)
         XCTAssertEqual(row(o, ipad)?.note, sentence)
@@ -330,9 +330,9 @@ final class SpanDACOutputTabTests: XCTestCase {
         let asleep = outputsAnswering(pairs: pairs, answer: { _ in throw SourceAppError.link(.asleep) })
         asleep.activated()
         waitUntil { self.row(asleep, self.ipad)?.state != .checking }
-        XCTAssertEqual(row(asleep, ipad)?.state, .unreachable("asleep or closed · open SpanDAC on the device"))
+        XCTAssertEqual(row(asleep, ipad)?.state, .unreachable("asleep or closed · open \(companionName) on the device"))
         XCTAssertEqual(SpanDACOutputs.probe(for: .localNetworkDenied), .localNetworkDenied)
-        XCTAssertEqual(SpanDACOutputs.probe(for: .asleep), .unreachable("asleep or closed · open SpanDAC on the device"))
+        XCTAssertEqual(SpanDACOutputs.probe(for: .asleep), .unreachable("asleep or closed · open \(companionName) on the device"))
     }
 
     /// A reply that never comes (or a close mid-request) stays "did not
@@ -459,7 +459,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         XCTAssertFalse(o.isPairing)
         XCTAssertEqual(posts.all.count, 0)
         XCTAssertEqual(row(o, other)?.state, .notPaired(pairable: false))
-        XCTAssertEqual(row(o, other)?.note, "not paired · open SpanDAC on it to pair")
+        XCTAssertEqual(row(o, other)?.note, "not paired · open \(companionName) on it to pair")
         o.pair(ipad)   // not seen at all
         XCTAssertTrue(driver.begun.isEmpty)
     }
@@ -578,7 +578,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         let cases: [(SpanDACPairFailure, String)] = [
             (.busy, "pairing with another Mac  try again in a moment"),
             (.tooMany, "asked this Mac to wait  try again shortly"),
-            (.windowClosed, "not ready to pair  open SpanDAC on it"),
+            (.windowClosed, "not ready to pair  open \(companionName) on it"),
         ]
         for (failure, copy) in cases {
             let browser = FakeSpanDACBrowser(), driver = FakePairingDriver()
@@ -617,7 +617,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         driver.events?(.code("482 913", sourceName: "Kitchen iPad"))
         XCTAssertEqual(driver.handle.answers, [true], "MusicTUI answers its own confirmation automatically")
         driver.events?(.finished(.failure(.codesDiffer)))
-        XCTAssertEqual(posts.all.last?.0, "Codes differ; nothing was paired. Try again from SpanDAC.")
+        XCTAssertEqual(posts.all.last?.0, "Codes differ; nothing was paired. Try again from \(companionName).")
         XCTAssertEqual(posts.all.last?.1, true)
         XCTAssertEqual(pairs.pairs(), [])
         XCTAssertEqual(row(o, other)?.state, .notPaired(pairable: true))
@@ -653,8 +653,8 @@ final class SpanDACOutputTabTests: XCTestCase {
             XCTAssertFalse(lower.contains("tap pair"), text)
             XCTAssertFalse(lower.contains("pair button"), text)
         }
-        XCTAssertEqual(SpanDACPairFailure.windowClosed.sentence, "SpanDAC is not ready to pair; open it on the device.")
-        XCTAssertEqual(SpanDACPairFailure.tooMany.sentence, "SpanDAC asked this Mac to wait before pairing again.")
+        XCTAssertEqual(SpanDACPairFailure.windowClosed.sentence, "\(companionName) is not ready to pair; open it on the device.")
+        XCTAssertEqual(SpanDACPairFailure.tooMany.sentence, "\(companionName) asked this Mac to wait before pairing again.")
         XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "too_many"), .tooMany)
     }
 
@@ -681,7 +681,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         o.answer(true)
         XCTAssertEqual(pairs.pairs(), [])
         XCTAssertEqual(cancelled, 1)
-        XCTAssertEqual(posts.texts.last, "Forgot Studio iPad. Remove this Mac in SpanDAC on Studio iPad too.")
+        XCTAssertEqual(posts.texts.last, "Forgot Studio iPad. Remove this Mac in \(companionName) on Studio iPad too.")
     }
 
     // MARK: - Discovery runs only while it is wanted
@@ -765,8 +765,8 @@ final class SpanDACOutputTabTests: XCTestCase {
         let s = scene(mode: .source, outputs: fake, speakers: [["name": "Kitchen", "selected": true, "volume": 50]])
         let lines = screen(s)
         func line(_ needle: String) -> Int? { lines.firstIndex { $0.contains(needle) } }
-        guard let header = line("SPANDAC"), let mac = line("1  Studio Mac"), let pad = line("2  Studio iPad"),
-              let music = line("MUSICTUI"), let kitchen = line("Kitchen") else {
+        guard let header = line("MUSICTUI COMPANION"), let mac = line("1  Studio Mac"), let pad = line("2  Studio iPad"),
+              let music = lines.firstIndex(where: { $0.contains("MUSICTUI") && !$0.contains("MUSICTUI COMPANION") }), let kitchen = line("Kitchen") else {
             return XCTFail(lines.joined(separator: "\n"))
         }
         XCTAssertLessThan(header, mac)
@@ -822,7 +822,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         XCTAssertEqual(s.handle(.enter), .redraw)
         XCTAssertTrue(waitFor(finished, count: 1))
         XCTAssertEqual(modeOnDisk(), .networkSource(ipad))
-        XCTAssertEqual(status.current()?.text, "Output: SpanDAC \u{00B7} Studio iPad")
+        XCTAssertEqual(status.current()?.text, "Output: \(companionName) \u{00B7} Studio iPad")
         usleep(200_000)
         XCTAssertEqual(finished.count, 1, "one Enter, one switch: no separate mode row to choose first")
         XCTAssertEqual(fake.pairCalls, [])
@@ -904,7 +904,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         for target in [PlaybackMode.source, .networkSource(ipad)] {
             XCTAssertThrowsError(try routing.switchMode(
                 to: target,
-                readiness: { .unavailable("SpanDAC is still checking for a DAC") },
+                readiness: { .unavailable("\(companionName) is still checking for a DAC") },
                 pauseOutgoing: { _ in XCTFail("nothing may be paused"); return false },
                 dropQueue: { _ in XCTFail("nothing may be dropped") }))
         }
@@ -926,7 +926,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         fake.onPairedAndReady?(other, "Kitchen iPad")
         XCTAssertTrue(waitFor(finished, count: 1))
         XCTAssertEqual(modeOnDisk(), .networkSource(other), "exactly that sourceID")
-        XCTAssertEqual(status.current()?.text, "Output: SpanDAC \u{00B7} Kitchen iPad")
+        XCTAssertEqual(status.current()?.text, "Output: \(companionName) \u{00B7} Kitchen iPad")
 
         // A forgotten or broken pair pairs again the same way, and a device
         // that just refused gets one more try per Enter (pairing itself
@@ -1057,8 +1057,8 @@ final class SpanDACOutputTabTests: XCTestCase {
         let s = scene(mode: .source, outputs: fake, speakers: [["name": "Kitchen", "selected": true, "volume": 50]])
         for width in [100, 60] {
             let text = screen(s, width: width).joined(separator: "\n")
-            XCTAssertFalse(text.contains("SpanDAC on this Mac"), text)
-            XCTAssertFalse(text.contains("Select a SpanDAC and press Enter to pair"), text)
+            XCTAssertFalse(text.contains("\(companionName) on this Mac"), text)
+            XCTAssertFalse(text.contains("Select a \(companionName) and press Enter to pair"), text)
             XCTAssertFalse(text.contains("AirPlay Outputs"), text)
             XCTAssertFalse(text.contains("tap Pair"), text)
         }
@@ -1079,21 +1079,21 @@ final class SpanDACOutputTabTests: XCTestCase {
         let fake = FakeSpanDACOutputs([spandacRow(ipad, "Studio iPad", .ready, output: ssl)])
         let network = scene(mode: .networkSource(ipad), outputs: fake)
         XCTAssertEqual(screen(network).first { !$0.isEmpty }?.trimmingCharacters(in: .whitespaces),
-                       "Playing through  SpanDAC \u{2192} Studio iPad \u{2192} SSL 2+ \u{00B7} 192 kHz")
+                       "Playing through  \(companionName) \u{2192} Studio iPad \u{2192} SSL 2+ \u{00B7} 192 kHz")
 
         // No rate known: that part is left out.
         fake.set([spandacRow(ipad, "Studio iPad", .ready,
                              output: SourceOutputInfo(dac: .connected, name: "SSL 2+", maxRateHz: nil))])
         _ = network.tick(snapshot: outputTabSnapshot())
         XCTAssertEqual(screen(network).first { !$0.isEmpty }?.trimmingCharacters(in: .whitespaces),
-                       "Playing through  SpanDAC \u{2192} Studio iPad \u{2192} SSL 2+")
+                       "Playing through  \(companionName) \u{2192} Studio iPad \u{2192} SSL 2+")
 
         // Not ready: the line says why, and the output stays where it is.
         fake.set([spandacRow(ipad, "Studio iPad", .notReady("plug in your DAC"),
                              output: SourceOutputInfo(dac: .notConnected, name: nil, maxRateHz: nil))])
         _ = network.tick(snapshot: outputTabSnapshot())
         let top = screen(network).first { !$0.isEmpty } ?? ""
-        XCTAssertTrue(top.contains("SpanDAC \u{2192} Studio iPad"), top)
+        XCTAssertTrue(top.contains("\(companionName) \u{2192} Studio iPad"), top)
         XCTAssertTrue(top.contains("not ready  plug in your DAC"), top)
         XCTAssertEqual(modeOnDisk(), .networkSource(ipad))
 
@@ -1102,7 +1102,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         mac.deliverMacStatusForTest(readiness: .ready, output: ssl)
         _ = mac.tick(snapshot: outputTabSnapshot())
         XCTAssertEqual(screen(mac).first { !$0.isEmpty }?.trimmingCharacters(in: .whitespaces),
-                       "Playing through  SpanDAC \u{2192} Studio Mac \u{2192} SSL 2+ \u{00B7} 192 kHz")
+                       "Playing through  \(companionName) \u{2192} Studio Mac \u{2192} SSL 2+ \u{00B7} 192 kHz")
     }
 
     func testNoFallbackWhenTheSelectedSpanDACBecomesUnavailable() {
@@ -1154,9 +1154,9 @@ final class SpanDACOutputTabTests: XCTestCase {
         put(s, at: 2)
         XCTAssertEqual(s.footerHint, "\(move)   Enter Play here   \(always)")
         put(s, at: 3)
-        XCTAssertEqual(s.footerHint, "\(move)   Enter Stop using SpanDAC   \(always)")
+        XCTAssertEqual(s.footerHint, "\(move)   Enter Stop using \(companionName)   \(always)")
         put(s, at: 4)
-        XCTAssertEqual(s.footerHint, "\(move)   Enter Use MusicTUI   \(always)", "volume is refused on a SpanDAC output, so the hint is not offered")
+        XCTAssertEqual(s.footerHint, "\(move)   Enter Use MusicTUI   \(always)", "volume is refused on a \(companionName) output, so the hint is not offered")
         fake.isPairing = true
         XCTAssertEqual(s.footerHint, "Esc Cancel pairing")
         fake.isPairing = false
@@ -1200,10 +1200,10 @@ final class SpanDACOutputTabTests: XCTestCase {
         for key in [KeyPress.right, .left] {
             _ = s.handle(key)
             actions.waitUntilIdle()
-            XCTAssertEqual(scripts(), [], "no AppleScript is sent while SpanDAC is selected (\(key))")
+            XCTAssertEqual(scripts(), [], "no AppleScript is sent while \(companionName) is selected (\(key))")
             XCTAssertEqual(kitchenVolume(s), 50, "the bar does not move (\(key))")
             let toast = status.current()
-            XCTAssertEqual(toast?.text, "Volume is MusicTUI only; SpanDAC plays at the Mac's output level.")
+            XCTAssertEqual(toast?.text, "Volume is MusicTUI only; \(companionName) plays at the Mac's output level.")
             XCTAssertEqual(toast?.isError, true)
         }
     }

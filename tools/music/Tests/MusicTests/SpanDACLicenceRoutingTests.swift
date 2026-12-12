@@ -460,7 +460,7 @@ final class SpanDACLicenceRoutingTests: XCTestCase {
             XCTAssertEqual(($0 as? ActionError)?.message, macPlayOutRefusal)
         }
         XCTAssertEqual(macPlayOutRefusal,
-                       "SpanDAC for Mac is finishing its queue without a licence; stop it or let it end to play something new.")
+                       "\(companionName) for Mac is finishing its queue without a licence; stop it or let it end to play something new.")
         XCTAssertEqual(rig.sent.count, 5, "nothing was sent for the refused play")
         XCTAssertEqual(c.playSerial, serial)
         XCTAssertEqual(c.playOutMode, .source)
@@ -637,7 +637,7 @@ final class SpanDACLicenceRoutingTests: XCTestCase {
                 XCTAssertThrowsError(try run(c, action, log, origin: origin), label) {
                     XCTAssertEqual(($0 as? ActionError)?.message, iPhoneIPadNeedsLicensedMac, label)
                 }
-                XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad SpanDAC needs SpanDAC for Mac, licensed.")
+                XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed.")
                 XCTAssertEqual(log.log, [], "nothing started: \(label)")
                 XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to the device: \(label)")
                 XCTAssertEqual(c.playSerial, serial, label)

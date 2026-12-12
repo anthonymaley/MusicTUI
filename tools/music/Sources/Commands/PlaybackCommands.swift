@@ -772,7 +772,7 @@ final class SpanDACCataloguePlayer {
         } catch {
             lock.lock(); unknown[id] = nil; lock.unlock()
             if case SpanDACLibraryOpError.notOffered = error { return .refused(updateSpanDACToPlayOnMusicTUI) }
-            return .refused("SpanDAC couldn't add '\(label)' to your library, so nothing was played. "
+            return .refused("\(companionName) couldn't add '\(label)' to your library, so nothing was played. "
                             + (error.localizedDescription))
         }
         lock.lock(); unknown[id] = nil; lock.unlock()
@@ -830,7 +830,7 @@ final class SpanDACCataloguePlayer {
         } catch SpanDACLibraryOpError.notOffered {
             return .failure(LookupFailed(updateSpanDACToPlayOnMusicTUI))
         } catch {
-            return .failure(LookupFailed("SpanDAC couldn't check your library, so nothing was played. "
+            return .failure(LookupFailed("\(companionName) couldn't check your library, so nothing was played. "
                                          + error.localizedDescription))
         }
         guard case .some(.some(let alias)) = found[song.catalogueID] else { return .success(nil) }

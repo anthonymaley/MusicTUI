@@ -309,7 +309,7 @@ final class OutputTabRenderTests: XCTestCase {
         for _ in 0..<last { _ = s.handle(.down) }
         XCTAssertTrue(screen(s, width: 80, height: 14).contains("Room 19"))
         _ = s.handle(.home)
-        XCTAssertTrue(screen(s, width: 80, height: 14).contains("SPANDAC"))
+        XCTAssertTrue(screen(s, width: 80, height: 14).contains("MUSICTUI COMPANION"))
     }
 
     func testAnExpiredSpeakerFetchCannotReplaceItsSuccessor() {
@@ -596,10 +596,10 @@ final class OutputTabRenderTests: XCTestCase {
         }
         XCTAssertEqual(text(.ready, ssl), "ready  SSL 2+ \u{00B7} 192 kHz")
         XCTAssertEqual(text(.notPaired(pairable: true)), "not paired  Enter to pair")
-        XCTAssertEqual(text(.notPaired(pairable: false)), "not paired  open SpanDAC on it to pair")
+        XCTAssertEqual(text(.notPaired(pairable: false)), "not paired  open \(companionName) on it to pair")
         XCTAssertEqual(text(.notPairableNow("busy")), "pairing with another Mac  try again in a moment")
         XCTAssertEqual(text(.notPairableNow("too_many")), "asked this Mac to wait  try again shortly")
-        XCTAssertEqual(text(.notPairableNow("closed")), "not ready to pair  open SpanDAC on it")
+        XCTAssertEqual(text(.notPairableNow("closed")), "not ready to pair  open \(companionName) on it")
         XCTAssertEqual(text(.waitingForAllow(deadline: now.addingTimeInterval(112))), "Tap Allow on iPhone.  1:52 left")
         XCTAssertEqual(spandacRowDetail(state: .waitingForAllow(deadline: now), output: nil, device: "iPhone",
                                         isThisMac: false, now: now).secondLine,
@@ -609,7 +609,7 @@ final class OutputTabRenderTests: XCTestCase {
         XCTAssertEqual(text(.notReady("plug in your DAC"), SourceOutputInfo(dac: .notConnected, name: nil, maxRateHz: nil)),
                        "plug in your DAC  no DAC on iPhone's cable")
         XCTAssertEqual(text(.notReady("plug in your DAC"), mac: true), "plug in your DAC  no DAC on this Mac")
-        XCTAssertEqual(text(.unreachable("asleep")), "not seen  open SpanDAC on it")
+        XCTAssertEqual(text(.unreachable("asleep")), "not seen  open \(companionName) on it")
         XCTAssertEqual(text(.localNetworkBlocked), "blocked  allow Local Network for your terminal in System Settings")
         XCTAssertEqual(text(.checking, SourceOutputInfo(dac: .unknown, name: nil, maxRateHz: nil)), "checking the DAC")
         XCTAssertEqual(text(.forgetPrompt), "forget? y / n")
@@ -625,7 +625,7 @@ final class OutputTabRenderTests: XCTestCase {
         XCTAssertEqual(macSpanDACRowState(readiness: .ready, output: ssl), .ready)
         XCTAssertEqual(macSpanDACRowState(readiness: .ready, output: nil), .ready, "an older SpanDAC reads as before")
         XCTAssertEqual(macSpanDACRowState(readiness: .checking, output: nil), .checking)
-        XCTAssertEqual(macSpanDACRowState(readiness: .notRunning, output: nil), .unreachable("SpanDAC is not running"))
+        XCTAssertEqual(macSpanDACRowState(readiness: .notRunning, output: nil), .unreachable("\(companionName) is not running"))
     }
 
     func testBelowSixtyColumnsTheSectionIsNotBoxed() {
@@ -634,7 +634,7 @@ final class OutputTabRenderTests: XCTestCase {
         settleOutputTab(s, speakers: 0)
         let narrow = screen(s, width: 50)
         XCTAssertFalse(narrow.contains("\u{256D}"), narrow)
-        XCTAssertTrue(narrow.contains("SPANDAC"), narrow)
+        XCTAssertTrue(narrow.contains("MUSICTUI COMPANION"), narrow)
         XCTAssertTrue(narrow.contains("2  iPhone"), narrow)
         XCTAssertTrue(screen(s, width: 60).contains("\u{256D}"))
     }
@@ -761,7 +761,7 @@ final class OutputTabRenderTests: XCTestCase {
                 try raw.write(toFile: base + ".ansi", atomically: true, encoding: .utf8)
                 try text.write(toFile: base + ".txt", atomically: true, encoding: .utf8)
                 written.append(base)
-                XCTAssertTrue(text.contains("SPANDAC"), "\(c.name) at \(width)")
+                XCTAssertTrue(text.contains("MUSICTUI COMPANION"), "\(c.name) at \(width)")
             }
         }
         XCTAssertEqual(written.count, 34)

@@ -178,7 +178,7 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         goToSubView(s1, .songs)
         XCTAssertTrue(settleScene(s1) { s1.songsForTest.map(\.id) == ["s1"] })
         XCTAssertEqual(spanDAC.data.sent("slice.librarySongs").count, 1)
-        XCTAssertEqual(spanDACSpy.count("onSongs"), 0, "SpanDAC data read the AppleScript library")
+        XCTAssertEqual(spanDACSpy.count("onSongs"), 0, "\(companionName) data read the AppleScript library")
         XCTAssertEqual(spanDAC.output.requestCount, 0)
         XCTAssertEqual(spanDAC.built.outputModes, [], "a read built an OUTPUT client")
 
@@ -192,7 +192,7 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         XCTAssertTrue(settleScene(s2) { s2.songsForTest.map(\.id) == ["a1"] })
         XCTAssertGreaterThan(openSpy.count("onSongs"), 0)
         XCTAssertEqual(open.data.requestCount, 0)
-        XCTAssertEqual(open.built.dataCount, 0, "open data built a SpanDAC data client")
+        XCTAssertEqual(open.built.dataCount, 0, "open data built a \(companionName) data client")
         XCTAssertEqual(open.built.outputModes, [])
     }
 
@@ -251,9 +251,9 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         XCTAssertTrue(wait { r.handoff.calls.count == 2 })
         XCTAssertEqual(r.handoff.calls.last, HandoffSpy.Call(ids: ["s1"], startAt: 1, shuffle: false, title: "Nude"))
 
-        XCTAssertTrue(r.data.sent("slice.queue").isEmpty, "a SpanDAC queue was sent for the MusicTUI output")
+        XCTAssertTrue(r.data.sent("slice.queue").isEmpty, "a \(companionName) queue was sent for the MusicTUI output")
         XCTAssertEqual(r.output.requestCount, 0)
-        XCTAssertEqual(r.built.outputModes, [], "the MusicTUI output built a SpanDAC output client")
+        XCTAssertEqual(r.built.outputModes, [], "the MusicTUI output built a \(companionName) output client")
         XCTAssertEqual(r.counter.callCount, 0, "the scene itself reached AppleScript (the hand-off's to do)")
     }
 
@@ -276,7 +276,7 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         _ = s.handle(.char("p"))
         XCTAssertTrue(wait { !r.handoff.calls.isEmpty }, "the playlist never reached the hand-off")
         XCTAssertEqual(r.handoff.calls.first?.ids, ["p1", "p2"])
-        let expected = LibraryProvenance.playingOnMusicTUI("Chill") + " 1 song isn't available to SpanDAC."
+        let expected = LibraryProvenance.playingOnMusicTUI("Chill") + " 1 song isn't available to \(companionName)."
         XCTAssertTrue(settleScene(s) { r.status.current()?.text == expected },
                       "got: \(String(describing: r.status.current()?.text))")
         XCTAssertEqual(r.status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true,
@@ -475,7 +475,7 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         XCTAssertEqual(r.built.outputModes, [])
 
         // The next tick reloads the list from SpanDAC on this Mac.
-        XCTAssertTrue(settleScene(s) { s.songsForTest.map(\.id) == ["s1"] }, "the list did not reload from SpanDAC")
+        XCTAssertTrue(settleScene(s) { s.songsForTest.map(\.id) == ["s1"] }, "the list did not reload from \(companionName)")
         XCTAssertEqual(r.data.sent("slice.librarySongs").count, 1)
     }
 
@@ -575,8 +575,8 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         r.actions.waitUntilIdle()
 
         XCTAssertEqual(r.counter.callCount, 0, "a blocked play reached AppleScript")
-        XCTAssertEqual(r.built.dataCount, 0, "blocked built a SpanDAC data client")
-        XCTAssertEqual(r.built.outputModes, [], "blocked built a SpanDAC output client")
+        XCTAssertEqual(r.built.dataCount, 0, "blocked built a \(companionName) data client")
+        XCTAssertEqual(r.built.outputModes, [], "blocked built a \(companionName) output client")
         XCTAssertEqual(r.data.requestCount + r.output.requestCount, 0)
         XCTAssertEqual(r.handoff.calls, [])
     }
@@ -609,8 +609,8 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         r.actions.waitUntilIdle()
         XCTAssertGreaterThan(r.counter.callCount, before, "the shipped song path never reached AppleScript")
 
-        XCTAssertEqual(r.built.dataCount, 0, "open data built a SpanDAC data client")
-        XCTAssertEqual(r.built.outputModes, [], "open data built a SpanDAC output client")
+        XCTAssertEqual(r.built.dataCount, 0, "open data built a \(companionName) data client")
+        XCTAssertEqual(r.built.outputModes, [], "open data built a \(companionName) output client")
         XCTAssertEqual(r.data.requestCount + r.output.requestCount, 0)
         XCTAssertEqual(r.handoff.calls, [])
     }

@@ -67,7 +67,7 @@ final class SpanDACLinkTests: XCTestCase {
         let got = failure { try transport(server, record: record(identity: String(repeating: "0f", count: 16))).exchange("x", timeout: 10) }
         XCTAssertEqual(got, .refused(-9864))
         XCTAssertLessThan(Date().timeIntervalSince(started), 2, "a TLS refusal must not be waited on")
-        XCTAssertEqual(got?.sentence, "SpanDAC no longer recognises this Mac; pair again")
+        XCTAssertEqual(got?.sentence, "\(companionName) no longer recognises this Mac; pair again")
         XCTAssertEqual(server.requests, [])
     }
 
@@ -91,7 +91,7 @@ final class SpanDACLinkTests: XCTestCase {
         defer { server.stop() }
         let got = failure { try transport(server).exchange(#"{"op":"slice.play"}"#, timeout: 5) }
         XCTAssertEqual(got, .unsafeCipher)
-        XCTAssertEqual(got?.sentence, "SpanDAC negotiated an unsafe cipher; update it")
+        XCTAssertEqual(got?.sentence, "\(companionName) negotiated an unsafe cipher; update it")
         XCTAssertEqual(server.negotiatedSuites, [0x00A8], "the peer did reach .ready on 0x00A8")
         // The peer's read ended (the client dropped the connection), so no byte
         // can still be on its way: the count below is final, not a snapshot.
@@ -101,14 +101,14 @@ final class SpanDACLinkTests: XCTestCase {
 
     /// Each OSStatus the handshake can end in has its sentence (3.3 item 9).
     func testEachRefusalStatusHasItsSentence() {
-        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9864), "SpanDAC no longer recognises this Mac; pair again")
+        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9864), "\(companionName) no longer recognises this Mac; pair again")
         XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9820), "The pairing secret does not match; forget and pair again")
         XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9846), "The pairing secret does not match; forget and pair again")
-        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9858), "SpanDAC refused the connection")
-        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9824), "SpanDAC refused the connection (TLS -9824)")
+        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9858), "\(companionName) refused the connection")
+        XCTAssertEqual(SpanDACLinkFailure.refusalSentence(-9824), "\(companionName) refused the connection (TLS -9824)")
         XCTAssertEqual(SourceReadiness.from(SourceAppError.link(.refused(-9864))),
-                       .unavailable("SpanDAC no longer recognises this Mac; pair again"))
-        XCTAssertEqual(SourceAppError.link(.refused(-9864)).message, "SpanDAC no longer recognises this Mac; pair again")
+                       .unavailable("\(companionName) no longer recognises this Mac; pair again"))
+        XCTAssertEqual(SourceAppError.link(.refused(-9864)).message, "\(companionName) no longer recognises this Mac; pair again")
     }
 
     func testOnlyTLS12WithTheForwardSecretSuiteIsAcceptable() {
@@ -129,7 +129,7 @@ final class SpanDACLinkTests: XCTestCase {
         let got = failure { try transport(nil, port: port).exchange("x", timeout: 10) }
         XCTAssertEqual(got, .asleep)
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
-        XCTAssertEqual(got?.note, "asleep or closed · open SpanDAC on the device")
+        XCTAssertEqual(got?.note, "asleep or closed · open \(companionName) on the device")
     }
 
     // MARK: - macOS Local Network privacy

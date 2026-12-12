@@ -64,8 +64,8 @@ final class OutputLock {
         let name: String
         switch mode {
         case .musicApp: name = musicTUIOutputName
-        case .source: name = "SpanDAC on this Mac"
-        case .networkSource: name = "a SpanDAC on the network"
+        case .source: name = "\(companionName) on this Mac"
+        case .networkSource: name = "a \(companionName) on the network"
         }
         return "Output changed to \(name) while this command ran; nothing was changed."
     }

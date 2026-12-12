@@ -71,7 +71,7 @@ final class SyncPlaysOutputTests: XCTestCase {
 
     func testOneUnidentifiedPlayIsSaidToBeUncountedAndIsNotAFailure() {
         let out = renderSyncPlays(result(unidentified: 1), json: false)
-        XCTAssertEqual(out.text, "1 play SpanDAC couldn't identify was not counted.")
+        XCTAssertEqual(out.text, "1 play \(companionName) couldn't identify was not counted.")
         XCTAssertEqual(out.exit, 0)
     }
 
@@ -82,7 +82,7 @@ final class SyncPlaysOutputTests: XCTestCase {
         XCTAssertEqual(out.text, """
             Recorded 1 library play in Apple's Music player.
               Teardrop — Massive Attack
-            4 plays SpanDAC couldn't identify were not counted.
+            4 plays \(companionName) couldn't identify were not counted.
             """)
         XCTAssertEqual(out.exit, 0)
     }
@@ -181,21 +181,21 @@ final class SyncPlaysOutputTests: XCTestCase {
 
     func testBridgeNotRunning() {
         let out = renderSyncPlays(result(fetch: .bridgeNotRunning), json: false)
-        XCTAssertEqual(out.text, "SpanDAC is not running, so no new plays could be read.")
+        XCTAssertEqual(out.text, "\(companionName) is not running, so no new plays could be read.")
         XCTAssertEqual(out.exit, 1)
     }
 
     func testBridgeTooOld() {
         let out = renderSyncPlays(result(fetch: .bridgeTooOld), json: false)
         XCTAssertEqual(out.text,
-                       "SpanDAC is older than this MusicTUI and does not record plays — update SpanDAC.")
+                       "\(companionName) is older than this MusicTUI and does not record plays — update \(companionName).")
         XCTAssertEqual(out.exit, 1)
     }
 
     func testLedgerReplacedIsReportedButDoesNotFail() {
         let out = renderSyncPlays(result(fetch: .ledgerReplaced), json: false)
         XCTAssertEqual(out.text,
-                       "SpanDAC's play record was replaced; plays it held before could not all be read.")
+                       "\(companionName)'s play record was replaced; plays it held before could not all be read.")
         XCTAssertEqual(out.exit, 0)
     }
 
@@ -205,23 +205,23 @@ final class SyncPlaysOutputTests: XCTestCase {
         XCTAssertEqual(out.text, """
             Recorded 1 library play in Apple's Music player.
               Teardrop — Massive Attack
-            SpanDAC's play record was replaced; plays it held before could not all be read.
+            \(companionName)'s play record was replaced; plays it held before could not all be read.
             """)
         XCTAssertEqual(out.exit, 0)
     }
 
     func testFetchFailureFails() {
-        let out = renderSyncPlays(result(fetch: .failed("SpanDAC did not answer in time")), json: false)
-        XCTAssertEqual(out.text, "No new plays could be read: SpanDAC did not answer in time.")
+        let out = renderSyncPlays(result(fetch: .failed("\(companionName) did not answer in time")), json: false)
+        XCTAssertEqual(out.text, "No new plays could be read: \(companionName) did not answer in time.")
         XCTAssertEqual(out.exit, 1)
     }
 
     func testFetchFailureKeepsItsOwnFullStop() {
         let out = renderSyncPlays(
-            result(fetch: .failed("SpanDAC's play record was replaced again while it was being read.")),
+            result(fetch: .failed("\(companionName)'s play record was replaced again while it was being read.")),
             json: false)
         XCTAssertEqual(out.text,
-                       "No new plays could be read: SpanDAC's play record was replaced again while it was being read.")
+                       "No new plays could be read: \(companionName)'s play record was replaced again while it was being read.")
         XCTAssertEqual(out.exit, 1)
     }
 
@@ -314,8 +314,8 @@ final class SyncPlaysOutputTests: XCTestCase {
         XCTAssertEqual(out.text, """
             Nothing new to record.
             Not recorded (5):
-              A — One: SpanDAC could not identify it in Apple's Music player
-              B — Two: SpanDAC could not identify it in Apple's Music player
+              A — One: \(companionName) could not identify it in Apple's Music player
+              B — Two: \(companionName) could not identify it in Apple's Music player
               C — Three: not in your library in Apple's Music player
               D — Four: matches more than one track in Apple's Music player
               E — Five: the play count in Apple's Music player changed during the write; left as it was
@@ -375,7 +375,7 @@ final class SyncPlaysOutputTests: XCTestCase {
         let json = try decode(out.text)
         XCTAssertEqual(json["ok"] as? Bool, false)
         XCTAssertEqual(json["bridge"] as? String, "not_running")
-        XCTAssertEqual(json["error"] as? String, "SpanDAC is not running, so no new plays could be read.")
+        XCTAssertEqual(json["error"] as? String, "\(companionName) is not running, so no new plays could be read.")
     }
 
     func testJSONBridgeValues() throws {
@@ -416,7 +416,7 @@ final class SyncPlaysOutputTests: XCTestCase {
     func testAbstract() {
         XCTAssertEqual(SyncPlays.configuration.commandName, "sync-plays")
         XCTAssertEqual(SyncPlays.configuration.abstract,
-                       "Record library songs SpanDAC played to the end in the play counts of Apple's Music player.")
+                       "Record library songs \(companionName) played to the end in the play counts of Apple's Music player.")
     }
 
     private final class RecordingRunner: PlaySyncRunning {
@@ -433,7 +433,7 @@ final class SyncPlaysOutputTests: XCTestCase {
         let runner = RecordingRunner(result(fetch: .bridgeNotRunning))
         let out = SyncPlays.perform(runner, json: false)
         XCTAssertEqual(runner.triggers, [.explicit])
-        XCTAssertEqual(out.text, "SpanDAC is not running, so no new plays could be read.")
+        XCTAssertEqual(out.text, "\(companionName) is not running, so no new plays could be read.")
         XCTAssertEqual(out.exit, 1)
     }
 }

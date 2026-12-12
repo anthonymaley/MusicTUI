@@ -36,18 +36,18 @@ func bridgeRef(forCachedRow row: SongResult, index: Int) -> BridgeIndexRoute {
     switch row.origin {
     case .bridgeLibrary:
         guard let id = row.bridgeID, !id.isEmpty else {
-            return .refuse("Result \(index) has no SpanDAC id; run the search again.")
+            return .refuse("Result \(index) has no \(companionName) id; run the search again.")
         }
         return .queue(.libraryQueue(ids: [id], startRequired: true))
     case .bridgeCatalog:
         guard let id = row.bridgeID, !id.isEmpty else {
-            return .refuse("Result \(index) has no SpanDAC id; run the search again.")
+            return .refuse("Result \(index) has no \(companionName) id; run the search again.")
         }
         return .queue(.catalogueQueue(ids: [id]))
     case .catalog, .library:
         // D10 (Part 2): replaces Part 1's `search --library` hint, since a
         // Bridge catalogue search now produces playable rows too.
-        return .refuse("Result \(index) came from a MusicTUI or catalogue listing, so SpanDAC can't play it by its own id. With SpanDAC selected, run: music search \"\(row.title)\"  then  music play N")
+        return .refuse("Result \(index) came from a MusicTUI or catalogue listing, so \(companionName) can't play it by its own id. With \(companionName) selected, run: music search \"\(row.title)\"  then  music play N")
     }
 }
 
@@ -60,9 +60,9 @@ func bridgeRef(forCachedRow row: SongResult, index: Int) -> BridgeIndexRoute {
 func musicAppIndexRoute(forCachedRow row: SongResult, index: Int) -> MusicAppIndexRoute {
     switch row.origin {
     case .bridgeLibrary:
-        return .refuse("Result \(index) came from SpanDAC's library, and that saved result can't be used on this route. Search again and pick from the current list, or switch Output to a SpanDAC.")
+        return .refuse("Result \(index) came from \(companionName)'s library, and that saved result can't be used on this route. Search again and pick from the current list, or switch Output to a \(companionName).")
     case .bridgeCatalog:
-        return .refuse("Result \(index) came from SpanDAC's catalogue search, and that saved result can't be used on this route. Search again and pick from the current list, or switch Output to a SpanDAC.")
+        return .refuse("Result \(index) came from \(companionName)'s catalogue search, and that saved result can't be used on this route. Search again and pick from the current list, or switch Output to a \(companionName).")
     case .catalog, .library:
         return .reResolveByTitle
     }
@@ -82,7 +82,7 @@ func bridgeRowsRefusal(_ rows: [SongResult]) -> String? {
     }
     guard !bridgeIndices.isEmpty else { return nil }
     let list = bridgeIndices.map(String.init).joined(separator: ", ")
-    return "Result(s) \(list) came from SpanDAC. Adding SpanDAC rows to your library or a playlist isn't supported yet; search again with Output set to MusicTUI."
+    return "Result(s) \(list) came from \(companionName). Adding \(companionName) rows to your library or a playlist isn't supported yet; search again with Output set to MusicTUI."
 }
 
 /// Print a cached-row refusal the way the Bridge gate prints its refusals

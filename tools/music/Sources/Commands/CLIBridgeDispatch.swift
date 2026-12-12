@@ -118,7 +118,7 @@ final class CLIAnnouncingStarter: MacSpanDACStarting {
 let cliOutputLockWaitingProgress = "Waiting for an Output switch to finish…"
 
 /// Stderr, each time Bridge answers `warming` before a mutation.
-let cliBridgeWarmingProgress = "SpanDAC is preparing your library; waiting…"
+let cliBridgeWarmingProgress = "\(companionName) is preparing your library; waiting…"
 
 /// D5: what a command says when Bridge is selected and not ready. Nothing
 /// further is sent.

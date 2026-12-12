@@ -261,7 +261,7 @@ func discoverNoLengthText(title: String) -> String {
     "Apple Music gave no length for '\(title)', so MusicTUI can't confirm it; nothing played."
 }
 
-let discoverMalformedLengthText = "SpanDAC sent a song length MusicTUI can't read; nothing played."
+let discoverMalformedLengthText = "\(companionName) sent a song length MusicTUI can't read; nothing played."
 
 func discoverSeveralCopiesText(playlist: String) -> String {
     "Your library has more than one copy of '\(playlist)'; MusicTUI won't choose between them. Nothing played."

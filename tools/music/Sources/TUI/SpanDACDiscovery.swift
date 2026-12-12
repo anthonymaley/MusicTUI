@@ -90,7 +90,7 @@ struct SpanDACOutputRow: Equatable {
 enum SpanDACNotPairableNow {
     static let busy = "pairing with another Mac  try again in a moment"
     static let tooMany = "asked this Mac to wait  try again shortly"
-    static let closed = "not ready to pair  open SpanDAC on it"
+    static let closed = "not ready to pair  open \(companionName) on it"
 
     /// The row words for a failure that means "not now", or nil for any other.
     static func reason(for failure: SpanDACPairFailure) -> String? {
@@ -128,7 +128,7 @@ func spandacOutputRows(paired: [SpanDACPairRecord], seen: [SpanDACSighting],
         guard paired else {
             return seenByID[id]?.txt.pairingPort != nil
                 ? (.notPaired(pairable: true), "not paired · Enter to pair")
-                : (.notPaired(pairable: false), "not paired · open SpanDAC on it to pair")
+                : (.notPaired(pairable: false), "not paired · open \(companionName) on it to pair")
         }
         // An explicit unknown DAC is still checking, whatever else was said.
         if outputs[id]?.dac == .unknown { return (.checking, "checking the DAC") }
@@ -159,7 +159,7 @@ func spandacOutputRows(paired: [SpanDACPairRecord], seen: [SpanDACSighting],
         rows.append(row(sighting.sourceID, name: sighting.txt.name, paired: false))
     }
     if let selected, !rows.contains(where: { $0.sourceID == selected }) {
-        let name = seenByID[selected]?.txt.name ?? "SpanDAC"
+        let name = seenByID[selected]?.txt.name ?? companionName
         rows.append(SpanDACOutputRow(sourceID: selected, name: name, paired: false,
                                      note: "not paired · not found on this network", ready: false,
                                      state: .unreachable("not found on this network")))
@@ -518,7 +518,7 @@ final class SpanDACOutputs {
             handle?.answer(matches: true)
         case .confirming:
             lock.lock()
-            let name = pairing?.name ?? "SpanDAC"
+            let name = pairing?.name ?? companionName
             // The device's Allow prompt closes by itself after the same
             // confirm bound this side waits.
             pairing?.phase = .confirming(deadline: now().addingTimeInterval(SpanDACPairingController.confirmTimeout))
@@ -603,7 +603,7 @@ final class SpanDACOutputs {
     /// this does not remove the Mac there. The only way, with a successful
     /// re-pair, that a local pair is ever deleted.
     func forget(_ sourceID: String) {
-        let name = pairs.pair(for: sourceID)?.sourceName ?? "SpanDAC"
+        let name = pairs.pair(for: sourceID)?.sourceName ?? companionName
         do {
             try pairs.forget(sourceID: sourceID)
         } catch {
@@ -618,6 +618,6 @@ final class SpanDACOutputs {
         version += 1
         lock.unlock()
         reloadPairs()
-        post("Forgot \(name). Remove this Mac in SpanDAC on \(name) too.", false, 5)
+        post("Forgot \(name). Remove this Mac in \(companionName) on \(name) too.", false, 5)
     }
 }

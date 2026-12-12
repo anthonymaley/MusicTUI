@@ -56,7 +56,7 @@ final class SpanDACLicenceNoticeTests: XCTestCase {
         XCTAssertTrue(licenceFallbackNotice.hasPrefix(spanDACNotLicensedLine("")))
         XCTAssertFalse(licenceFallbackNotice.contains("Music.app"))
         XCTAssertEqual(licenceFallbackNotice,
-                       "SpanDAC is installed but not licensed - using the MusicTUI output instead. The Output tab says why.")
+                       "\(companionName) is installed but not licensed - using the MusicTUI output instead. The Output tab says why.")
     }
 
     // MARK: - Whom the poller asks

@@ -220,6 +220,6 @@ final class SpanDACPairedStore {
     }
 
     private func unsafe(_ why: String) -> SpanDACPairedStoreError {
-        SpanDACPairedStoreError(message: "SpanDAC pairings are unavailable: \(why).")
+        SpanDACPairedStoreError(message: "\(companionName) pairings are unavailable: \(why).")
     }
 }

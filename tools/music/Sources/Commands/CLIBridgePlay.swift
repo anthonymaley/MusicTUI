@@ -72,7 +72,7 @@ func playAction(args: [String], playlist: String?, album: String?, song: String?
 let bridgePlayOneSelectionRefusal = "Name one of --playlist, --album, --song or --artist."
 
 func bridgePlayExtraWordsRefusal(flag: String) -> String {
-    "--\(flag) can't be combined with other words on SpanDAC."
+    "--\(flag) can't be combined with other words on \(companionName)."
 }
 
 // MARK: - The Bridge body
@@ -226,7 +226,7 @@ func cliPlayOrigin(_ form: PlayForm, env: CLIBridgeEnv) throws -> PlayOrigin? {
 func cliSpanDACDataNotReadySentence(_ readiness: SourceReadiness) -> String {
     let label = readiness.label
     let closed = label.hasSuffix(".") || label.hasSuffix("!") || label.hasSuffix("?") ? label : label + "."
-    return closed + " MusicTUI gets its music data from SpanDAC on this Mac."
+    return closed + " MusicTUI gets its music data from \(companionName) on this Mac."
 }
 
 /// `music play` on the MusicTUI output with SpanDAC data, on the path the
@@ -342,7 +342,7 @@ private func bridgePlaySongLink(_ session: CLIBridgeSession, link: String, json:
     let skipped = try session.mutate { try sendBridgeRef(ref, to: $0) }
     bridgeShowAfterMutation(
         session, json: json, env: env,
-        resultLines: ["Playing Apple Music song \(id) on SpanDAC."],
+        resultLines: ["Playing Apple Music song \(id) on \(companionName)."],
         resultJSON: bridgePlayResultJSON(kind: .song, sent: 1, skippedUnavailable: skipped, skippedVideos: 0))
 }
 

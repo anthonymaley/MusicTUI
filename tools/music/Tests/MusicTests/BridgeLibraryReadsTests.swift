@@ -226,9 +226,9 @@ final class BridgeLibraryReadsTests: XCTestCase {
 
     func testTooLargeNotInLibraryAndLibraryChangedAreRefusedWithTheirDetailVerbatim() {
         let cases: [(kind: String, detail: String)] = [
-            ("too_large", "That artist's songs are too large for SpanDAC to send at once."),
+            ("too_large", "That artist's songs are too large for \(companionName) to send at once."),
             ("not_in_library", "That album isn't in your library any more."),
-            ("library_changed", "1 of 10 tracks of that album aren't in SpanDAC's copy of your library yet."),
+            ("library_changed", "1 of 10 tracks of that album aren't in \(companionName)'s copy of your library yet."),
         ]
         for c in cases {
             let wire = Wire(["""
@@ -251,15 +251,15 @@ final class BridgeLibraryReadsTests: XCTestCase {
         }
         let expectations: [(call: (BridgeMusicProvider) throws -> Void, op: String, sentence: String)] = [
             ({ _ = try $0.libraryAlbums(cursor: nil, limit: 100) }, "slice.libraryAlbums",
-             "This SpanDAC build can't list your albums — update SpanDAC"),
+             "This \(companionName) build can't list your albums — update \(companionName)"),
             ({ _ = try $0.libraryArtists(cursor: nil, limit: 100) }, "slice.libraryArtists",
-             "This SpanDAC build can't list your artists — update SpanDAC"),
+             "This \(companionName) build can't list your artists — update \(companionName)"),
             ({ _ = try $0.albumTracks(albumID: "a1") }, "slice.libraryAlbumTracks",
-             "This SpanDAC build can't list an album's tracks — update SpanDAC"),
+             "This \(companionName) build can't list an album's tracks — update \(companionName)"),
             ({ _ = try $0.artistAlbums(artistID: "r1") }, "slice.libraryArtistAlbums",
-             "This SpanDAC build can't list an artist's albums — update SpanDAC"),
+             "This \(companionName) build can't list an artist's albums — update \(companionName)"),
             ({ _ = try $0.artistSongs(artistID: "r1") }, "slice.libraryArtistSongs",
-             "This SpanDAC build can't play an artist — update SpanDAC"),
+             "This \(companionName) build can't play an artist — update \(companionName)"),
         ]
         for e in expectations {
             let wire = Wire([unknownOp(e.op)])
@@ -293,23 +293,23 @@ final class BridgeLibraryReadsTests: XCTestCase {
         let p = BeforeSlice2()
         XCTAssertThrowsError(try p.libraryAlbums(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list your albums — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list your albums — update \(companionName)"))
         }
         XCTAssertThrowsError(try p.libraryArtists(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list your artists — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list your artists — update \(companionName)"))
         }
         XCTAssertThrowsError(try p.albumTracks(albumID: "a1")) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list an album's tracks — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list an album's tracks — update \(companionName)"))
         }
         XCTAssertThrowsError(try p.artistAlbums(artistID: "r1")) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list an artist's albums — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list an artist's albums — update \(companionName)"))
         }
         XCTAssertThrowsError(try p.artistSongs(artistID: "r1")) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't play an artist — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't play an artist — update \(companionName)"))
         }
     }
 
@@ -359,7 +359,7 @@ final class BridgeLibraryReadsTests: XCTestCase {
 
     func testSourceReadinessFromUnsupportedGivesTheStatedSentence() {
         XCTAssertEqual(SourceReadiness.from(SourceAppError.unsupported("slice.libraryAlbums")),
-                       .unavailable("SpanDAC is older than this MusicTUI — update SpanDAC"))
+                       .unavailable("\(companionName) is older than this MusicTUI — update \(companionName)"))
     }
 
     // MARK: - walkLibraryPages, generic over the fetch (D1)

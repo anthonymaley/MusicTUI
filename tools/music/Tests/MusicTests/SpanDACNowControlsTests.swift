@@ -72,7 +72,7 @@ final class SpanDACNowControlsTests: XCTestCase {
         XCTAssertEqual(bridgeCoverSource(artworkURL: "musicKit://artwork/transient/abc", persistentID: alias),
                        .library(persistentID: hex), "a non-http URL is ignored")
         XCTAssertEqual(bridgeCoverSource(artworkURL: "musicKit://artwork/transient/abc", persistentID: nil), .none)
-        XCTAssertEqual(bridgeCoverSource(artworkURL: nil, persistentID: "F7B94FE8D72CB600"), .none, "the hex form is not what SpanDAC sends")
+        XCTAssertEqual(bridgeCoverSource(artworkURL: nil, persistentID: "F7B94FE8D72CB600"), .none, "the hex form is not what \(companionName) sends")
     }
 
     func testAPersistentIDThatDoesNotConvertIsAbsent() {
@@ -193,7 +193,7 @@ final class SpanDACNowControlsTests: XCTestCase {
         XCTAssertTrue(text.contains("[On]"), text)
         XCTAssertTrue(text.contains("[All]"), text)
         XCTAssertFalse(text.contains("[Off]") || text.contains("[One]"), text)
-        XCTAssertFalse(text.contains("aren't available on SpanDAC"), text)
+        XCTAssertFalse(text.contains("aren't available on \(companionName)"), text)
         // Order and Genius cells are dim and struck through, with no active cell.
         for cell in ["Songs", "Shuffle now"] {
             XCTAssertTrue(raw.contains("\(ANSICode.dim)\u{1B}[9m \(cell) "), cell)
@@ -214,14 +214,14 @@ final class SpanDACNowControlsTests: XCTestCase {
         let snap = try snapshot()
         s.tick(snapshot: snap)
         let text = plain(s.render(frame: frame, snapshot: snap))
-        XCTAssertTrue(text.contains("Shuffle and repeat aren't available on SpanDAC."), text)
+        XCTAssertTrue(text.contains("Shuffle and repeat aren't available on MusicTU\u{2026}"), text)
         XCTAssertFalse(text.contains("Genius"), text)
         XCTAssertEqual(s.footerHint, "[ ] Seek  x Quiet")
         XCTAssertEqual(s.handle(.left), .none)
         for k in [KeyPress.char("s"), .char("r"), .enter] { _ = s.handle(k) }
         actions.waitUntilIdle()
         XCTAssertTrue(lines.isEmpty, "\(lines)")
-        XCTAssertEqual(status.current()?.text, "Shuffle and repeat aren't available on SpanDAC.")
+        XCTAssertEqual(status.current()?.text, "Shuffle and repeat aren't available on \(companionName).")
     }
 
     func testPressingTheCellsSendsTheOpsAndMovesTheCellAtOnce() throws {
@@ -272,7 +272,7 @@ final class SpanDACNowControlsTests: XCTestCase {
         let snap = try snapshot(extra: both)
         s.tick(snapshot: snap); _ = s.render(frame: frame, snapshot: snap)
         _ = s.handle(.char("m")); actions.waitUntilIdle()
-        XCTAssertEqual(status.current()?.text, "Order isn't available on SpanDAC.")
+        XCTAssertEqual(status.current()?.text, "Order isn't available on \(companionName).")
         XCTAssertTrue(lines.isEmpty)
     }
 

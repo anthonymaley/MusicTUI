@@ -295,14 +295,14 @@ final class SpanDACQueueJumpRoutingTests: XCTestCase {
             #"{"ok":false,"op":"slice.queueJump","error":{"kind":"\#(kind)","detail":"\#(detail)"}}"#
         }
         let cases: [(String, String, String)] = [
-            ("stale_token", "The queue changed.", "SpanDAC refused: The queue changed."),
-            ("shuffled", "A shuffled queue can't be jumped.", "SpanDAC refused: A shuffled queue can't be jumped."),
-            ("unbound_row", "That row isn't in the queue.", "SpanDAC refused: That row isn't in the queue."),
-            ("ambiguous_row", "That song is in the queue twice.", "SpanDAC refused: That song is in the queue twice."),
+            ("stale_token", "The queue changed.", "\(companionName) refused: The queue changed."),
+            ("shuffled", "A shuffled queue can't be jumped.", "\(companionName) refused: A shuffled queue can't be jumped."),
+            ("unbound_row", "That row isn't in the queue.", "\(companionName) refused: That row isn't in the queue."),
+            ("ambiguous_row", "That song is in the queue twice.", "\(companionName) refused: That song is in the queue twice."),
             ("bad_request", "The player could not play that row; playback was paused",
-             "SpanDAC refused: The player could not play that row; playback was paused"),
-            ("player_disconnected", "SpanDAC lost its player.", "SpanDAC lost its player."),
-            (spanDACLicenceRefusalKind, "SpanDAC isn't licensed.", "SpanDAC isn't licensed."),
+             "\(companionName) refused: The player could not play that row; playback was paused"),
+            ("player_disconnected", "\(companionName) lost its player.", "\(companionName) lost its player."),
+            (spanDACLicenceRefusalKind, "\(companionName) isn't licensed.", "\(companionName) isn't licensed."),
         ]
         for (kind, detail, shown) in cases {
             let h = harness()

@@ -337,13 +337,13 @@ func cliBridgeNotServedReason(_ action: MusicTUIAction) -> String {
     // so the reason names what is missing rather than "yet". The
     // current-track variants never reach here; they keep their own reason.
     case .suggest:
-        return "SpanDAC output is selected, and music suggest needs Apple Music account reads SpanDAC doesn't serve. Switch Output to MusicTUI to use it."
+        return "\(companionName) output is selected, and music suggest needs Apple Music account reads \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
     case .newReleases:
-        return "SpanDAC output is selected, and music new-releases needs a catalogue artist lookup SpanDAC doesn't serve. Switch Output to MusicTUI to use it."
+        return "\(companionName) output is selected, and music new-releases needs a catalogue artist lookup \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
     default:
         break
     }
-    return "SpanDAC output is selected, and \(cliBridgeNotServedWhat(action)) isn't available from the CLI on SpanDAC yet. Use it from the TUI, or switch Output to MusicTUI."
+    return "\(companionName) output is selected, and \(cliBridgeNotServedWhat(action)) isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI."
 }
 
 /// The `<what>` in D7's sentence, per action. Every case is named, so a new
@@ -408,7 +408,7 @@ private func cliBridgeNotServedWhat(_ action: MusicTUIAction) -> String {
 /// Anthony's ruling of 2026-09-16. Deliberately NOT the 12.14 wording: the verb
 /// is not deferred, its target is unresolvable, and naming a song fixes it.
 let currentTrackIsStaleInBridge =
-    "SpanDAC output is selected, so MusicTUI's current track is not what you are hearing. Name the song explicitly, or switch Output to MusicTUI."
+    "\(companionName) output is selected, so MusicTUI's current track is not what you are hearing. Name the song explicitly, or switch Output to MusicTUI."
 
 /// The matrix. Every case decided; nothing defaults.
 func routeAction(_ action: MusicTUIAction,
@@ -523,7 +523,7 @@ func routeAction(_ action: MusicTUIAction,
 
     // Refused, each with what to do instead.
     case .volume:
-        return .refused("Volume is MusicTUI only; SpanDAC plays at the Mac's output level.")
+        return .refused("Volume is MusicTUI only; \(companionName) plays at the Mac's output level.")
     case .loveTrack, .addToLibrary, .addCurrentTrackToPlaylist,
          .removeCurrentTrackFromPlaylist, .playlistWrite:
         return .refused("Library changes are MusicTUI only in this version.")
@@ -531,9 +531,9 @@ func routeAction(_ action: MusicTUIAction,
         // Codex B1: mix calls api.createPlaylist and populates it.
         return .refused("mix creates a playlist, which is MusicTUI only in this version.")
     case .playlistTemp:
-        return .refused("Temporary playlists exist to bound Apple's Music player; SpanDAC builds its own queue.")
+        return .refused("Temporary playlists exist to bound Apple's Music player; \(companionName) builds its own queue.")
     case .similar, .similarToCurrentTrack, .suggest, .suggestFromCurrentTrack:
-        return .refused("Not available through SpanDAC in this version.")
+        return .refused("Not available through \(companionName) in this version.")
 
     /// `new-releases` itself is brokered and served; the `--like-current`
     /// variant is not, because its SEED is Music.app's current track and Bridge
@@ -559,7 +559,7 @@ func routeAction(_ action: MusicTUIAction,
     case .airplayRoute:
         // Anthony, 2026-09-13: "airplay stays in TUI. the point of the bridge is
         // DAC not airplay."
-        return .refused("AirPlay applies on the MusicTUI output; SpanDAC plays to the Mac's wired output.")
+        return .refused("AirPlay applies on the MusicTUI output; \(companionName) plays to the Mac's wired output.")
     }
 }
 
@@ -774,7 +774,7 @@ let queueJumpRefusal = "Jumping to a queue row is MusicTUI only in this version.
 /// it had when its licence stopped serving (Anthony, 2026-10-05 16:07). The
 /// iPhone/iPad form is `iPhoneIPadNeedsLicensedMac`.
 let macPlayOutRefusal =
-    "SpanDAC for Mac is finishing its queue without a licence; stop it or let it end to play something new."
+    "\(companionName) for Mac is finishing its queue without a licence; stop it or let it end to play something new."
 
 /// C-MATRIX column 4's "Sound on the MusicTUI output as shipped": transport,
 /// modes, queue, the current-track verbs and Apple's Music app settings. In
@@ -789,30 +789,30 @@ let musicTUIOutputVerbs: Set<MusicTUIAction> = [
 /// C-REPAIR's refusal for every sound action while a stored SpanDAC output
 /// waits on accepted data. CHOSEN wording (score default).
 let finishSwitchingToSpanDAC =
-    "MusicTUI hasn't finished switching to SpanDAC. Open Output to finish, or stop using SpanDAC there."
+    "MusicTUI hasn't finished switching to \(companionName). Open Output to finish, or stop using \(companionName) there."
 
 /// Column 4's data-axis refusal: no fallback to the web API. CHOSEN wording.
-let notAvailableWithSpanDACData = "Not available with SpanDAC data in this version."
+let notAvailableWithSpanDACData = "Not available with \(companionName) data in this version."
 
 /// C-EPOCH: a read-then-play whose stamp moved. CHOSEN wording.
 /// Said instead of a play started from Discover's catalogue search on the
 /// MusicTUI output (ruling 2026-11-03 17:40: search plays on SpanDAC only).
-let searchPlaysOnSpanDACOnly = "Search plays on the SpanDAC output for now. Pick SpanDAC on the Output tab."
+let searchPlaysOnSpanDACOnly = "Search plays on the \(companionName) output for now. Pick \(companionName) on the Output tab."
 let sourceChangedNothingPlayed = "Output or MusicTUI's music source changed; nothing was played."
 /// A play that waited for its turn found another chosen-music play admitted
 /// first (the play serial moved), so it no longer describes what he asked for.
 let anotherPlayAdmittedNothingPlayed = "Another play started first; nothing was played."
 
 /// `switchMode` to a SpanDAC output without accepted data. CHOSEN wording.
-let switchMusicTUIToSpanDACFirst = "Switch MusicTUI to SpanDAC first. Still using MusicTUI."
+let switchMusicTUIToSpanDACFirst = "Switch MusicTUI to \(companionName) first. Still using MusicTUI."
 
 /// A TUI row read under open data, played after the switch to SpanDAC data.
 let listFromBeforeSpanDACSwitch =
-    "This list is from before MusicTUI switched to SpanDAC. It is reloading; try again in a moment."
+    "This list is from before MusicTUI switched to \(companionName). It is reloading; try again in a moment."
 
 /// The CLI's form of the same refusal, for `music play N`.
 func resultFromBeforeSpanDACSwitch(_ number: Int) -> String {
-    "Result \(number) came from before MusicTUI switched to SpanDAC; search again."
+    "Result \(number) came from before MusicTUI switched to \(companionName); search again."
 }
 
 /// The matrix on both axes. Every action decided in every column; nothing

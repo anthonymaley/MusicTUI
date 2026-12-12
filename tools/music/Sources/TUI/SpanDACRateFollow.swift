@@ -38,7 +38,7 @@ enum SourceRateStep {
 
 /// What a SpanDAC too old for rate follow means for a person.
 let sourceRateFollowUpdateSentence =
-    "Playing each song at its own rate needs a newer SpanDAC. Update SpanDAC."
+    "Playing each song at its own rate needs a newer \(companionName). Update \(companionName)."
 
 /// The `rate` object of a rate op's reply.
 struct SourceRateAnswer: Decodable, Equatable {
@@ -274,10 +274,10 @@ extension SourceAppControl {
         guard let raw = reply["rate"] as? [String: Any],
               let data = try? JSONSerialization.data(withJSONObject: raw),
               let answer = try? JSONDecoder().decode(SourceRateAnswer.self, from: data) else {
-            throw SourceAppError.malformedReply("SpanDAC's \(op) reply has no readable rate answer")
+            throw SourceAppError.malformedReply("\(companionName)'s \(op) reply has no readable rate answer")
         }
         guard answer.fence == fence else {
-            throw SourceAppError.malformedReply("SpanDAC's \(op) reply is for another fence")
+            throw SourceAppError.malformedReply("\(companionName)'s \(op) reply is for another fence")
         }
         return answer
     }
@@ -414,7 +414,7 @@ extension SourceAppControl {
         let reply: [String: Any]
         if let rateSender { reply = try send(report.body, over: rateSender(timeout)) } else { reply = try send(report.body) }
         guard let ack = reply["now_playing"] as? [String: Any], let accepted = ack["accepted"] as? Bool else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceNowPlayingOp) reply has no readable answer")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceNowPlayingOp) reply has no readable answer")
         }
         return accepted
     }

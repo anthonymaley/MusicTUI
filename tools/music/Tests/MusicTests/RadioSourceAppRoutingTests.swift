@@ -87,8 +87,8 @@ final class RadioSourceAppRoutingTests: XCTestCase {
             if out.contains("SpanDAC") { break }
             usleep(20_000)
         }
-        XCTAssertTrue(out.contains("SpanDAC is not running"),
-                      "expected SpanDAC's own refusal on the message line within 5s, got: \(out)")
+        XCTAssertTrue(out.contains("\(companionName) is not running"),
+                      "expected \(companionName)'s own refusal on the message line within 5s, got: \(out)")
     }
 
     /// Results from the source app land in the SAME list the REST route fills,

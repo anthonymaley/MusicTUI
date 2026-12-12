@@ -211,7 +211,7 @@ final class CLIBridgeHistoryTests: XCTestCase {
         let h = H(.source, ["slice.status": [ready], "slice.heavyRotation": [unknown]])
         let (error, _) = run(.rotation, h)
         XCTAssertEqual(error as? ExitCode, .failure)
-        XCTAssertEqual(h.io.out, ["This SpanDAC build can't show heavy rotation — update SpanDAC"])
+        XCTAssertEqual(h.io.out, ["This \(companionName) build can't show heavy rotation — update \(companionName)"])
     }
 
     func testWarmingIsRetriedOnTheCommandsOneBudget() {

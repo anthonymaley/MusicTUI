@@ -15,7 +15,7 @@ import XCTest
 
 final class SpanDACPlayerDisconnectedTests: XCTestCase {
 
-    private let sentence = "SpanDAC lost its connection to Apple Music's player. Relaunch SpanDAC to play again."
+    private let sentence = "\(companionName) lost its connection to Apple Music's player. Relaunch \(companionName) to play again."
 
     private func disconnected(op: String, detail: String? = nil) -> String {
         let d = detail.map { #","detail":"\#($0)""# } ?? ""
@@ -166,7 +166,7 @@ final class SpanDACPlayerDisconnectedTests: XCTestCase {
 
         let denied = #"{"ok":true,"status":{"playback":"idle","authorization":"denied","contract":\#(sourceContractVersion),"player":"disconnected"}}"#
         let d = try SourceAppControl(path: "/nonexistent", transport: { _, _ in denied }).status()
-        XCTAssertEqual(d.readiness, .unavailable("SpanDAC was denied Apple Music access"))
+        XCTAssertEqual(d.readiness, .unavailable("\(companionName) was denied Apple Music access"))
     }
 
     // MARK: - Output tab (the existing SpanDAC row)

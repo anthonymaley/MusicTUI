@@ -151,9 +151,9 @@ final class StrandedOutputTests: XCTestCase {
                    width: width, height: 30)
     }
 
-    private let today = "Couldn't confirm SpanDAC paused; still using it"
-    private let strictMac = "Couldn't confirm SpanDAC on this Mac paused; still using it"
-    private let reminder = "Now using SpanDAC on Kitchen iPad. SpanDAC on iPhone may still be playing."
+    private let today = "Couldn't confirm \(companionName) paused; still using it"
+    private let strictMac = "Couldn't confirm \(companionName) on this Mac paused; still using it"
+    private let reminder = "Now using \(companionName) on Kitchen iPad. \(companionName) on iPhone may still be playing."
     private let keys = "y Yes  n No"
 
     // MARK: - The question
@@ -312,7 +312,7 @@ final class StrandedOutputTests: XCTestCase {
         wire.device = .paused
         answer(s, .char("y"), finished)
         XCTAssertEqual(mode(), .networkSource(other))
-        XCTAssertEqual(said(status), "Output: SpanDAC \u{00B7} Kitchen iPad")
+        XCTAssertEqual(said(status), "Output: \(companionName) \u{00B7} Kitchen iPad")
     }
 
     // MARK: - What counts as no answer
@@ -364,7 +364,7 @@ final class StrandedOutputTests: XCTestCase {
         wire.stopAnswer = .paused      // any answer that is a refusal, not silence
         answer(s, .char("y"), finished)
         XCTAssertEqual(mode(), .networkSource(ipad))
-        XCTAssertEqual(said(status), "Couldn't clear SpanDAC's queue; still using it")
+        XCTAssertEqual(said(status), "Couldn't clear \(companionName)'s queue; still using it")
     }
 
     func testASaveFailureAfterAnUnconfirmedLeaveDoesNotClaimTheQueueWasCleared() {
@@ -373,7 +373,7 @@ final class StrandedOutputTests: XCTestCase {
         chmod(dir, 0o555)      // the atomic write of mode.json fails
         answer(s, .char("y"), finished)
         XCTAssertEqual(said(status),
-                       "Couldn't save the playback mode; still using SpanDAC on iPhone, which could not be reached.")
+                       "Couldn't save the playback mode; still using \(companionName) on iPhone, which could not be reached.")
         XCTAssertEqual(mode(), .networkSource(ipad))
     }
 
@@ -384,7 +384,7 @@ final class StrandedOutputTests: XCTestCase {
         ask(s, on: .musicApp, finished)
         answer(s, .char("y"), finished)
         XCTAssertEqual(mode(), .musicApp)
-        XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). SpanDAC on iPhone may still be playing. "
+        XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing. "
                        + "Mac sound still on DAC; check Sound settings (SSL 2+).")
     }
 

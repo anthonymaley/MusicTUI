@@ -21,7 +21,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
 
     /// The Mac's sentence, pinned literally (mirrors the iPhone/iPad one).
     private let macPlayOutSentence =
-        "SpanDAC for Mac is finishing its queue without a licence; stop it or let it end to play something new."
+        "\(companionName) for Mac is finishing its queue without a licence; stop it or let it end to play something new."
 
     func testTheMacSentenceIsTheOneTheGateUses() {
         XCTAssertEqual(macPlayOutRefusal, macPlayOutSentence)
@@ -62,7 +62,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
             XCTAssertEqual(($0 as? ActionError)?.message, macPlayOutSentence, label, file: file, line: line)
         }
         XCTAssertEqual(log.log, [], "nothing started on MusicTUI: \(label)", file: file, line: line)
-        XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to SpanDAC: \(label)", file: file, line: line)
+        XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to \(companionName): \(label)", file: file, line: line)
         XCTAssertEqual(c.playSerial, serial, label, file: file, line: line)
         XCTAssertEqual(c.playOutMode, .source, "the play-out is kept: \(label)", file: file, line: line)
     }
@@ -127,7 +127,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
         }
         XCTAssertEqual(printed.log, Array(repeating: macPlayOutSentence, count: 3))
         XCTAssertEqual(ran.log, [], "the shipped bodies never ran")
-        XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to SpanDAC")
+        XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to \(companionName)")
         XCTAssertEqual(c.playOutMode, .source)
     }
 
@@ -214,7 +214,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
         XCTAssertEqual(counter.callCount, callsBefore, "Quiet never reached Apple's Music app")
         let sent = rig.sent.dropFirst(sentBefore)
         XCTAssertTrue(sent.contains { $0.tag == rig.tag(.source) && LicenceRig.op($0.line) == "slice.pause" },
-                      "the play-out's own SpanDAC was paused: \(sent.map(\.line))")
+                      "the play-out's own \(companionName) was paused: \(sent.map(\.line))")
         XCTAssertFalse(status.current()?.isError ?? false, "\(status.current()?.text ?? "")")
         XCTAssertEqual(c.playOutMode, .source, "a pause does not end the play-out")
     }
@@ -274,7 +274,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
             XCTAssertThrowsError(try globalVolume(5, routing: c, backend: counter.backend), "\(surface)") {
                 let expected: String
                 if case .refused(let why) = routeAction(.volume, in: .source, from: surface) { expected = why }
-                else { expected = "the SpanDAC column refuses volume" }
+                else { expected = "the \(companionName) column refuses volume" }
                 XCTAssertEqual(($0 as? ActionError)?.message, expected, "\(surface)")
             }
             XCTAssertEqual(counter.callCount, 0, "no `set sound volume` reached Apple's Music app: \(surface)")
@@ -361,7 +361,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
             }
         }
         XCTAssertFalse(rig.sent.contains { LicenceRig.op($0.line) == "slice.pause" },
-                       "no play silenced SpanDAC to replace it")
+                       "no play silenced \(companionName) to replace it")
         XCTAssertEqual(c.playOutMode, .source)
 
         rig.reply = { _, _ in LicenceRig.status(playback: "playing", phase: "complete", serving: true) }
@@ -369,7 +369,7 @@ final class SpanDACMacPlayOutGateTests: XCTestCase {
         XCTAssertNil(c.playOutMode)
         XCTAssertEqual(c.selection, .consistent(data: .spandacMac, output: .source))
         try run(c, .libraryPlay, log, origin: .spandacLibrary)
-        XCTAssertEqual(log.log, ["source"], "the only play went to SpanDAC; MusicTUI never ran")
+        XCTAssertEqual(log.log, ["source"], "the only play went to \(companionName); MusicTUI never ran")
     }
 
     // MARK: - One exhaustive gate

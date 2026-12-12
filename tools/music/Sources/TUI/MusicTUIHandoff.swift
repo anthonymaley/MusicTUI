@@ -45,7 +45,7 @@ import Foundation
 /// persistent ID, so no library row can be handed to the MusicTUI output.
 /// CHOSEN wording (score default).
 let spanDACReportsNoTrackIdentities =
-    "SpanDAC isn't reporting track identities on this macOS, so your library plays only on a SpanDAC output."
+    "\(companionName) isn't reporting track identities on this macOS, so your library plays only on a \(companionName) output."
 
 /// One track the verification read found for a persistent ID.
 struct HandoffTrackHit: Equatable {
@@ -270,10 +270,10 @@ struct AvailableHandoffRows: Equatable {
 
 /// Refused when no song of a whole play is available: the SpanDAC output's
 /// own sentence.
-let noSongAvailableToSpanDAC = "None of those songs are available to SpanDAC."
+let noSongAvailableToSpanDAC = "None of those songs are available to \(companionName)."
 /// Refused when the picked song is not available: the SpanDAC output's own
 /// sentence shape.
-func songNotAvailableToSpanDAC(_ title: String) -> String { "'\(title)' isn't available to SpanDAC." }
+func songNotAvailableToSpanDAC(_ title: String) -> String { "'\(title)' isn't available to \(companionName)." }
 
 /// The 2026-09-24 ruling and its controller rulings, applied before any
 /// read, exactly as the SpanDAC output applies them: a SONG row with no alias

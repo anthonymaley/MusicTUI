@@ -33,18 +33,18 @@ enum LibraryProvenance {
     /// A SpanDAC list played after MusicTUI stopped using SpanDAC for music
     /// data. CHOSEN wording.
     static let musicAppSelectedBridgeList =
-        "MusicTUI stopped using SpanDAC for music data, and this list is from SpanDAC. It is reloading; try again in a moment."
+        "MusicTUI stopped using \(companionName) for music data, and this list is from \(companionName). It is reloading; try again in a moment."
 
     /// C2: the Playlists tab's own provenance-switch status lines, posted the
     /// instant a switch of data source resets its rail (Part A D7's pattern,
     /// one status post per reset rather than the "reloading" retry sentences
     /// above, because a playlist rail reset is not something a person can hit
     /// mid-read the way a container play can). CHOSEN wording.
-    static let bridgePlaylistsShown = "Music source changed \u{2014} showing SpanDAC's playlists"
+    static let bridgePlaylistsShown = "Music source changed \u{2014} showing \(companionName)'s playlists"
     static let musicAppPlaylistsShown = "Music source changed \u{2014} showing MusicTUI's own playlists"
 
     /// The Library tab's equivalent, for its three lists. CHOSEN wording.
-    static let bridgeLibraryShown = "Music source changed \u{2014} showing SpanDAC's library"
+    static let bridgeLibraryShown = "Music source changed \u{2014} showing \(companionName)'s library"
     static let musicAppLibraryShown = "Music source changed \u{2014} showing MusicTUI's own library"
 
     /// The MusicTUI-output play of a SpanDAC library collection, once the

@@ -59,7 +59,7 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     func copies(ofCatalogPlaylist id: String) throws -> [CatalogPlaylistCopy] {
         guard let line = Self.encode(["op": "slice.libraryPlaylistCopies", "id": id]) else {
-            throw SpanDACLibraryOpError.failed("Couldn't write the request to SpanDAC.")
+            throw SpanDACLibraryOpError.failed("Couldn't write the request to \(companionName).")
         }
         let raw: String
         do {
@@ -83,7 +83,7 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     func addCatalogPlaylist(id: String) -> CatalogPlaylistAddOutcome {
         guard let line = Self.encode(["op": "slice.libraryAddPlaylist", "id": id]) else {
-            return .refused("Couldn't write the request to SpanDAC.")
+            return .refused("Couldn't write the request to \(companionName).")
         }
         let raw: String
         do {
@@ -119,7 +119,7 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     // MARK: Wire
 
-    private static let unreadableText = "SpanDAC sent an unreadable reply."
+    private static let unreadableText = "\(companionName) sent an unreadable reply."
     private static let unreadable = SpanDACLibraryOpError.failed(unreadableText)
 
     private static func encode(_ body: [String: Any]) -> String? {
@@ -137,7 +137,7 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     private static func detail(of reply: [String: Any]) -> String {
         let error = reply["error"] as? [String: Any]
-        return error?["detail"] as? String ?? "SpanDAC refused."
+        return error?["detail"] as? String ?? "\(companionName) refused."
     }
 
     /// The `copies` of an ok reply, or nil when it is missing, not an array, or

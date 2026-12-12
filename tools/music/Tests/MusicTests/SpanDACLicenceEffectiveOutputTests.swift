@@ -205,7 +205,7 @@ final class SpanDACLicenceEffectiveOutputTests: XCTestCase {
         let live = LicenceRig(output: device, accepted: true)
         let onDevice = live.coordinator()
         live.says(serving: true)
-        XCTAssertTrue(playingThroughLine(onDevice).hasPrefix("Playing through  SpanDAC"), playingThroughLine(onDevice))
+        XCTAssertTrue(playingThroughLine(onDevice).hasPrefix("Playing through  \(companionName)"), playingThroughLine(onDevice))
         XCTAssertEqual(shellFooterGlobals(for: onDevice), shellFooterGlobals(mode: device))
     }
 

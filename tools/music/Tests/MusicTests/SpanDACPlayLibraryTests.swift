@@ -153,7 +153,7 @@ final class SpanDACPlayLibraryTests: XCTestCase {
             #"{"ok":false,"op":"slice.listRev","error":{"kind":"unknown_op","detail":"x"}}"#)))
         XCTAssertThrowsError(try provider.listRev(kind: .playlist, id: "p")) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't read a list's revision \u{2014} update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't read a list's revision \u{2014} update \(companionName)"))
         }
     }
 
@@ -289,7 +289,7 @@ final class SpanDACPlayLibraryTests: XCTestCase {
         let provider = BridgeMusicProvider(control: control(Canned(reply)))
         XCTAssertThrowsError(try provider.playLibrary(kind: .album, id: "a", start: nil, listRev: nil, shuffle: false)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't play a whole list \u{2014} update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't play a whole list \u{2014} update \(companionName)"))
         }
     }
 

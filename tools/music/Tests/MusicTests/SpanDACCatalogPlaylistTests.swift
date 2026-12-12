@@ -210,7 +210,7 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
         XCTAssertEqual(classify(err("refused", outcome: "unknown")), .outcomeUnknown("D-refused"))
         // An unlisted kind is a confirmed refusal; a missing detail still has words.
         XCTAssertEqual(classify(err("something_new")), .refused("D-something_new"))
-        XCTAssertEqual(classify(#"{"ok":false}"#), .refused("SpanDAC refused."))
+        XCTAssertEqual(classify(#"{"ok":false}"#), .refused("\(companionName) refused."))
     }
 
     func testAnUnreadableAddReplyIsOutcomeUnknown() {

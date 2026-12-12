@@ -149,7 +149,7 @@ func unconfirmedPlayLine(warning: String, trailer: String?, notice: String?) -> 
 /// then failed: the same shape and first words as `playNotStartedWarning`, naming the
 /// output, without its Music-specific advice.
 func spanDACPlayNotConfirmedWarning(_ title: String) -> String {
-    "Play was requested, but SpanDAC didn't confirm '\(title)' started."
+    "Play was requested, but \(companionName) didn't confirm '\(title)' started."
 }
 
 /// What must not have moved between a request and its late result: both

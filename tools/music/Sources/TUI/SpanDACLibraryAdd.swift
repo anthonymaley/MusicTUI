@@ -22,7 +22,7 @@ import Foundation
 
 /// Said when the connected SpanDAC does not advertise the library ops (CHOSEN
 /// wording, score C-ADD).
-let updateSpanDACToPlayOnMusicTUI = "Update SpanDAC on this Mac to play this on MusicTUI."
+let updateSpanDACToPlayOnMusicTUI = "Update \(companionName) on this Mac to play this on MusicTUI."
 
 /// The three library ops, as `capabilities` names them.
 let spandacLibraryOpNames = ["slice.libraryAdd", "slice.libraryLookup", "slice.libraryEnsurePlaylist"]
@@ -110,13 +110,13 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
 
     // MARK: Transport
 
-    private static let unreadableText = "SpanDAC sent an unreadable reply."
+    private static let unreadableText = "\(companionName) sent an unreadable reply."
     private static let unreadable = SpanDACLibraryOpError.failed(unreadableText)
 
     private func encode(_ body: [String: Any]) throws -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: body),
               let line = String(data: data, encoding: .utf8) else {
-            throw SpanDACLibraryOpError.failed("Couldn't write the request to SpanDAC.")
+            throw SpanDACLibraryOpError.failed("Couldn't write the request to \(companionName).")
         }
         return line
     }
@@ -168,7 +168,7 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     private func refusal(_ reply: [String: Any], unknownWhenSaid: Bool) throws -> [String: Any] {
         if reply["ok"] as? Bool == true { return reply }
         let error = reply["error"] as? [String: Any]
-        let detail = error?["detail"] as? String ?? "SpanDAC refused."
+        let detail = error?["detail"] as? String ?? "\(companionName) refused."
         if unknownWhenSaid, reply["outcome"] as? String == "unknown" {
             throw SpanDACLibraryOpError.outcomeUnknown(detail)
         }

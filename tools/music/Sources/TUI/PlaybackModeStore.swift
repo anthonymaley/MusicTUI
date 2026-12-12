@@ -152,7 +152,7 @@ final class PlaybackModeStore {
     }
 
     static let legacyMacSourceNotice =
-        "SpanDAC no longer plays on this Mac. Using MusicTUI; choose SpanDAC on this Mac to send it to your DAC."
+        "\(companionName) no longer plays on this Mac. Using MusicTUI; choose \(companionName) on this Mac to send it to your DAC."
 
     /// Written atomically. A bare write truncates then refills, so a crash
     /// mid-write leaves a short file that reads as corrupt; this repo has

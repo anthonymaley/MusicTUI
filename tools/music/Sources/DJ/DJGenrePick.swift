@@ -262,7 +262,7 @@ enum DJGenreSourceError: Error, Equatable {
         switch self {
         case .needsNewerSpanDAC: return djNeedsNewerSpanDAC
         case .libraryChanged: return djSpanDACLibraryChanged
-        case .failed(let text): return "SpanDAC couldn't pick songs by genre, so nothing played: \(text)"
+        case .failed(let text): return "\(companionName) couldn't pick songs by genre, so nothing played: \(text)"
         }
     }
 }

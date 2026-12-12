@@ -76,7 +76,7 @@ final class NowPlayingDataRouteTests: XCTestCase {
         let status = StatusStore()
         let scene = nowScene(routing, status: status)
         let out = scene.render(frame: shellLayout(width: 120, height: 40), snapshot: store.read())
-        XCTAssertTrue(out.contains("MusicTUI hasn't finished switching to SpanDAC"), out)
+        XCTAssertTrue(out.contains("MusicTUI hasn't finished switching to \(companionName)"), out)
         _ = scene.handle(.char("s"))
         XCTAssertEqual(status.current()?.text, finishSwitchingToSpanDAC)
     }

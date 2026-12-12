@@ -141,7 +141,7 @@ func effectiveSelection(data: DataProviderStore, modes: PlaybackModeStore) -> Ef
 }
 
 /// Person-facing sentence used wherever a SpanDAC row is available to choose.
-let pickASpanDACOutput = "Pick a SpanDAC output to play this."
+let pickASpanDACOutput = "Pick a \(companionName) output to play this."
 
 /// Said when `music play <words>` names no kind of thing (Q1: free words never
 /// play with SpanDAC data on the MusicTUI output). Points at the form that does.
@@ -152,6 +152,11 @@ let playWordsNeedAKind =
 /// reads it. Never "Music.app" (that name stays internal: types, cases, and
 /// code comments may keep it).
 let musicTUIOutputName = "MusicTUI"
+
+/// The person-facing name of the paid companion app (formerly "SpanDAC"; ruled
+/// 2026-12-11). Only text a person reads goes through it; wire strings, config
+/// paths, bundle ids and persisted names keep their machine spelling.
+let companionName = "MusicTUI Companion"
 
 /// The line when SpanDAC reports its DAC as the Mac's sound output, else nil.
 /// Switching back to MusicTUI does not move the Mac's output off the DAC

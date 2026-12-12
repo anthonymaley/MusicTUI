@@ -46,7 +46,7 @@ private func selectionNamingOutputOnly(_ mode: PlaybackMode) -> EffectiveSelecti
 /// What a gated verb says if the matrix serves its action through Bridge: the
 /// verb should be dispatching, and nothing was changed.
 let cliGateOnDispatchedAction =
-    "Internal error: this command is served through SpanDAC but was not dispatched there; nothing was changed."
+    "Internal error: this command is served through \(companionName) but was not dispatched there; nothing was changed."
 
 /// Refuse `action` if the two selections say so: print the reason (as JSON
 /// under `--json`) and exit non-zero. Where the matrix runs the verb as it

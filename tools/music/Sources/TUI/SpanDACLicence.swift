@@ -24,7 +24,7 @@ struct SpanDACLicenceInfo: Equatable {
 
     /// What a person reads when a reply says it is not serving and gives no
     /// sentence of its own, or sends a `licence` this build cannot read.
-    static let unreadableText = "SpanDAC's licence could not be read"
+    static let unreadableText = "\(companionName)'s licence could not be read"
 
     /// Nil when the reply has no `licence` (absent or null). A present object
     /// that is not readable **fails closed**: not serving, state `unreadable`.
@@ -66,13 +66,13 @@ func spanDACServing(_ status: [String: Any]) -> Bool {
 /// sentence. The output name is the one every other surface uses.
 func spanDACNotLicensedLine(_ text: String) -> String {
     let detail = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let head = "SpanDAC is installed but not licensed - using the \(musicTUIOutputName) output instead."
+    let head = "\(companionName) is installed but not licensed - using the \(musicTUIOutputName) output instead."
     return detail.isEmpty ? head : head + " " + detail
 }
 
 /// Shown where an iPhone or iPad SpanDAC would be chosen while the Mac's
 /// SpanDAC is not serving, or has not said that it is.
-let iPhoneIPadNeedsLicensedMac = "iPhone/iPad SpanDAC needs SpanDAC for Mac, licensed."
+let iPhoneIPadNeedsLicensedMac = "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed."
 
 /// The last thing the Mac's SpanDAC said about serving, learned from the
 /// replies that already go by, so nothing here sends a request of its own.

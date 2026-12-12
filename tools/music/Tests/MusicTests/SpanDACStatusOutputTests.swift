@@ -71,7 +71,7 @@ final class SpanDACStatusOutputTests: XCTestCase {
         XCTAssertNil(s.output)
         XCTAssertEqual(s.readiness, .ready)
         let denied = #"{"ok":true,"status":{"playback":"idle","authorization":"denied","contract":3}}"#
-        XCTAssertEqual(try control(denied).status().readiness, .unavailable("SpanDAC was denied Apple Music access"))
+        XCTAssertEqual(try control(denied).status().readiness, .unavailable("\(companionName) was denied Apple Music access"))
         XCTAssertNil(try control(denied).status().output)
     }
 
@@ -80,7 +80,7 @@ final class SpanDACStatusOutputTests: XCTestCase {
     func testAnExplicitUnknownDACIsNotReadyAndShowsChecking() throws {
         let c = control(status(nil))
         XCTAssertEqual(c.readiness(from: dict(#"{"dac":"unknown"}"#)),
-                       .unavailable("SpanDAC is still checking for a DAC"))
+                       .unavailable("\(companionName) is still checking for a DAC"))
 
         let id = "D2C4A6E8-1B3D-4F5A-8C7E-9A0B2C4D6E8F"
         let record = SpanDACPairRecord(sourceID: id, sourceName: "Studio iPad", pskID: String(repeating: "ab", count: 16),

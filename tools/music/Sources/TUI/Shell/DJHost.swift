@@ -516,7 +516,7 @@ final class DJHost {
                 // cannot queue without saying which, so a play that lost any keeps
                 // them unordered (no Up Next after the playing song).
                 routing.recordSpanDACPlay(mix.rows, token: played.queueToken, sentOrderUnreliable: skipped > 0, catalogue: true)
-                let base = "Playing \(mix.artistName) mix on SpanDAC \u{2014} \(djCount(mix.ids.count, "song"))."
+                let base = "Playing \(mix.artistName) mix on \(companionName) \u{2014} \(djCount(mix.ids.count, "song"))."
                 status.post(skipped > 0 ? base + " " + bridgeUnavailableSongsNotice(skipped) : base,
                             untilStateChange: skipped > 0)
             },
@@ -586,7 +586,7 @@ final class DJHost {
                                 untilStateChange: true)
                     return
                 }
-                let base = "Playing \(title) on SpanDAC \u{2014} \(djCount(rows.count, "song"))."
+                let base = "Playing \(title) on \(companionName) \u{2014} \(djCount(rows.count, "song"))."
                 status.post(played.skippedUnavailable > 0
                                 ? base + " " + bridgeUnavailableSongsNotice(played.skippedUnavailable) : base,
                             untilStateChange: played.skippedUnavailable > 0)

@@ -10,7 +10,7 @@ import Foundation
 struct SyncPlays: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "sync-plays",
-        abstract: "Record library songs SpanDAC played to the end in the play counts of Apple's Music player.")
+        abstract: "Record library songs \(companionName) played to the end in the play counts of Apple's Music player.")
 
     @Flag(name: .long, help: "Output JSON") var json = false
 
@@ -44,8 +44,8 @@ enum SyncPlaysSentence {
     static let nothingNew = "Nothing new to record."
     /// Plays SpanDAC could not identify are never credited to a song.
     static func unidentified(_ n: Int) -> String {
-        n == 1 ? "1 play SpanDAC couldn't identify was not counted."
-               : "\(n) plays SpanDAC couldn't identify were not counted."
+        n == 1 ? "1 play \(companionName) couldn't identify was not counted."
+               : "\(n) plays \(companionName) couldn't identify were not counted."
     }
     static func musicNotRunning(waiting n: Int) -> String {
         (n == 1 ? "1 play waiting" : "\(n) plays waiting")
@@ -79,9 +79,9 @@ enum SyncPlaysSentence {
     }
     static func unconfirmedHeader(_ n: Int) -> String { "Waiting for Apple's Music player to confirm (\(n)):" }
     static let unconfirmedFooter = "  These, and later plays of the same songs, are checked again on every sync."
-    static let bridgeNotRunning = "SpanDAC is not running, so no new plays could be read."
-    static let bridgeTooOld = "SpanDAC is older than this MusicTUI and does not record plays — update SpanDAC."
-    static let ledgerReplaced = "SpanDAC's play record was replaced; plays it held before could not all be read."
+    static let bridgeNotRunning = "\(companionName) is not running, so no new plays could be read."
+    static let bridgeTooOld = "\(companionName) is older than this MusicTUI and does not record plays — update \(companionName)."
+    static let ledgerReplaced = "\(companionName)'s play record was replaced; plays it held before could not all be read."
     static func fetchFailed(_ detail: String) -> String {
         let trimmed = detail.trimmingCharacters(in: .whitespacesAndNewlines)
         let ended = trimmed.hasSuffix(".") ? trimmed : trimmed + "."
@@ -109,7 +109,7 @@ enum SyncPlaysSentence {
     static func why(_ entry: PlaySyncEntry) -> String {
         if entry.state == .conflict { return "the play count in Apple's Music player changed during the write; left as it was" }
         switch entry.reason {
-        case "no_alias", "bad_alias": return "SpanDAC could not identify it in Apple's Music player"
+        case "no_alias", "bad_alias": return "\(companionName) could not identify it in Apple's Music player"
         case "not_found": return "not in your library in Apple's Music player"
         case "ambiguous": return "matches more than one track in Apple's Music player"
         case "conflict": return "the play count in Apple's Music player changed during the write; left as it was"

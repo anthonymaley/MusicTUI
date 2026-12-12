@@ -307,7 +307,7 @@ final class SourceRateFollowTests: XCTestCase {
         let line = SourceRateStartLine.line(for: .notOffered)
         XCTAssertEqual(line, .notOffered)
         XCTAssertEqual(line.sentence, sourceRateFollowUpdateSentence)
-        XCTAssertTrue(try XCTUnwrap(line.sentence).contains("Update SpanDAC"))
+        XCTAssertTrue(try XCTUnwrap(line.sentence).contains("Update \(companionName)"))
     }
 
     func testANewSpanDACsStatusIsOffered() throws {

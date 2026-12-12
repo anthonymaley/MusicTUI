@@ -128,7 +128,7 @@ final class SpanDACLicenceStatusTests: XCTestCase {
         let line = statusLine(licence: #"{"serving":true,"state":"licensed","text":"Licensed"}"#,
                               authorization: "not_determined")
         XCTAssertEqual(try status(of: line).readiness,
-                       .unavailable("SpanDAC has not been granted Apple Music access yet"))
+                       .unavailable("\(companionName) has not been granted Apple Music access yet"))
     }
 
     func testDataReadinessIsNotMadeReadyByANotServingLicence() throws {
@@ -168,11 +168,11 @@ final class SpanDACLicenceStatusTests: XCTestCase {
     }
 
     func testTheNotLicensedLineNamesTheOutputAndNotMusicApp() {
-        XCTAssertEqual(spanDACNotLicensedLine("No licence - enter your key in SpanDAC"),
-                       "SpanDAC is installed but not licensed - using the MusicTUI output instead. "
-                       + "No licence - enter your key in SpanDAC")
+        XCTAssertEqual(spanDACNotLicensedLine("No licence - enter your key in \(companionName)"),
+                       "\(companionName) is installed but not licensed - using the MusicTUI output instead. "
+                       + "No licence - enter your key in \(companionName)")
         XCTAssertEqual(spanDACNotLicensedLine(""),
-                       "SpanDAC is installed but not licensed - using the MusicTUI output instead.")
+                       "\(companionName) is installed but not licensed - using the MusicTUI output instead.")
     }
 
     func testNoLicenceSentenceMentionsTheAppleMusicVocabulary() {
@@ -188,7 +188,7 @@ final class SpanDACLicenceStatusTests: XCTestCase {
     }
 
     func testTheIPhoneIPadSentence() {
-        XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad SpanDAC needs SpanDAC for Mac, licensed.")
+        XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed.")
     }
 
     // MARK: the cache

@@ -109,7 +109,7 @@ enum SourceAppError: Error, Equatable {
     /// sentence of its own (or an empty one). Platform-neutral: an iPhone or
     /// iPad SpanDAC can lose its player too.
     static let playerDisconnectedSentence =
-        "SpanDAC lost its connection to Apple Music's player. Relaunch SpanDAC to play again."
+        "\(companionName) lost its connection to Apple Music's player. Relaunch \(companionName) to play again."
 
     /// What a person reads when SpanDAC refuses the route's output and sends no
     /// sentence of its own.
@@ -136,23 +136,23 @@ enum SourceAppError: Error, Equatable {
         // Op-neutral on purpose: `send` decodes this kind for EVERY op, and only
         // the library read knows it is about a library. A surface with something
         // better to say says it from the detail this case still carries.
-        case .warming:       return "SpanDAC is not ready yet"
+        case .warming:       return "\(companionName) is not ready yet"
         case .staleGeneration: return "Your library changed while it was being read"
         // The detail is already a whole sentence naming Bridge and the fault.
         case .malformedReply(let d): return d
-        case .notRunning:    return "SpanDAC is not running"
-        case .notAuthorized: return "SpanDAC has no Apple Music access"
-        case .refused(let d): return "SpanDAC refused: \(d)"
-        case .unreadable:    return "SpanDAC sent an unreadable reply"
-        case .timedOut:      return "SpanDAC did not answer in time"
-        case .socketUnavailable(let d): return "SpanDAC's control socket is unusable: \(d)"
-        case .didNotStart(let s): return "SpanDAC did not start playback (\(s))"
+        case .notRunning:    return "\(companionName) is not running"
+        case .notAuthorized: return "\(companionName) has no Apple Music access"
+        case .refused(let d): return "\(companionName) refused: \(d)"
+        case .unreadable:    return "\(companionName) sent an unreadable reply"
+        case .timedOut:      return "\(companionName) did not answer in time"
+        case .socketUnavailable(let d): return "\(companionName)'s control socket is unusable: \(d)"
+        case .didNotStart(let s): return "\(companionName) did not start playback (\(s))"
         // Op-neutral, like `.warming`: a surface that can name the op (the
         // Output tab, `BridgeMusicProvider`) says something more specific from
         // the op it asked for rather than from this generic line.
-        case .unsupported: return "SpanDAC doesn't serve that yet — update SpanDAC"
-        case .ledgerChanged: return "SpanDAC's play record was replaced"
-        case .busy: return "SpanDAC is busy; try again in a moment."
+        case .unsupported: return "\(companionName) doesn't serve that yet — update \(companionName)"
+        case .ledgerChanged: return "\(companionName)'s play record was replaced"
+        case .busy: return "\(companionName) is busy; try again in a moment."
         // The whole sentence, with no "SpanDAC refused:" in front of it: the
         // fix is to relaunch SpanDAC, and the sentence already says so.
         case .playerDisconnected(let sentence): return sentence
@@ -630,7 +630,7 @@ struct SourceAppClient {
 /// to come, and a person meets a clear sentence instead of silence or a crash.
 /// Every one of these must be gone before v1 is done.
 func bridgeNotWiredYet(_ what: String) -> ActionError {
-    ActionError(message: "\(what) is not wired to SpanDAC yet")
+    ActionError(message: "\(what) is not wired to \(companionName) yet")
 }
 
 // MARK: - Control: status, transport and queue
@@ -763,7 +763,7 @@ extension SourceStatus {
         let basis = readinessIgnoringPlayer ?? readiness
         switch (output?.dac, basis) {
         case (.notConnected?, .unavailable("plug in your DAC")),
-             (.unknown?, .unavailable("SpanDAC is still checking for a DAC")):
+             (.unknown?, .unavailable("\(companionName) is still checking for a DAC")):
             return .ready
         default:
             return basis
@@ -775,13 +775,13 @@ extension SourceStatus {
 /// contract this build does not know. Produced and recognised only here, so
 /// the wording and the check cannot drift apart.
 func sourceContractMismatchReason(_ contract: Int) -> String {
-    "SpanDAC speaks a different version (\(contract)); update one of them"
+    "\(companionName) speaks a different version (\(contract)); update one of them"
 }
 
 /// Whether a readiness reason is `sourceContractMismatchReason`'s: a SpanDAC
 /// that answers but can never serve this build, however long it is given.
 func isSourceContractMismatch(_ reason: String) -> Bool {
-    reason.hasPrefix("SpanDAC speaks a different version (") && reason.hasSuffix("); update one of them")
+    reason.hasPrefix("\(companionName) speaks a different version (") && reason.hasSuffix("); update one of them")
 }
 
 /// One Library or Playlist row, by the triple the app joins on.
@@ -813,7 +813,7 @@ func bridgeRows(from tracks: [TrackListEntry], named name: String) throws -> [So
     }
     guard rows.count == tracks.count else {
         throw ActionError(
-            message: "\(tracks.count - rows.count) of \(tracks.count) tracks in '\(name)' have no album, so SpanDAC cannot identify them")
+            message: "\(tracks.count - rows.count) of \(tracks.count) tracks in '\(name)' have no album, so \(companionName) cannot identify them")
     }
     return rows
 }
@@ -1418,11 +1418,11 @@ struct SourceAppControl: SourceControlling {
             return Self.withAlias(row, from: item)
         case (.exactly, .row(let row)):
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(opName) list contains a row of kind \(row.kind.rawValue)")
+                "\(companionName)'s \(opName) list contains a row of kind \(row.kind.rawValue)")
         case (.exactly, .unknownKind(let kind)):
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) list contains a row of kind \(kind)")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) list contains a row of kind \(kind)")
         case (_, .malformed(let what)):
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) page contains \(what)")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) page contains \(what)")
         }
     }
 
@@ -1451,13 +1451,13 @@ struct SourceAppControl: SourceControlling {
         let reply = try send(body, over: libraryTransport)
 
         guard let items = reply["items"] as? [[String: Any]] else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) page is missing items")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) page is missing items")
         }
         guard let generation = reply["generation"] as? Int else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) page is missing generation")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) page is missing generation")
         }
         guard let total = reply["total"] as? Int else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) page is missing total")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) page is missing total")
         }
         // A MISSING key and an explicit null are different claims: null says
         // "this is the last page", absent says nothing at all. Read as one they
@@ -1466,7 +1466,7 @@ struct SourceAppControl: SourceControlling {
         // gives `NSNull` for an explicit null and nothing for an absent key,
         // which is exactly the distinction needed.
         guard let cursorValue = reply["next_cursor"] else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) page is missing next_cursor")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) page is missing next_cursor")
         }
         let nextCursor: String?
         switch cursorValue {
@@ -1474,7 +1474,7 @@ struct SourceAppControl: SourceControlling {
         case let text as String:   nextCursor = text
         default:
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(opName) page has a next_cursor that is neither text nor null")
+                "\(companionName)'s \(opName) page has a next_cursor that is neither text nor null")
         }
 
         var rows: [MusicRow] = []
@@ -1492,11 +1492,11 @@ struct SourceAppControl: SourceControlling {
         var skippedVideos = 0
         if readsSkippedVideos {
             guard let raw = reply["skipped_videos"] else {
-                throw SourceAppError.malformedReply("SpanDAC's \(opName) page is missing skipped_videos")
+                throw SourceAppError.malformedReply("\(companionName)'s \(opName) page is missing skipped_videos")
             }
             guard let skipped = raw as? Int, skipped >= 0 else {
                 throw SourceAppError.malformedReply(
-                    "SpanDAC's \(opName) page has a skipped_videos that is not a count")
+                    "\(companionName)'s \(opName) page has a skipped_videos that is not a count")
             }
             skippedVideos = skipped
         }
@@ -1507,7 +1507,7 @@ struct SourceAppControl: SourceControlling {
         if readsSkippedVideos, let raw = reply["skipped_not_in_library"] {
             guard let skipped = raw as? Int, skipped >= 0 else {
                 throw SourceAppError.malformedReply(
-                    "SpanDAC's \(opName) page has a skipped_not_in_library that is not a count")
+                    "\(companionName)'s \(opName) page has a skipped_not_in_library that is not a count")
             }
             skippedNotInLibrary = skipped
         }
@@ -1548,7 +1548,7 @@ struct SourceAppControl: SourceControlling {
         guard let raw = reply["library_instance"] else { return nil }
         guard let text = raw as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(opName) \(noun) has a library_instance that is not readable")
+                "\(companionName)'s \(opName) \(noun) has a library_instance that is not readable")
         }
         return text
     }
@@ -1559,10 +1559,10 @@ struct SourceAppControl: SourceControlling {
         let reply = try send(["op": op, "id": id], over: libraryTransport)
 
         guard let generation = reply["generation"] as? Int else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) reply is missing generation")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) reply is missing generation")
         }
         guard let items = reply["items"] as? [[String: Any]] else {
-            throw SourceAppError.malformedReply("SpanDAC's \(opName) reply is missing items")
+            throw SourceAppError.malformedReply("\(companionName)'s \(opName) reply is missing items")
         }
         var rows: [MusicRow] = []
         for item in items {
@@ -1649,7 +1649,7 @@ struct SourceAppControl: SourceControlling {
         // are below the ids sent; equal or more is not a reply SpanDAC could have
         // honestly made (and would read as zero or negative tracks).
         guard unavailable + notInLibrary + repeated < libraryIDs.count else {
-            throw SourceAppError.malformedReply("SpanDAC's queue reply has skip counts that leave no song")
+            throw SourceAppError.malformedReply("\(companionName)'s queue reply has skip counts that leave no song")
         }
         return (unavailable, Self.queueToken(reply["queue_token"]), notInLibrary, repeated)
     }
@@ -1693,7 +1693,7 @@ struct SourceAppControl: SourceControlling {
         guard let raw = reply["skipped_unavailable"] else { return 0 }
         guard CFGetTypeID(raw as CFTypeRef) != CFBooleanGetTypeID(),
               let skipped = raw as? Int, skipped >= 0, skipped < sent else {
-            throw SourceAppError.malformedReply("SpanDAC's queue reply has a skipped_unavailable that is not a count")
+            throw SourceAppError.malformedReply("\(companionName)'s queue reply has a skipped_unavailable that is not a count")
         }
         return skipped
     }
@@ -1706,7 +1706,7 @@ struct SourceAppControl: SourceControlling {
         guard let raw = reply["skipped_not_in_library"] else { return 0 }
         guard CFGetTypeID(raw as CFTypeRef) != CFBooleanGetTypeID(),
               let skipped = raw as? Int, skipped >= 0, skipped < sent else {
-            throw SourceAppError.malformedReply("SpanDAC's queue reply has a skipped_not_in_library that is not a count")
+            throw SourceAppError.malformedReply("\(companionName)'s queue reply has a skipped_not_in_library that is not a count")
         }
         return skipped
     }
@@ -1718,7 +1718,7 @@ struct SourceAppControl: SourceControlling {
         guard let raw = reply["skipped_repeated"] else { return 0 }
         guard CFGetTypeID(raw as CFTypeRef) != CFBooleanGetTypeID(),
               let skipped = raw as? Int, skipped >= 0, skipped < sent else {
-            throw SourceAppError.malformedReply("SpanDAC's queue reply has a skipped_repeated that is not a count")
+            throw SourceAppError.malformedReply("\(companionName)'s queue reply has a skipped_repeated that is not a count")
         }
         return skipped
     }
@@ -2012,10 +2012,10 @@ struct SourceAppControl: SourceControlling {
         }
         switch status["authorization"] as? String {
         case "authorized":     break
-        case "not_determined": return .unavailable("SpanDAC has not been granted Apple Music access yet")
-        case "denied":         return .unavailable("SpanDAC was denied Apple Music access")
+        case "not_determined": return .unavailable("\(companionName) has not been granted Apple Music access yet")
+        case "denied":         return .unavailable("\(companionName) was denied Apple Music access")
         case "restricted":     return .unavailable("Apple Music access is restricted on this Mac")
-        default:               return .unavailable("SpanDAC could not read its Apple Music access")
+        default:               return .unavailable("\(companionName) could not read its Apple Music access")
         }
         let output = Self.outputInfo(from: status)
         switch output?.dac {
@@ -2034,7 +2034,7 @@ struct SourceAppControl: SourceControlling {
             return includingPlayer && Self.playerIsDisconnected(status)
                 ? .unavailable(SourceAppError.playerDisconnectedSentence) : .ready
         case .notConnected?:   return .unavailable("plug in your DAC")
-        case .unknown?:        return .unavailable("SpanDAC is still checking for a DAC")
+        case .unknown?:        return .unavailable("\(companionName) is still checking for a DAC")
         }
     }
 
@@ -2194,7 +2194,7 @@ extension SourceAppControl: CompletedPlaysReading {
     static func completedPlaysPage(from reply: [String: Any], ledgerID requested: String?,
                                    after: Int, limit: Int) throws -> CompletedPlaysPage {
         func bad(_ what: String) -> SourceAppError {
-            .malformedReply("SpanDAC's play record page \(what)")
+            .malformedReply("\(companionName)'s play record page \(what)")
         }
 
         guard let ledger = reply["ledger_id"] as? String else { throw bad("is missing ledger_id") }

@@ -110,7 +110,7 @@ final class CLIBridgeRadioTests: XCTestCase {
                             "slice.searchStations": [CLIBridgeReplies.refused("catalogue unavailable")]])
         let (error, _) = tripwired { try runRadioSearch(term: ["jazz"], env: h.env, musicApp: { _ in XCTFail() }) }
         XCTAssertEqual(error as? ExitCode, .failure)
-        XCTAssertEqual(h.io.out, ["SpanDAC refused: catalogue unavailable"])
+        XCTAssertEqual(h.io.out, ["\(companionName) refused: catalogue unavailable"])
     }
 
     func testMusicAppRadioSearchRunsTheShippedBodyAndNoWire() {

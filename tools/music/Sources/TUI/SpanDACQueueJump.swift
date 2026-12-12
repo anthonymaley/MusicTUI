@@ -67,15 +67,15 @@ extension SourceAppControl {
                                 readingWith control: SourceAppControl) throws -> SpanDACQueueJumpResult {
         guard let wireStatus = reply["status"] as? [String: Any],
               let status = decodeStatus(wireStatus, readingWith: control) else {
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceQueueJumpOp) reply has no status")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceQueueJumpOp) reply has no status")
         }
         guard let token = queueToken(reply["queue_token"]), token == requested, status.queueToken == token else {
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(sourceQueueJumpOp) reply is not for the queue that was asked about")
+                "\(companionName)'s \(sourceQueueJumpOp) reply is not for the queue that was asked about")
         }
         guard status.playback == "playing" else {
             throw SourceAppError.malformedReply(
-                "SpanDAC's \(sourceQueueJumpOp) reply says it is not playing (\(status.playback))")
+                "\(companionName)'s \(sourceQueueJumpOp) reply says it is not playing (\(status.playback))")
         }
         return SpanDACQueueJumpResult(status: status, queueToken: token)
     }

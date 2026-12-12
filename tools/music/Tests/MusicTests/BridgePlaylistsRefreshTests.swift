@@ -141,7 +141,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC couldn't refresh your playlists; showing the list it has.", s)
+        waitForText(store, "\(companionName) couldn't refresh your playlists; showing the list it has.", s)
         XCTAssertEqual(store.current()?.isError, true)
         XCTAssertEqual(s.railNamesForTest, ["Alpha", "Bravo"])
         XCTAssertFalse(s.render(frame: frame, snapshot: idle).contains("press r to retry"), "a failed rebuild is not a failed rail")
@@ -158,7 +158,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC is still refreshing; press r again shortly.", s)
+        waitForText(store, "\(companionName) is still refreshing; press r again shortly.", s)
         let intervals = Int(LibraryReask.maxTotalWait / LibraryReask.interval)
         // probe, capability, the check before the first read, then one per interval of the bound.
         XCTAssertEqual(wire.sent("slice.status").count, 3 + intervals, "the wait did not run to LibraryReask's bound")
@@ -174,7 +174,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC couldn't refresh your playlists; showing the list it has.", s)
+        waitForText(store, "\(companionName) couldn't refresh your playlists; showing the list it has.", s)
         XCTAssertEqual(store.current()?.isError, true)
     }
 
@@ -188,7 +188,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC restarted; showing its fresh list.", s)
+        waitForText(store, "\(companionName) restarted; showing its fresh list.", s)
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] }, "the list was not read again")
         XCTAssertEqual(wire.sent("slice.libraryPlaylists").count, 3)
         XCTAssertEqual(wire.sent("slice.status").count, 4, "the wait went on after the restart was seen")
@@ -206,7 +206,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC restarted; showing its fresh list.", s)
+        waitForText(store, "\(companionName) restarted; showing its fresh list.", s)
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] })
         XCTAssertEqual(wire.sent("slice.status").count, 4, "the wait went on after the restart was seen")
     }
@@ -277,7 +277,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC can't refresh right now; showing the list it has. Try again in a minute.", s)
+        waitForText(store, "\(companionName) can't refresh right now; showing the list it has. Try again in a minute.", s)
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] })
         XCTAssertEqual(wire.sent("slice.libraryRefresh").count, 2, "never more than one follow-up")
     }
@@ -308,7 +308,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC couldn't refresh your playlists; showing the list it has.", s)
+        waitForText(store, "\(companionName) couldn't refresh your playlists; showing the list it has.", s)
         XCTAssertEqual(wire.sent("slice.libraryRefresh").count, 2)
     }
 
@@ -322,7 +322,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         let store = StatusStore()
         let s = settledScene(wire, status: store)
         _ = s.handle(.char("r"))
-        waitForText(store, "SpanDAC is still refreshing; press r again shortly.", s)
+        waitForText(store, "\(companionName) is still refreshing; press r again shortly.", s)
         XCTAssertEqual(wire.sent("slice.libraryRefresh").count, 1)
     }
 
@@ -365,7 +365,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         _ = s.handle(.char("r"))
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] })
         XCTAssertTrue(settleScene(s) { wire.threadEnded(op: "slice.libraryPlaylists", at: 1) }, "the re-read worker never ended")
-        XCTAssertEqual(text(store), "SpanDAC can't refresh right now; showing the list it has. Try again in a minute.")
+        XCTAssertEqual(text(store), "\(companionName) can't refresh right now; showing the list it has. Try again in a minute.")
         XCTAssertEqual(wire.sent("slice.libraryPlaylists").count, 2, "a deferred refresh read the list more than once")
         XCTAssertEqual(wire.sent("slice.status").count, 2, "a deferred refresh waited on a completion fact")
     }
@@ -385,7 +385,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         _ = s.handle(.char("r"))
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] })
         XCTAssertTrue(settleScene(s) { wire.threadEnded(op: "slice.libraryPlaylists", at: 1) })
-        XCTAssertEqual(text(store), "Reading your playlists from SpanDAC again\u{2026}")
+        XCTAssertEqual(text(store), "Reading your playlists from \(companionName) again\u{2026}")
         XCTAssertTrue(wire.sent("slice.libraryRefresh").isEmpty, "the op was sent to a SpanDAC that does not list it")
     }
 
@@ -402,7 +402,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
             _ = s.handle(.char("r"))
             XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] }, refusal)
             XCTAssertTrue(settleScene(s) { wire.threadEnded(op: "slice.libraryPlaylists", at: 1) })
-            XCTAssertEqual(text(store), "Reading your playlists from SpanDAC again\u{2026}", refusal)
+            XCTAssertEqual(text(store), "Reading your playlists from \(companionName) again\u{2026}", refusal)
             XCTAssertNotEqual(store.current()?.isError, true)
             XCTAssertEqual(wire.sent("slice.status").count, 2, "a refused op was followed by a wait for a completion fact")
         }
@@ -420,7 +420,7 @@ final class BridgePlaylistsRefreshTests: XCTestCase {
         _ = s.handle(.char("r"))
         XCTAssertTrue(settleScene(s) { s.railNamesForTest == ["Friday", "Alpha", "Bravo"] })
         XCTAssertTrue(settleScene(s) { wire.threadEnded(op: "slice.libraryPlaylists", at: 1) })
-        XCTAssertEqual(text(store), "Reading your playlists from SpanDAC again\u{2026}")
+        XCTAssertEqual(text(store), "Reading your playlists from \(companionName) again\u{2026}")
     }
 
     // MARK: - the list itself will not read

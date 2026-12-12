@@ -58,7 +58,7 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
         XCTAssertEqual(connected.output, SourceOutputInfo(dac: .connected, name: "SSL 2+", maxRateHz: 192_000))
         let unknown = try control(#"{"dac":"unknown","switchable":true}"#).status()
         XCTAssertEqual(unknown.output, SourceOutputInfo(dac: .unknown, name: nil, maxRateHz: nil))
-        XCTAssertEqual(unknown.readiness, .unavailable("SpanDAC is still checking for a DAC"))
+        XCTAssertEqual(unknown.readiness, .unavailable("\(companionName) is still checking for a DAC"))
     }
 
     // MARK: readiness (shared by the Output tab, the routing switch and the CLI)
@@ -78,7 +78,7 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
     func testSwitchableDoesNotOverrideAnyOtherRefusal() throws {
         let denied = #"{"ok":true,"status":{"playback":"idle","authorization":"denied","contract":\#(sourceContractVersion),"output":\#(switchableOutput)}}"#
         XCTAssertEqual(try SourceAppControl(path: "/x", transport: { _, _ in denied }).status().readiness,
-                       .unavailable("SpanDAC was denied Apple Music access"))
+                       .unavailable("\(companionName) was denied Apple Music access"))
         let old = #"{"ok":true,"status":{"playback":"idle","authorization":"authorized","contract":2,"output":\#(switchableOutput)}}"#
         XCTAssertEqual(try SourceAppControl(path: "/x", transport: { _, _ in old }).status().readiness,
                        .unavailable(sourceContractMismatchReason(2)))
@@ -111,7 +111,7 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
         // Switchable never rescues a row that is not ready for another reason.
         XCTAssertEqual(macSpanDACRowState(readiness: .unavailable("SpanDAC was denied Apple Music access"), output: switchable),
                        .notReady("SpanDAC was denied Apple Music access"))
-        XCTAssertEqual(macSpanDACRowState(readiness: .notRunning, output: switchable), .unreachable("SpanDAC is not running"))
+        XCTAssertEqual(macSpanDACRowState(readiness: .notRunning, output: switchable), .unreachable("\(companionName) is not running"))
     }
 
     func testTheRowSaysWhatSelectingWillDo() {

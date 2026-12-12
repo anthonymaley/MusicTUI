@@ -413,7 +413,7 @@ final class BridgePlaylistReadsTests: XCTestCase {
         let cases: [(kind: String, detail: String)] = [
             ("unsupported_item", "1 of 25 items in that playlist aren't songs, and SpanDAC plays only songs."),
             ("not_in_library", "1 of 25 tracks in that playlist aren't in your library, so SpanDAC can't play them."),
-            ("library_changed", "1 of 25 tracks of that playlist aren't in SpanDAC's copy of your library yet. SpanDAC is re-reading your library; try again in a moment."),
+            ("library_changed", "1 of 25 tracks of that playlist aren't in \(companionName)'s copy of your library yet. \(companionName) is re-reading your library; try again in a moment."),
             ("upstream", "Couldn't read that playlist from your library."),
         ]
         for c in cases {
@@ -437,9 +437,9 @@ final class BridgePlaylistReadsTests: XCTestCase {
         }
         let expectations: [(call: (BridgeMusicProvider) throws -> Void, op: String, sentence: String)] = [
             ({ _ = try $0.libraryPlaylists(cursor: nil, limit: 100) }, "slice.libraryPlaylists",
-             "This SpanDAC build can't list your playlists — update SpanDAC"),
+             "This \(companionName) build can't list your playlists — update \(companionName)"),
             ({ _ = try $0.playlistTracks(playlistID: "pl1", cursor: nil, limit: 500) }, "slice.libraryPlaylistTracks",
-             "This SpanDAC build can't list a playlist's tracks — update SpanDAC"),
+             "This \(companionName) build can't list a playlist's tracks — update \(companionName)"),
         ]
         for e in expectations {
             let wire = Wire([unknownOp(e.op)])
@@ -470,11 +470,11 @@ final class BridgePlaylistReadsTests: XCTestCase {
         let p = BeforePartB()
         XCTAssertThrowsError(try p.libraryPlaylists(cursor: nil, limit: 100)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list your playlists — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list your playlists — update \(companionName)"))
         }
         XCTAssertThrowsError(try p.playlistTracks(playlistID: "pl1", cursor: nil, limit: 500)) { error in
             XCTAssertEqual(error as? MusicProviderError,
-                           .notImplemented("This SpanDAC build can't list a playlist's tracks — update SpanDAC"))
+                           .notImplemented("This \(companionName) build can't list a playlist's tracks — update \(companionName)"))
         }
     }
 
@@ -571,7 +571,7 @@ final class BridgePlaylistReadsTests: XCTestCase {
     func testQueueWithNoSkippedUnavailableFieldReadsZero() throws {
         let wire = Wire([queueReply(skippedUnavailable: nil)])
         let skipped = try control(wire).queue(libraryIDs: ["i.a"])
-        XCTAssertEqual(skipped, 0, "an older SpanDAC's reply, with no field at all, must read as 0")
+        XCTAssertEqual(skipped, 0, "an older \(companionName)'s reply, with no field at all, must read as 0")
     }
 
     func testQueueWithANegativeOrNonIntegerSkippedUnavailableIsUnreadable() {
@@ -625,8 +625,8 @@ final class BridgePlaylistReadsTests: XCTestCase {
     /// generic failure.
     func testQueueRefusalKindUnavailableShowsTheDetailVerbatim() {
         let cases = [
-            "None of those songs are available to SpanDAC.",
-            "'Urban Jungles' isn't available to SpanDAC.",
+            "None of those songs are available to \(companionName).",
+            "'Urban Jungles' isn't available to \(companionName).",
         ]
         for detail in cases {
             let wire = Wire(["""
@@ -736,7 +736,7 @@ final class BridgePlaylistReadsTests: XCTestCase {
         let asked = Wire([queueReply(skippedUnavailable: 0, skippedNotInLibrary: nil)])
         XCTAssertEqual(try control(asked).queueRetainingToken(libraryIDs: ["i.a", "i.b"], startRequired: false,
                                                               skipNotInLibrary: true).skippedNotInLibrary, 0,
-                       "an older SpanDAC ignores the flag and sends no count")
+                       "an older \(companionName) ignores the flag and sends no count")
         let plain = Wire([queueReply(skippedUnavailable: 0, skippedNotInLibrary: nil)])
         _ = try control(plain).queueRetainingToken(libraryIDs: ["i.a"], startRequired: false)
         XCTAssertNil(plain.decoded(plain.sentOnLibrary.first)["skip_not_in_library"])

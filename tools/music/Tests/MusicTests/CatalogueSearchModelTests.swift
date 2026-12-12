@@ -472,7 +472,7 @@ final class CatalogueSearchModelTests: XCTestCase {
     func testTheArtistsNoteShowsWhenArtistsWereNotServed() {
         onResults(CatalogueSearchResults(artists: [], albums: [B1], songs: [S1], artistsServed: false,
                                          artistsNote: CatalogueSearchResults.artistsNeedNewerSpanDAC))
-        XCTAssertEqual(pane.model.note, "Artists need a newer SpanDAC on this Mac.")
+        XCTAssertEqual(pane.model.note, "Artists need a newer \(companionName) on this Mac.")
         XCTAssertEqual(pane.model.rows, [.header("Albums"), .hit(B1), .header("Songs"), .hit(S1)])
     }
 
@@ -480,7 +480,7 @@ final class CatalogueSearchModelTests: XCTestCase {
         onResults(CatalogueSearchResults(artists: [], albums: [], songs: [], artistsServed: false,
                                          artistsNote: CatalogueSearchResults.artistsCouldNotCheck))
         XCTAssertEqual(pane.model.note,
-                       "No results for “kid a”. Couldn't check SpanDAC for artist search.")
+                       "No results for “kid a”. Couldn't check \(companionName) for artist search.")
     }
 
     func testNoNoteWhenResultsAreFullAndArtistsServed() {

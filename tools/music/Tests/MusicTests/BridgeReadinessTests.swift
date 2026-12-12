@@ -81,7 +81,7 @@ final class BridgeReadinessTests: XCTestCase {
     func testEnteringTheTabProbesOnceAndDeliversTheResult() {
         let s = scene(reply: { _, _ in self.authorized })
         _ = s.tick(snapshot: NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: []))
-        XCTAssertGreaterThan(s.readinessProbeCount, 0, "entering the tab never asked SpanDAC anything")
+        XCTAssertGreaterThan(s.readinessProbeCount, 0, "entering the tab never asked \(companionName) anything")
         settle(s)
         XCTAssertEqual(s.bridgeReadinessForTest, .ready)
     }
@@ -164,12 +164,12 @@ final class BridgeReadinessTests: XCTestCase {
     /// bug and a missing app print the same sentence.
     func testEachFailureKeepsItsOwnReason() {
         let cases: [(SourceAppError, String)] = [
-            (.notRunning, "SpanDAC is not running"),
-            (.notAuthorized, "SpanDAC has no Apple Music access"),
-            (.refused("queue_invalid"), "SpanDAC refused: queue_invalid"),
-            (.timedOut, "SpanDAC did not answer in time"),
-            (.socketUnavailable("permission denied"), "SpanDAC's control socket is unusable: permission denied"),
-            (.unreadable, "SpanDAC sent a reply this build could not read"),
+            (.notRunning, "\(companionName) is not running"),
+            (.notAuthorized, "\(companionName) has no Apple Music access"),
+            (.refused("queue_invalid"), "\(companionName) refused: queue_invalid"),
+            (.timedOut, "\(companionName) did not answer in time"),
+            (.socketUnavailable("permission denied"), "\(companionName)'s control socket is unusable: permission denied"),
+            (.unreadable, "\(companionName) sent a reply this build could not read"),
         ]
         var seen = Set<String>()
         for (error, expected) in cases {
@@ -214,7 +214,7 @@ final class BridgeReadinessTests: XCTestCase {
         let s = scene(reply: { _, _ in denied })
         _ = s.tick(snapshot: NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: []))
         settle(s)
-        XCTAssertEqual(s.bridgeReadinessForTest, .unavailable("SpanDAC was denied Apple Music access"))
+        XCTAssertEqual(s.bridgeReadinessForTest, .unavailable("\(companionName) was denied Apple Music access"))
     }
 
     // MARK: - The real client path, not just the mapping function
@@ -225,12 +225,12 @@ final class BridgeReadinessTests: XCTestCase {
     /// turn. Before this fix every row here returned "SpanDAC is not running".
     func testTheClientPathClassifiesEveryThrownError() {
         let cases: [(SourceAppError, String)] = [
-            (.notRunning, "SpanDAC is not running"),
-            (.notAuthorized, "SpanDAC has no Apple Music access"),
-            (.refused("queue_invalid"), "SpanDAC refused: queue_invalid"),
-            (.timedOut, "SpanDAC did not answer in time"),
-            (.socketUnavailable("permission denied"), "SpanDAC's control socket is unusable: permission denied"),
-            (.unreadable, "SpanDAC sent a reply this build could not read"),
+            (.notRunning, "\(companionName) is not running"),
+            (.notAuthorized, "\(companionName) has no Apple Music access"),
+            (.refused("queue_invalid"), "\(companionName) refused: queue_invalid"),
+            (.timedOut, "\(companionName) did not answer in time"),
+            (.socketUnavailable("permission denied"), "\(companionName)'s control socket is unusable: permission denied"),
+            (.unreadable, "\(companionName) sent a reply this build could not read"),
         ]
         var seen = Set<String>()
         for (thrown, expected) in cases {
@@ -250,7 +250,7 @@ final class BridgeReadinessTests: XCTestCase {
         let client = SourceAppClient(path: "/nonexistent",
                                      transport: { _, _ in #"{"ok":true,"op":"slice.status"}"# })
         XCTAssertEqual(client.readiness(),
-                       .unavailable("SpanDAC sent a reply this build could not read"))
+                       .unavailable("\(companionName) sent a reply this build could not read"))
     }
 
     // MARK: - A completed switch publishes, it does not assign
@@ -335,7 +335,7 @@ final class BridgeReadinessTests: XCTestCase {
         XCTAssertEqual(scene.readinessProbeCount, probesBefore + 1,
                        "tick is expected to start the probe the gate holds")
         XCTAssertEqual(scene.bridgeReadinessForTest,
-                       .unavailable("SpanDAC was denied Apple Music access"),
+                       .unavailable("\(companionName) was denied Apple Music access"),
                        "tick did not apply the switch's published readiness")
         XCTAssertFalse(scene.hasPendingReadinessForTest, "tick left the inbox undrained")
     }

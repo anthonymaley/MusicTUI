@@ -94,15 +94,15 @@ extension SourceAppControl {
             return .deferred
         case "started", "joined":
             guard let ticket = index(reply["ticket"]) else {
-                throw SourceAppError.malformedReply("SpanDAC's \(sourceLibraryRefreshOp) reply has no ticket")
+                throw SourceAppError.malformedReply("\(companionName)'s \(sourceLibraryRefreshOp) reply has no ticket")
             }
             guard let instance = instanceID(reply["instance"]) else {
-                throw SourceAppError.malformedReply("SpanDAC's \(sourceLibraryRefreshOp) reply has no instance")
+                throw SourceAppError.malformedReply("\(companionName)'s \(sourceLibraryRefreshOp) reply has no instance")
             }
             return reply["outcome"] as? String == "started"
                 ? .started(ticket: ticket, instance: instance) : .joined(ticket: ticket, instance: instance)
         default:
-            throw SourceAppError.malformedReply("SpanDAC's \(sourceLibraryRefreshOp) reply has no outcome it knows")
+            throw SourceAppError.malformedReply("\(companionName)'s \(sourceLibraryRefreshOp) reply has no outcome it knows")
         }
     }
 
@@ -117,7 +117,7 @@ extension SourceAppControl {
         var instance: String? = nil
         if let raw, !(raw is NSNull) {
             guard let id = Self.instanceID(raw) else {
-                throw SourceAppError.malformedReply("SpanDAC's library_instance is not readable")
+                throw SourceAppError.malformedReply("\(companionName)'s library_instance is not readable")
             }
             instance = id
         }
@@ -130,7 +130,7 @@ extension SourceAppControl {
         guard let fact = raw as? [String: Any], let ticket = index(fact["ticket"]),
               let instance = instanceID(fact["instance"]),
               let result = (fact["result"] as? String).flatMap(SpanDACLibraryRefreshCompletion.Result.init(rawValue:)) else {
-            throw SourceAppError.malformedReply("SpanDAC's library_refresh status is not readable")
+            throw SourceAppError.malformedReply("\(companionName)'s library_refresh status is not readable")
         }
         return SpanDACLibraryRefreshCompletion(instance: instance, ticket: ticket, result: result)
     }

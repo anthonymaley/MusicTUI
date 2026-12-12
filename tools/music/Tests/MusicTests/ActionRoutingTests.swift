@@ -62,7 +62,7 @@ final class ActionRoutingTests: XCTestCase {
         XCTAssertEqual(routeAction(.collectionShuffle, in: .source, from: .tui), .source)
         XCTAssertEqual(routeAction(.persistentShuffleMode, in: .source, from: .tui), .source)
         XCTAssertEqual(routeAction(.persistentShuffleMode, in: .source, from: .cli), .source,
-                       "`music shuffle` is served on SpanDAC")
+                       "`music shuffle` is served on \(companionName)")
         // 12.13 deferred the queue-row jump from v1 and refused it visibly. It is
         // routed now (`slice.queueJump`); the Now scene sends only where the Mac's
         // SpanDAC lists `queue.jump`, and otherwise keeps the visible refusal.
@@ -270,8 +270,8 @@ final class ActionRoutingTests: XCTestCase {
     func testTheDispatchedSetIsExactlyS7sPlusP6s() {
         XCTAssertEqual(cliDispatchedOnBridge, s7Dispatched)
         XCTAssertFalse(cliDispatchedOnBridge.contains(.cliPlayQuery), "Q1: plain music play <words> refuses")
-        XCTAssertTrue(cliDispatchedOnBridge.contains(.cliPlayCatalogSong), "P6: song links play through SpanDAC")
-        XCTAssertTrue(cliDispatchedOnBridge.contains(.catalogSearch), "P6: catalogue search reads SpanDAC")
+        XCTAssertTrue(cliDispatchedOnBridge.contains(.cliPlayCatalogSong), "P6: song links play through \(companionName)")
+        XCTAssertTrue(cliDispatchedOnBridge.contains(.catalogSearch), "P6: catalogue search reads \(companionName)")
         XCTAssertFalse(cliDispatchedOnBridge.contains(.collectionShuffle))
     }
 
@@ -282,7 +282,7 @@ final class ActionRoutingTests: XCTestCase {
         for action in MusicTUIAction.allCases {
             let route = routeAction(action, in: .source, from: .cli)
             if s7Dispatched.contains(action) {
-                XCTAssertEqual(route, .source, "\(action) is dispatched to SpanDAC")
+                XCTAssertEqual(route, .source, "\(action) is dispatched to \(companionName)")
             } else if action.readsMusicAppCurrentTrack {
                 XCTAssertEqual(route, .refused(currentTrackIsStaleInBridge), "\(action)")
             } else if cliBridgeExceptions.contains(action) {
@@ -404,9 +404,9 @@ final class ActionRoutingTests: XCTestCase {
             XCTAssertFalse(requiresOutputLock(action), "\(action) is a read")
         }
         XCTAssertEqual(routeAction(.suggest, in: .source, from: .cli),
-                       .refused("SpanDAC output is selected, and music suggest needs Apple Music account reads SpanDAC doesn't serve. Switch Output to MusicTUI to use it."))
+                       .refused("\(companionName) output is selected, and music suggest needs Apple Music account reads \(companionName) doesn't serve. Switch Output to MusicTUI to use it."))
         XCTAssertEqual(routeAction(.newReleases, in: .source, from: .cli),
-                       .refused("SpanDAC output is selected, and music new-releases needs a catalogue artist lookup SpanDAC doesn't serve. Switch Output to MusicTUI to use it."))
+                       .refused("\(companionName) output is selected, and music new-releases needs a catalogue artist lookup \(companionName) doesn't serve. Switch Output to MusicTUI to use it."))
         for action in [MusicTUIAction.discoverFeed, .playlistListing, .similar, .suggest, .newReleases] {
             XCTAssertEqual(routeAction(action, in: .musicApp, from: .cli), .musicApp, "\(action)")
         }
@@ -492,7 +492,7 @@ final class ActionRoutingTests: XCTestCase {
     func testVolumeAndSpeakersRefuseOnBridgeWithTheirTuiReasons() {
         for action in [MusicTUIAction.volume, .airplayRoute] {
             guard case .refused = routeAction(action, in: .source, from: .cli) else {
-                return XCTFail("\(action) must refuse from the CLI on SpanDAC")
+                return XCTFail("\(action) must refuse from the CLI on \(companionName)")
             }
             XCTAssertEqual(routeAction(action, in: .source, from: .cli),
                            routeAction(action, in: .source, from: .tui), "\(action) keeps its TUI-table reason")
@@ -510,7 +510,7 @@ final class ActionRoutingTests: XCTestCase {
         where action.surfaces.contains(.cli) && action.touchesPlayback && !s7Dispatched.contains(action) {
             checked += 1
             guard case .refused(let reason) = routeAction(action, in: .source, from: .cli) else {
-                XCTFail("\(action) is a playback-changing CLI verb SpanDAC does not serve yet; it must refuse")
+                XCTFail("\(action) is a playback-changing CLI verb \(companionName) does not serve yet; it must refuse")
                 continue
             }
             XCTAssertEqual(reason, cliBridgeNotServedReason(action), "\(action)")
@@ -536,10 +536,10 @@ final class ActionRoutingTests: XCTestCase {
             XCTAssertNotEqual(cliBridgeNotServedReason(a), "Shuffle and repeat modes are MusicTUI only for now.")
         }
         XCTAssertEqual(routeAction(.cliPlayQuery, in: .source, from: .cli),
-                       .refused("SpanDAC output is selected, and music play <words> isn't available from the CLI on SpanDAC yet. Use it from the TUI, or switch Output to MusicTUI."))
+                       .refused("\(companionName) output is selected, and music play <words> isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI."))
         XCTAssertEqual(routeAction(.cliPlayCatalogSong, in: .source, from: .cli), .source, "P6: dispatched")
         XCTAssertEqual(cliBridgeNotServedReason(.radioStationPlay),
-                       "SpanDAC output is selected, and music radio play isn't available from the CLI on SpanDAC yet. Use it from the TUI, or switch Output to MusicTUI.")
+                       "\(companionName) output is selected, and music radio play isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
     }
 
     /// 12.14's v1 sentence is deleted (S6): no source file names it or says
@@ -626,7 +626,7 @@ final class ActionRoutingTests: XCTestCase {
         let tuiColumnUnchanged: [MusicTUIAction: ActionRoute] = [
             .searchLibrary: .musicApp,
             .playlistListing: .musicApp,
-            .similar: .refused("Not available through SpanDAC in this version."),
+            .similar: .refused("Not available through \(companionName) in this version."),
             .rotation: .refused("Heavy rotation is on the command line only in this version: music rotation."),
         ]
         for action in s7Dispatched {
@@ -736,7 +736,7 @@ final class ActionRoutingTests: XCTestCase {
         guard case .refused(let reason) = routeAction(.playlistTemp, in: .source, from: .cli) else {
             return XCTFail("playlist temp starts Music.app playback and must refuse")
         }
-        XCTAssertEqual(reason, "SpanDAC output is selected, and music playlist temp isn't available from the CLI on SpanDAC yet. Use it from the TUI, or switch Output to MusicTUI.")
+        XCTAssertEqual(reason, "\(companionName) output is selected, and music playlist temp isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
     }
 
     /// A split variant pair must not both claim the same behaviour: the point of
@@ -770,9 +770,9 @@ final class ActionRoutingTests: XCTestCase {
 
     func testTheThreeSpanDACRefusalsNameSpanDAC() {
         let expected: [MusicTUIAction: String] = [
-            .volume: "Volume is MusicTUI only; SpanDAC plays at the Mac's output level.",
-            .playlistTemp: "Temporary playlists exist to bound Apple's Music player; SpanDAC builds its own queue.",
-            .airplayRoute: "AirPlay applies on the MusicTUI output; SpanDAC plays to the Mac's wired output.",
+            .volume: "Volume is MusicTUI only; \(companionName) plays at the Mac's output level.",
+            .playlistTemp: "Temporary playlists exist to bound Apple's Music player; \(companionName) builds its own queue.",
+            .airplayRoute: "AirPlay applies on the MusicTUI output; \(companionName) plays to the Mac's wired output.",
         ]
         for (action, sentence) in expected {
             XCTAssertEqual(routeAction(action, in: .source, from: .tui), .refused(sentence), "\(action)")

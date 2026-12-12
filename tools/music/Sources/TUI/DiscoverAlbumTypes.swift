@@ -212,14 +212,14 @@ func discoverAlbumRepeatedSongText(album: String) -> String {
     "'\(album)' lists the same song twice, so MusicTUI couldn't tell which one it added; nothing played."
 }
 
-let discoverAlbumTooManyText = "SpanDAC takes at most 100 songs at once; nothing played."
+let discoverAlbumTooManyText = "\(companionName) takes at most 100 songs at once; nothing played."
 
 func discoverAlbumRecentlyCleanedText(album: String) -> String {
     "Apple Music hasn't caught up with songs MusicTUI removed from '\(album)' a moment ago; try again in a minute or two. Nothing played."
 }
 
 func discoverAlbumRelationsUnreadableText(album: String) -> String {
-    "SpanDAC couldn't check which songs from '\(album)' are already in your library; nothing was added and nothing played."
+    "\(companionName) couldn't check which songs from '\(album)' are already in your library; nothing was added and nothing played."
 }
 
 func discoverAlbumBeforeSetText(album: String) -> String {

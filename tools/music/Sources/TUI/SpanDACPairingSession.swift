@@ -61,7 +61,7 @@ struct SpanDACNetworkPairing: SpanDACPairingDriving {
                       let address = resolver.addresses(of: location, timeout: 5).first {
                 host = address
             } else {
-                session.end(.failure(.broken("SpanDAC was not found on this network")))
+                session.end(.failure(.broken("\(companionName) was not found on this network")))
                 return
             }
             guard let nwPort = NWEndpoint.Port(rawValue: port) else {

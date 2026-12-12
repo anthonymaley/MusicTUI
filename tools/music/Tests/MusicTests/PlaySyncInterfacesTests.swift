@@ -83,8 +83,8 @@ final class PlaySyncInterfacesTests: XCTestCase {
     }
 
     func testLedgerChangedReadsAsReplacedRecord() {
-        XCTAssertEqual(SourceAppError.ledgerChanged("x").message, "SpanDAC's play record was replaced")
+        XCTAssertEqual(SourceAppError.ledgerChanged("x").message, "\(companionName)'s play record was replaced")
         XCTAssertEqual(SourceReadiness.from(SourceAppError.ledgerChanged("x")),
-                       .unavailable("SpanDAC's play record was replaced"))
+                       .unavailable("\(companionName)'s play record was replaced"))
     }
 }

@@ -116,8 +116,8 @@ struct CatalogueSearchResults: Equatable {
     /// (`artistsCouldNotCheck`). nil when artists were served.
     var artistsNote: String?
 
-    static let artistsNeedNewerSpanDAC = "Artists need a newer SpanDAC on this Mac."
-    static let artistsCouldNotCheck = "Couldn't check SpanDAC for artist search."
+    static let artistsNeedNewerSpanDAC = "Artists need a newer \(companionName) on this Mac."
+    static let artistsCouldNotCheck = "Couldn't check \(companionName) for artist search."
 }
 
 /// One artist's catalogue albums: the first page only. `more` true means there

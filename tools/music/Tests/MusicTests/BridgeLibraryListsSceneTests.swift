@@ -54,9 +54,9 @@ final class BridgeLibraryListsSceneTests: XCTestCase {
         let s = libraryTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: LibraryAppleScriptSpy())
 
         goToSubView(s, .albums)
-        XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Albums \u{2014} SpanDAC library (2)") })
+        XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Albums \u{2014} \(companionName) library (2)") })
         goToSubView(s, .artists)
-        XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Artists \u{2014} SpanDAC library (1)") })
+        XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Artists \u{2014} \(companionName) library (1)") })
     }
 
     // MARK: - Warming and failure
@@ -100,7 +100,7 @@ final class BridgeLibraryListsSceneTests: XCTestCase {
 
         goToSubView(s, .albums)
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("SpanDAC is still preparing your library - press r to retry")
+            s.render(frame: frame, snapshot: idle).contains("\(companionName) is still preparing your library - press r to retry")
         }, "it never gave up visibly")
     }
 
@@ -135,7 +135,7 @@ final class BridgeLibraryListsSceneTests: XCTestCase {
 
         goToSubView(s, .albums)
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("This SpanDAC build can't list your albums \u{2014} update SpanDAC")
+            s.render(frame: frame, snapshot: idle).contains("This \(companionName) build can't list your albums \u{2014} update \(companionName)")
         })
         XCTAssertEqual(spy.count("onAlbums"), 0, "an older-SpanDAC refusal fell back to Music.app")
     }
@@ -171,7 +171,7 @@ final class BridgeLibraryListsSceneTests: XCTestCase {
         for c in "Mezzanine" { _ = s.handle(.char(c)) }
         _ = s.handle(.enter)
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("SpanDAC is still preparing your library - press r to retry")
+            s.render(frame: frame, snapshot: idle).contains("\(companionName) is still preparing your library - press r to retry")
         }, "it never gave up visibly")
 
         wire.script("slice.libraryAlbums", [albumPage])   // "In Rainbows" at 0, "Mezzanine" at 1
