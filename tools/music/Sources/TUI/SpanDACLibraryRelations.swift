@@ -95,7 +95,7 @@ struct SpanDACLibraryRelations: SpanDACLibraryRelationsReading {
 
     private static func detail(of reply: [String: Any]) -> String {
         let error = reply["error"] as? [String: Any]
-        return presentCompanionDetail(error?["detail"] as? String ?? "\(companionName) refused.")
+        return error?["detail"] as? String ?? "\(companionName) refused."
     }
 
     /// W3: the rows of an ok reply as id -> aliases, or nil when `items` is

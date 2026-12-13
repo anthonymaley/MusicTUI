@@ -145,7 +145,7 @@ enum MusicProviderError: Error, LocalizedError, Equatable {
         switch self {
         case .staleGeneration(let why), .refused(let why),
              .unavailable(let why), .notImplemented(let why), .warming(let why, _):
-            return presentCompanionDetail(why)
+            return why
         }
     }
 }

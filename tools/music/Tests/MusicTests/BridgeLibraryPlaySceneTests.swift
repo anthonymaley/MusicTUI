@@ -479,7 +479,7 @@ final class BridgeLibraryPlaySceneTests: XCTestCase {
 
         XCTAssertTrue(settleScene(s) { status.current()?.text != nil })
         XCTAssertEqual(status.current()?.text,
-                       "That has more than 1,000 songs, which is more than \(companionName) will list.")
+                       "That has more than 1,000 songs, which is more than SpanDAC will list.")
         XCTAssertTrue(wire.sent("slice.queue").isEmpty, "too_large still sent a queue")
     }
 

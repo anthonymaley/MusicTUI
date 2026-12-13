@@ -163,14 +163,6 @@ let companionName = "MusicTUI Companion"
 /// screens keep `companionName`.
 let companionShortName = "Companion"
 
-/// Installed companion builds that predate the rename put "SpanDAC" in the
-/// sentences they send (`error.detail` and the reasons built from it). Where such
-/// a sentence becomes text a person reads, the old word is shown as the new name.
-/// Presentation only: decoding, kinds and device NAMES are left as received.
-func presentCompanionDetail(_ text: String) -> String {
-    text.replacingOccurrences(of: "\\bSpanDAC\\b", with: companionName, options: .regularExpression)
-}
-
 /// The line when SpanDAC reports its DAC as the Mac's sound output, else nil.
 /// Switching back to MusicTUI does not move the Mac's output off the DAC
 /// SpanDAC chose (seen live 2026-11-03), so this REPLACES the usual "Output:

@@ -1034,7 +1034,7 @@ final class RoutingCoordinator {
         guard outputModeSelectable(target, readiness: ready) else {
             // A SpanDAC on the network's reasons are whole sentences.
             if target.networkSourceID != nil {
-                let why = presentCompanionDetail(ready.label).trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                let why = ready.label.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 throw ActionError(message: "\(why). Still using \(name(outgoing)).")
             }
             throw ActionError(message: macCompanionNotReadyMessage(ready, then: "still using \(name(outgoing))"))
@@ -1437,8 +1437,9 @@ final class RoutingCoordinator {
 func macCompanionNotReadyClause(_ readiness: SourceReadiness) -> String {
     switch readiness {
     case .unavailable(let raw):
-        let reason = presentCompanionDetail(raw).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        return reason.hasPrefix(companionName) ? reason : "\(companionName) on this Mac: \(reason)"
+        let reason = raw.trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        // An old build's own sentence ("SpanDAC is busy") already names the app, as received.
+        return (reason.hasPrefix(companionName) || reason.hasPrefix("SpanDAC")) ? reason : "\(companionName) on this Mac: \(reason)"
     default: return "\(companionName) on this Mac is \(readiness.label)"
     }
 }

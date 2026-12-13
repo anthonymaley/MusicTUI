@@ -405,7 +405,6 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
 
     func testARefusedSwitchKeepsSpanDACSelectedAndTheRowSaysWhy() throws {
         let detail = "SpanDAC couldn't confirm the Mac switched to SSL 2+."
-        let shown = "\(companionName) couldn't confirm the Mac switched to SSL 2+."
         let wire = Wire(macStatus: macStatus(switchableOutput),
                         useDAC: useDACRefusal("output_unconfirmed", detail: detail))
         let r = try rig(mode: .networkSource(ipad), wire: wire)
@@ -413,7 +412,7 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
         XCTAssertTrue(pressEnterOnMacRow(r.scene))
         XCTAssertEqual(wire.count("mac:slice.useDAC"), 1)
         XCTAssertEqual(modeOnDisk(r), .musicApp, "SpanDAC stays selected")
-        XCTAssertTrue(untilRow(r.scene) { $0.contains(shown) }, row1(r.scene))
+        XCTAssertTrue(untilRow(r.scene) { $0.contains(detail) }, row1(r.scene))
         XCTAssertFalse(row1(r.scene).contains("select to make it"), row1(r.scene))
     }
 
@@ -446,7 +445,7 @@ final class SpanDACSwitchableOutputTests: XCTestCase {
         let r = try rig(mode: .networkSource(ipad), wire: wire)
         defer { try? FileManager.default.removeItem(atPath: r.dir) }
         XCTAssertTrue(pressEnterOnMacRow(r.scene))
-        XCTAssertTrue(untilRow(r.scene) { $0.contains("\(companionName) couldn't confirm.") }, row1(r.scene))
+        XCTAssertTrue(untilRow(r.scene) { $0.contains("SpanDAC couldn't confirm.") }, row1(r.scene))
     }
 
     // MARK: no test reaches a real pause

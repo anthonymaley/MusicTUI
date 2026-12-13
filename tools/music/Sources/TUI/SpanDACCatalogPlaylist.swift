@@ -137,7 +137,7 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     private static func detail(of reply: [String: Any]) -> String {
         let error = reply["error"] as? [String: Any]
-        return presentCompanionDetail(error?["detail"] as? String ?? "\(companionName) refused.")
+        return error?["detail"] as? String ?? "\(companionName) refused."
     }
 
     /// The `copies` of an ok reply, or nil when it is missing, not an array, or

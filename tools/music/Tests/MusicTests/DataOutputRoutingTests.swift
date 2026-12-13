@@ -602,9 +602,9 @@ final class DataOutputRoutingTests: XCTestCase {
              "MusicTUI Companion on this Mac: plug in your DAC; MusicTUI is still using its own music data."),
             (.unavailable("Apple Music access is restricted on this Mac"),
              "MusicTUI Companion on this Mac: Apple Music access is restricted on this Mac; MusicTUI is still using its own music data."),
-            // An installed build that predates the rename says SpanDAC; a person reads the new name.
+            // An installed build's own sentence already names the app and is shown as received.
             (.unavailable("SpanDAC needs Apple Music access"),
-             "MusicTUI Companion needs Apple Music access; MusicTUI is still using its own music data."),
+             "SpanDAC needs Apple Music access; MusicTUI is still using its own music data."),
         ]
         for (readiness, expected) in cases {
             let rig = Rig(output: .musicApp, accepted: false)
@@ -626,14 +626,6 @@ final class DataOutputRoutingTests: XCTestCase {
         XCTAssertEqual(companionShortName, "Companion")
     }
 
-    /// An installed build's "SpanDAC" is shown as the new name; only the whole word.
-    func testPresentCompanionDetailRenamesTheWholeWordOnly() {
-        XCTAssertEqual(presentCompanionDetail("SpanDAC is asleep; SpanDAC's queue is full."),
-                       "MusicTUI Companion is asleep; MusicTUI Companion's queue is full.")
-        XCTAssertEqual(presentCompanionDetail("a SpanDACLink and spandac stay"), "a SpanDACLink and spandac stay")
-        XCTAssertEqual(presentCompanionDetail("nothing to change"), "nothing to change")
-    }
-
     func testSwitchingToTheMacCompanionWhenItIsNotReadySaysWhichAppAndWhatStaysInUse() {
         let cases: [(SourceReadiness, String)] = [
             (.checking, "MusicTUI Companion on this Mac is checking…; still using MusicTUI"),
@@ -644,7 +636,7 @@ final class DataOutputRoutingTests: XCTestCase {
              "MusicTUI Companion is installed but not licensed - using the MusicTUI output instead. Buy a licence in the app. Still using MusicTUI."),
             (.unavailable("plug in your DAC"), "MusicTUI Companion on this Mac: plug in your DAC; still using MusicTUI"),
             (.unavailable("SpanDAC could not read its Apple Music access"),
-             "MusicTUI Companion could not read its Apple Music access; still using MusicTUI"),
+             "SpanDAC could not read its Apple Music access; still using MusicTUI"),
         ]
         for (readiness, expected) in cases {
             let c = Rig(output: .musicApp, accepted: true).coordinator()
@@ -807,7 +799,7 @@ final class DataOutputRoutingTests: XCTestCase {
         collect { _ = try open.acceptSpanDACData(readiness: { .notRunning }) }
         XCTAssertTrue(sentences.contains("MusicTUI Companion is not running; still using MusicTUI"), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't confirm MusicTUI paused; still using it"), "\(sentences)")
-        XCTAssertTrue(sentences.contains("MusicTUI Companion is asleep. Still using MusicTUI."), "\(sentences)")
+        XCTAssertTrue(sentences.contains("SpanDAC is asleep. Still using MusicTUI."), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't clear MusicTUI's queue; still using it"), "\(sentences)")
         XCTAssertTrue(sentences.contains { $0.hasPrefix("Couldn't save the playback mode; MusicTUI's queue was cleared, still using MusicTUI") },
                       "\(sentences)")

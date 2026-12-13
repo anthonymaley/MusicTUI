@@ -1238,9 +1238,9 @@ final class SpeakersScene: Scene {
                 // The refusal carries the status it left behind: publish that,
                 // not the one read before the operation.
                 if let after = refusal.status { fresh = after }
-                problem = (refusal.detail?.isEmpty ?? true) ? Self.notTheMacsSoundOutput : refusal.detail.map(presentCompanionDetail)
+                problem = (refusal.detail?.isEmpty ?? true) ? Self.notTheMacsSoundOutput : refusal.detail
             } catch SourceAppError.refused(let detail) {
-                problem = (detail.isEmpty || detail == "no detail") ? Self.notTheMacsSoundOutput : presentCompanionDetail(detail)
+                problem = (detail.isEmpty || detail == "no detail") ? Self.notTheMacsSoundOutput : detail
             } catch {
                 problem = Self.notTheMacsSoundOutput
             }

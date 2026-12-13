@@ -148,7 +148,7 @@ final class SpanDACLicenceStatusTests: XCTestCase {
 
     func testTheUnlicensedMessageIsTheDetailVerbatim() {
         XCTAssertEqual(SourceAppError.unlicensed("No licence - enter your key in SpanDAC").message,
-                       "No licence - enter your key in \(companionName)")
+                       "No licence - enter your key in SpanDAC")
     }
 
     func testAnUnlicensedErrorMapsToTheLicenceLineAsReadiness() {

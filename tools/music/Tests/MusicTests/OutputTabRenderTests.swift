@@ -615,6 +615,10 @@ final class OutputTabRenderTests: XCTestCase {
         XCTAssertEqual(text(.unreachable("MusicTUI Companion is not running"), mac: true),
                        "Companion is not running  open it on this Mac")
         XCTAssertEqual(text(.unreachable("asleep"), mac: true), "asleep  open it on this Mac")
+        // Only the full name is swapped; a reason an installed build words itself stays as received.
+        XCTAssertEqual(text(.unreachable("SpanDAC is not running"), mac: true), "SpanDAC is not running  open it on this Mac")
+        XCTAssertEqual(text(.notReady("SpanDAC is busy"), mac: true), "SpanDAC is busy")
+        XCTAssertEqual(text(.notReady("MusicTUI Companion is busy"), mac: true), "Companion is busy")
         XCTAssertEqual(text(.localNetworkBlocked), "blocked  allow Local Network for your terminal in System Settings")
         XCTAssertEqual(text(.checking, SourceOutputInfo(dac: .unknown, name: nil, maxRateHz: nil)), "checking the DAC")
         XCTAssertEqual(text(.forgetPrompt), "forget? y / n")
