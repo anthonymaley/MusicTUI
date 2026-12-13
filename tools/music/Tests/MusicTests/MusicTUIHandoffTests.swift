@@ -139,7 +139,7 @@ final class MusicTUIHandoffTests: XCTestCase {
                        "the six play, in the playlist's order")
         XCTAssertEqual(player.queues.first?.currentIndex, 1)
         XCTAssertEqual(report?.skippedUnavailable, 1)
-        XCTAssertEqual(report?.notice, "1 song isn't available to \(companionName).")
+        XCTAssertEqual(report?.notice, "1 song isn't available to \(companionShortName).")
         XCTAssertEqual(player.reports, [report].compactMap { $0 }, "the player is told what was skipped")
 
         // Row 1 unavailable in a whole play: skipped too, the rest from the top.
@@ -149,7 +149,7 @@ final class MusicTUIHandoffTests: XCTestCase {
                                                            shuffle: false, title: "The Garden of Love")
         XCTAssertEqual(top.queues.first?.tracks.map(\.name), Array(gardenTitles.dropFirst()))
         XCTAssertEqual(top.queues.first?.currentIndex, 1)
-        XCTAssertEqual(first?.notice, "1 song isn't available to \(companionName).")
+        XCTAssertEqual(first?.notice, "1 song isn't available to \(companionShortName).")
     }
 
     /// Enter on a playable song in the live shape: it plays from that song,
@@ -165,7 +165,7 @@ final class MusicTUIHandoffTests: XCTestCase {
         XCTAssertNil(r.error)
         XCTAssertEqual(player.queues.first?.tracks.map { persistentIDOfQueueEntry($0.index) }, (0..<6).map(gardenHex))
         XCTAssertEqual(player.queues.first?.currentIndex, 3, "from the picked song, Weeping")
-        XCTAssertEqual(report?.notice, "1 song isn't available to \(companionName).")
+        XCTAssertEqual(report?.notice, "1 song isn't available to \(companionShortName).")
     }
 
     /// Enter on the unavailable song: refused by name, as the SpanDAC output
@@ -177,12 +177,12 @@ final class MusicTUIHandoffTests: XCTestCase {
             try handoff(library, player).playLibrary(rows: gardenRows(), startAt: 7, startRequired: true,
                                                      shuffle: false, title: "The Garden of Love")
         }
-        XCTAssertEqual(message(r.error), "'Eleven' isn't available to \(companionName).")
+        XCTAssertEqual(message(r.error), "'Eleven' isn't available to \(companionShortName).")
         let one = tripwired {
             try handoff(library, player).playLibrary(rows: [song("p.7", "Eleven", nil)], startAt: 1, startRequired: true,
                                                      shuffle: false, title: "Eleven")
         }
-        XCTAssertEqual(message(one.error), "'Eleven' isn't available to \(companionName).")
+        XCTAssertEqual(message(one.error), "'Eleven' isn't available to \(companionShortName).")
         XCTAssertEqual(r.calls + one.calls, [])
         XCTAssertEqual(library.reads, [], "refused before any read")
         XCTAssertEqual(player.queues, [], "nothing played")
@@ -195,7 +195,7 @@ final class MusicTUIHandoffTests: XCTestCase {
             try handoff(library, player).playLibrary(rows: gardenRows(missing: Set(0..<7)), startAt: 1,
                                                      startRequired: false, shuffle: false, title: "The Garden of Love")
         }
-        XCTAssertEqual(message(r.error), "None of those songs are available to \(companionName).")
+        XCTAssertEqual(message(r.error), "None of those songs are available to \(companionShortName).")
         XCTAssertEqual(r.calls, [])
         XCTAssertEqual(library.reads, [])
         XCTAssertEqual(player.queues, [])
@@ -542,7 +542,7 @@ final class MusicTUIHandoffTests: XCTestCase {
         XCTAssertEqual(runner.builds, [[300, 301, 302, 303, 304, 305]], "the six, in order")
         XCTAssertEqual(runner.plays.count, 1)
         XCTAssertEqual(shown, [false])
-        XCTAssertTrue(h.io.out.contains("1 song isn't available to \(companionName)."), "out: \(h.io.out)")
+        XCTAssertTrue(h.io.out.contains("1 song isn't available to \(companionShortName)."), "out: \(h.io.out)")
         XCTAssertEqual(h.outputClientsBuilt, 0)
     }
 
@@ -558,7 +558,7 @@ final class MusicTUIHandoffTests: XCTestCase {
         let request = CLIMusicTUILibraryPlayRequest(kind: .song, label: "Eleven", rows: [gardenRows()[6]], startAt: 1,
                                                     shuffle: false, resultNumber: nil, json: false, startRequired: true)
         let r = tripwired { try play.play(request, env: h.env) }
-        XCTAssertEqual(message(r.error), "'Eleven' isn't available to \(companionName).")
+        XCTAssertEqual(message(r.error), "'Eleven' isn't available to \(companionShortName).")
         XCTAssertEqual(r.calls, [])
         XCTAssertEqual(library.reads, [])
         XCTAssertEqual(runner.builds, [])

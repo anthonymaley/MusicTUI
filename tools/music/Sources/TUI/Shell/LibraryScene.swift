@@ -2930,7 +2930,7 @@ final class LibraryScene: Scene {
                 } catch let error as MusicProviderError {
                     // Bridge's own sentence, or the footer reduces it to the
                     // four useless words "Play failed."
-                    throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionName).")
+                    throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionShortName).")
                 } catch let error as SourceAppError {
                     throw ActionError(message: error.message)
                 }
@@ -3144,11 +3144,11 @@ final class LibraryScene: Scene {
                     return
                 }
                 let queuedCount = (ids?.count ?? 0) - skippedUnavailable
-                var footer = "Playing '\(title)' on \(companionName) \u{2014} \(queuedCount) tracks."
+                var footer = "Playing '\(title)' on \(companionShortName) \u{2014} \(queuedCount) tracks."
                 if skippedUnavailable > 0 { footer += " " + bridgeUnavailableSongsNotice(skippedUnavailable) }
                 status.post(footer, untilStateChange: skippedUnavailable > 0)
             } catch let error as MusicProviderError {
-                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionName).")
+                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(title)' on \(companionShortName).")
             } catch let error as SourceAppError {
                 throw ActionError(message: error.message)
             }
@@ -3252,11 +3252,11 @@ final class LibraryScene: Scene {
                     return
                 }
                 let queuedCount = ids.count - skippedUnavailable
-                var footer = "Playing '\(name)' on \(companionName) \u{2014} \(queuedCount) tracks."
+                var footer = "Playing '\(name)' on \(companionShortName) \u{2014} \(queuedCount) tracks."
                 if skippedUnavailable > 0 { footer += " " + bridgeUnavailableSongsNotice(skippedUnavailable) }
                 status.post(footer, untilStateChange: skippedUnavailable > 0)
             } catch let error as MusicProviderError {
-                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionName).")
+                throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionShortName).")
             } catch let error as SourceAppError {
                 throw ActionError(message: error.message)
             }

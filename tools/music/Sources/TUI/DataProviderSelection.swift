@@ -158,6 +158,11 @@ let musicTUIOutputName = "MusicTUI"
 /// paths, bundle ids and persisted names keep their machine spelling.
 let companionName = "MusicTUI Companion"
 
+/// The short form for one-line messages that would otherwise be cut off (ruled
+/// 2026-12-13). Headers, Output tab labels and rows, and full sentences on roomy
+/// screens keep `companionName`.
+let companionShortName = "Companion"
+
 /// The line when SpanDAC reports its DAC as the Mac's sound output, else nil.
 /// Switching back to MusicTUI does not move the Mac's output off the DAC
 /// SpanDAC chose (seen live 2026-11-03), so this REPLACES the usual "Output:

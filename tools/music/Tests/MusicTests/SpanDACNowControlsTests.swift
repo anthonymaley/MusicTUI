@@ -214,14 +214,14 @@ final class SpanDACNowControlsTests: XCTestCase {
         let snap = try snapshot()
         s.tick(snapshot: snap)
         let text = plain(s.render(frame: frame, snapshot: snap))
-        XCTAssertTrue(text.contains("Shuffle and repeat aren't available on MusicTU\u{2026}"), text)
+        XCTAssertTrue(text.contains("Shuffle and repeat aren't available on \(companionShortName)."), text)
         XCTAssertFalse(text.contains("Genius"), text)
         XCTAssertEqual(s.footerHint, "[ ] Seek  x Quiet")
         XCTAssertEqual(s.handle(.left), .none)
         for k in [KeyPress.char("s"), .char("r"), .enter] { _ = s.handle(k) }
         actions.waitUntilIdle()
         XCTAssertTrue(lines.isEmpty, "\(lines)")
-        XCTAssertEqual(status.current()?.text, "Shuffle and repeat aren't available on \(companionName).")
+        XCTAssertEqual(status.current()?.text, "Shuffle and repeat aren't available on \(companionShortName).")
     }
 
     func testPressingTheCellsSendsTheOpsAndMovesTheCellAtOnce() throws {
@@ -272,7 +272,7 @@ final class SpanDACNowControlsTests: XCTestCase {
         let snap = try snapshot(extra: both)
         s.tick(snapshot: snap); _ = s.render(frame: frame, snapshot: snap)
         _ = s.handle(.char("m")); actions.waitUntilIdle()
-        XCTAssertEqual(status.current()?.text, "Order isn't available on \(companionName).")
+        XCTAssertEqual(status.current()?.text, "Order isn't available on \(companionShortName).")
         XCTAssertTrue(lines.isEmpty)
     }
 

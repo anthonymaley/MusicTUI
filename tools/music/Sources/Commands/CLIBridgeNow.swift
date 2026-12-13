@@ -31,7 +31,7 @@ func bridgeNowLines(_ status: SourceStatus) -> [String] {
     let artist = status.artist ?? ""
     var lines: [String] = []
     if !title.isEmpty {
-        lines.append(artist.isEmpty ? "\(title) [\(companionName)]" : "\(title) \u{2014} \(artist) [\(companionName)]")
+        lines.append(artist.isEmpty ? "\(title) [\(companionShortName)]" : "\(title) \u{2014} \(artist) [\(companionShortName)]")
     } else if b.queue == .none, status.playback == "idle" || status.playback == "stopped" {
         lines.append("Nothing playing on \(companionName).")
     } else {
@@ -78,12 +78,12 @@ func bridgePlayResultLines(kind: BridgePlayResultKind, label: String, sent: Int,
                                           skippedUnavailable: skippedUnavailable, startAt: 1, shuffle: shuffle)]
     case .album, .artist:
         let queued = sent - skippedUnavailable
-        var line = "Playing '\(label)' on \(companionName) \u{2014} \(queued) tracks."
+        var line = "Playing '\(label)' on \(companionShortName) \u{2014} \(queued) tracks."
         let notice = bridgeUnavailableSongsNotice(skippedUnavailable)
         if !notice.isEmpty { line += " " + notice }
         return [line]
     case .song:
-        return ["Playing '\(label)' on \(companionName)."]
+        return ["Playing '\(label)' on \(companionShortName)."]
     }
 }
 

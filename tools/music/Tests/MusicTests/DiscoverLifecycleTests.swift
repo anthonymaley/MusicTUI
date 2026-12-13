@@ -869,7 +869,7 @@ extension DiscoverLifecycleTests {
         XCTAssertEqual(ensured(mac), [name], "exactly one request: nothing retries by itself")
         XCTAssertEqual(f.allToasts.last, .outcome(.outcomeUnknown, title: "Kid A"))
         XCTAssertEqual(discoverToastMessage(for: .outcomeUnknown, title: "Kid A").text,
-                       "Couldn't confirm \(companionName) made the playlist. Press Enter again to check.")
+                       "Couldn't confirm \(companionShortName) made the playlist. Press Enter again to check.")
         XCTAssertFalse(f.rec.all.contains { $0.hasPrefix("readCountByID") || $0 == "play" }, "nothing played")
         XCTAssertEqual(f.coordinator.transactions.values.first, .unknownOutcome(name))
         XCTAssertEqual(f.coordinator.spandacAttemptName, name, "the attempt lives on")

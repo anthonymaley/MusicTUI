@@ -196,7 +196,7 @@ final class CLIBridgePlayCommandTests: XCTestCase {
         XCTAssertEqual(h.seen.locked("slice.queue"), [true], "the mutation holds the output lock")
         XCTAssertEqual(h.seen.locked("slice.libraryPlaylistTracks"), [false], "library walks stay outside the lock")
         XCTAssertEqual(h.seen.locked("slice.status"), [false, false], "the observation is outside the lock")
-        XCTAssertEqual(h.io.out, ["Playing 2 of 5 from 'Road Trip' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName)."]
+        XCTAssertEqual(h.io.out, ["Playing 2 of 5 from 'Road Trip' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName)."]
                        + playingLines)
         XCTAssertTrue(OutputLockTestSupport.isFree(h.lockPath))
     }
@@ -260,7 +260,7 @@ final class CLIBridgePlayCommandTests: XCTestCase {
         XCTAssertEqual(queue["library_ids"] as? [String], ["s1", "s2"])
         XCTAssertEqual(queue["start_required"] as? Bool, false)
         XCTAssertEqual((h.seen.bodies("slice.libraryAlbumTracks").first?["id"] as? String), "a1")
-        XCTAssertEqual(h.io.out, ["Playing 'Mezzanine' on \(companionName) \u{2014} 2 tracks."] + playingLines)
+        XCTAssertEqual(h.io.out, ["Playing 'Mezzanine' on \(companionShortName) \u{2014} 2 tracks."] + playingLines)
     }
 
     func testArtistQueuesBridgesOrder() throws {
@@ -295,7 +295,7 @@ final class CLIBridgePlayCommandTests: XCTestCase {
         let queue = try XCTUnwrap(h.seen.bodies("slice.queue").first)
         XCTAssertEqual(queue["library_ids"] as? [String], ["s1"])
         XCTAssertEqual(queue["start_required"] as? Bool, true)
-        XCTAssertEqual(h.io.out, ["Playing 'Teardrop' on \(companionName)."] + playingLines)
+        XCTAssertEqual(h.io.out, ["Playing 'Teardrop' on \(companionShortName)."] + playingLines)
     }
 
     func testResumeSendsSlicePlayUnderTheLockThenTheNowText() {
@@ -403,7 +403,7 @@ final class CLIBridgePlayCommandTests: XCTestCase {
                 XCTAssertEqual(doc["status_error"] as? String, message)
                 XCTAssertEqual(doc["sent"] as? Int, 1)
             } else {
-                XCTAssertEqual(h.io.out, ["Playing 'Teardrop' on \(companionName)."])
+                XCTAssertEqual(h.io.out, ["Playing 'Teardrop' on \(companionShortName)."])
                 XCTAssertEqual(h.io.err, ["\(companionName) accepted the request, but its status couldn't be read: \(message)"])
             }
         }

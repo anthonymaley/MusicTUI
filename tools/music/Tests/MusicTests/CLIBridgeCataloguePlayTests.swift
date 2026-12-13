@@ -70,7 +70,7 @@ final class CLIBridgeCataloguePlayTests: XCTestCase {
         XCTAssertNil(queue["library_ids"], "never a library id")
         XCTAssertEqual(Set(queue.keys), ["op", "ids"])
         XCTAssertEqual(h.seen.locked("slice.queue"), [true], "the mutation holds the output lock")
-        XCTAssertEqual(Array(h.io.out.dropFirst(before)), ["Playing 'Teardrop' on \(companionName)."] + playingLines)
+        XCTAssertEqual(Array(h.io.out.dropFirst(before)), ["Playing 'Teardrop' on \(companionShortName)."] + playingLines)
         XCTAssertTrue(OutputLockTestSupport.isFree(h.lockPath))
     }
 
@@ -98,7 +98,7 @@ final class CLIBridgeCataloguePlayTests: XCTestCase {
         XCTAssertEqual(queue["ids"] as? [String], ["1440857781"], "the song id from ?i=, never the album id")
         XCTAssertNil(queue["library_ids"])
         XCTAssertEqual(h.seen.locked("slice.queue"), [true])
-        XCTAssertEqual(h.io.out, ["Playing Apple Music song 1440857781 on \(companionName)."] + playingLines)
+        XCTAssertEqual(h.io.out, ["Playing Apple Music song 1440857781 on \(companionShortName)."] + playingLines)
     }
 
     /// The `/song/<slug>/<id>` share form (found at a live gate 2026-09-25,
@@ -115,7 +115,7 @@ final class CLIBridgeCataloguePlayTests: XCTestCase {
             let queue = try XCTUnwrap(h.seen.bodies("slice.queue").first, link)
             XCTAssertEqual(queue["ids"] as? [String], ["1440857781"], link)
             XCTAssertNil(queue["library_ids"], link)
-            XCTAssertEqual(h.io.out, ["Playing Apple Music song 1440857781 on \(companionName)."] + playingLines, link)
+            XCTAssertEqual(h.io.out, ["Playing Apple Music song 1440857781 on \(companionShortName)."] + playingLines, link)
         }
     }
 

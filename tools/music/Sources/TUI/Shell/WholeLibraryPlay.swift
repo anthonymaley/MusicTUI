@@ -190,7 +190,7 @@ func bridgeWholePlayMessage(name: String, result: SpanDACPlayResult) -> String {
     let queued = result.queued ?? 0
     // Songs not in the library lead the line, short, so a long name cannot push
     // the fact off a narrow footer (2026-11-07).
-    var message = bridgeNotInLibraryPrefix(result.skippedNotInLibrary) + "Playing '\(name)' on \(companionName) \u{2014} "
+    var message = bridgeNotInLibraryPrefix(result.skippedNotInLibrary) + "Playing '\(name)' on \(companionShortName) \u{2014} "
     if let requested = result.requested, queued < requested {
         message += "\(groupedCount(queued)) of \(groupedCount(requested)) queued."
     } else {

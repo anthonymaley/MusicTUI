@@ -270,10 +270,10 @@ struct AvailableHandoffRows: Equatable {
 
 /// Refused when no song of a whole play is available: the SpanDAC output's
 /// own sentence.
-let noSongAvailableToSpanDAC = "None of those songs are available to \(companionName)."
+let noSongAvailableToSpanDAC = "None of those songs are available to \(companionShortName)."
 /// Refused when the picked song is not available: the SpanDAC output's own
 /// sentence shape.
-func songNotAvailableToSpanDAC(_ title: String) -> String { "'\(title)' isn't available to \(companionName)." }
+func songNotAvailableToSpanDAC(_ title: String) -> String { "'\(title)' isn't available to \(companionShortName)." }
 
 /// The 2026-09-24 ruling and its controller rulings, applied before any
 /// read, exactly as the SpanDAC output applies them: a SONG row with no alias

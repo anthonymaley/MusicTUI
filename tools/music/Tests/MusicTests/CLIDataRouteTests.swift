@@ -566,7 +566,7 @@ final class CLIDataRouteTests: XCTestCase {
                                      catalogId: "", origin: .bridgeLibrary, bridgeID: "l.1")])
         let (error, calls) = play(h, ["1"])
         XCTAssertEqual(calls, [])
-        XCTAssertEqual(h.io.out, ["Playing 'Angel' on \(companionName)."], "no DAC refusal printed")
+        XCTAssertEqual(h.io.out, ["Playing 'Angel' on \(companionShortName)."], "no DAC refusal printed")
         XCTAssertNil(error, "a switchable DAC is not a refusal")
         XCTAssertEqual(h.outputWire.requests.compactMap { $0["op"] as? String }, ["slice.status", "slice.queue", "slice.status"],
                        "readiness, the play itself (SpanDAC switches the output as it starts), then the status read after it")

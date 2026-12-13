@@ -630,7 +630,7 @@ final class HonestPlayingTests: XCTestCase {
         rig.runJobs()
         XCTAssertEqual(rig.posts.count, 1, "the warning showed first")
         XCTAssertNil(rig.confirmer.currentTicket(), "the late playing read confirmed it")
-        XCTAssertEqual(status.current()?.text, "Playing 'Moon Safari' on MusicTUI. 1 song isn't available to \(companionName).")
+        XCTAssertEqual(status.current()?.text, "Playing 'Moon Safari' on MusicTUI. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(status.current()?.text, line, "the late confirmation took the skipped-songs notice away")
     }
 

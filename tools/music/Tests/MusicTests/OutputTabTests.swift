@@ -190,7 +190,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
 
     private let agreed = [
         "MUSICTUI COMPANION IS SET UP ON THIS MAC",
-        "Switch MusicTUI to \(companionName)?",
+        "Switch to \(companionShortName)?",
         "+ Search, Discover and Radio come straight from Apple Music. No developer key.",
         "+ Lossless to your DAC, on this Mac, your iPhone or iPad, when you pick one in Output.",
         "= Your library and new music still play on MusicTUI and your speakers.",
@@ -343,7 +343,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("ready  Enter to switch MusicTUI to \(companionName)") },
                       lines(s).joined(separator: "\n"))
         put(s, on: .spandacMac)
-        XCTAssertTrue(s.footerHint.contains("Enter Switch to \(companionName)"), s.footerHint)
+        XCTAssertTrue(s.footerHint.contains("Enter Switch to \(companionShortName)"), s.footerHint)
         XCTAssertEqual(s.handle(.enter), .redraw)
         XCTAssertTrue(s.isShowingSwitchScreen, "Enter on the Mac row asks again")
         _ = s.handle(.escape)
@@ -394,9 +394,9 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                                            options: .regularExpression)
                      .trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        XCTAssertEqual(words, agreed + ["Enter  Switch to \(companionName)       Esc  Not now"],
+        XCTAssertEqual(words, agreed + ["Enter  Switch to \(companionShortName)       Esc  Not now"],
                        lines(s).joined(separator: "\n"))
-        XCTAssertEqual(s.footerHint, "Enter Switch to \(companionName)   Esc Not now")
+        XCTAssertEqual(s.footerHint, "Enter Switch to \(companionShortName)   Esc Not now")
         for width in [60, 40] {
             let text = prose(s, width: width)
             for sentence in agreed { XCTAssertTrue(text.contains(sentence), "\(width): \(sentence)\n\(text)") }
@@ -419,12 +419,12 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                 return XCTFail("no box at \(width):\n" + all.joined(separator: "\n"))
             }
             let inside = all[top...bottom].joined(separator: "\n")
-            XCTAssertTrue(inside.contains("Enter  Switch to \(companionName)"), "\(width):\n\(inside)")
+            XCTAssertTrue(inside.contains("Enter  Switch to \(companionShortName)"), "\(width):\n\(inside)")
             XCTAssertTrue(inside.contains("Esc  Not now"), "\(width):\n\(inside)")
         }
         // Narrow terminals draw no box; the keys still sit with the question.
         let narrow = lines(s, width: 40).joined(separator: "\n")
-        XCTAssertTrue(narrow.contains("Enter  Switch to \(companionName)"), narrow)
+        XCTAssertTrue(narrow.contains("Enter  Switch to \(companionShortName)"), narrow)
         XCTAssertTrue(narrow.contains("Esc  Not now"), narrow)
     }
 

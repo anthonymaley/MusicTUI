@@ -385,9 +385,9 @@ final class SpeakersScene: Scene {
                 // Before the switch, Enter on this Mac's row is about music
                 // data: switch, start SpanDAC, or open it for access.
                 switch macDataState {
-                case .ready: return "\(move)   Enter Switch to \(companionName)   \(always)"
-                case .notRunning, .startFailed: return "\(move)   Enter Start \(companionName)   \(always)"
-                case .needsAccess: return "\(move)   Enter Open \(companionName)   \(always)"
+                case .ready: return "\(move)   Enter Switch to \(companionShortName)   \(always)"
+                case .notRunning, .startFailed: return "\(move)   Enter Start \(companionShortName)   \(always)"
+                case .needsAccess: return "\(move)   Enter Open \(companionShortName)   \(always)"
                 default: return "\(move)   \(always)"
                 }
             }

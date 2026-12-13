@@ -99,7 +99,7 @@ final class BridgeNowTests: XCTestCase {
         XCTAssertEqual(gone.playback, "stopped")
         XCTAssertEqual(gone.queue, BridgeNow.Queue.none)
         XCTAssertNil(gone.index)
-        XCTAssertEqual(bridgeStatusLine(gone), "\(companionName) is not responding.")
+        XCTAssertEqual(bridgeStatusLine(gone), "\(companionShortName) is not responding.")
         XCTAssertFalse(t.inGrace)
     }
 
@@ -116,7 +116,7 @@ final class BridgeNowTests: XCTestCase {
         let b = t.record(.failure(Down()))
         XCTAssertEqual(b, BridgeNow.empty)
         XCTAssertEqual(b.link, .checking)
-        XCTAssertEqual(bridgeStatusLine(b), "Checking \(companionName)\u{2026}")
+        XCTAssertEqual(bridgeStatusLine(b), "Checking \(companionShortName)\u{2026}")
     }
 
     // MARK: - Fewer songs present than requested
@@ -145,7 +145,7 @@ final class BridgeNowTests: XCTestCase {
     func testAShortCompleteQueueKeepsLoadingAndLinkPrecedence() {
         let short = BridgeNow.Queue.complete(requested: 800, present: 796)
         XCTAssertEqual(bridgeStatusLine(now(playback: "loading", queue: short)), "Loading\u{2026}")
-        XCTAssertEqual(bridgeStatusLine(now(link: .notResponding, queue: short)), "\(companionName) is not responding.")
+        XCTAssertEqual(bridgeStatusLine(now(link: .notResponding, queue: short)), "\(companionShortName) is not responding.")
     }
 
     func testTheNowJSONCarriesBothCountsUntouched() {
@@ -163,8 +163,8 @@ final class BridgeNowTests: XCTestCase {
     }
 
     func testEveryStatusString() {
-        XCTAssertEqual(bridgeStatusLine(now(link: .checking)), "Checking \(companionName)\u{2026}")
-        XCTAssertEqual(bridgeStatusLine(now(link: .notResponding)), "\(companionName) is not responding.")
+        XCTAssertEqual(bridgeStatusLine(now(link: .checking)), "Checking \(companionShortName)\u{2026}")
+        XCTAssertEqual(bridgeStatusLine(now(link: .notResponding)), "\(companionShortName) is not responding.")
         XCTAssertEqual(bridgeStatusLine(now(link: .unavailable("Nope"))), "Nope.")
         XCTAssertEqual(bridgeStatusLine(now(queue: .invalid(reason: "r", built: 2, requested: 9))),
                        "Stopped: r. 2 of 9 built.")
@@ -183,7 +183,7 @@ final class BridgeNowTests: XCTestCase {
         let building = BridgeNow.Queue.building(ready: 3, requested: 10)
         let invalid = BridgeNow.Queue.invalid(reason: "r", built: 2, requested: 9)
         XCTAssertEqual(bridgeStatusLine(now(link: .checking, playback: "loading", queue: invalid)),
-                       "Checking \(companionName)\u{2026}", "link comes first")
+                       "Checking \(companionShortName)\u{2026}", "link comes first")
         XCTAssertEqual(bridgeStatusLine(now(link: .unavailable("x"), queue: building)), "x.")
         XCTAssertEqual(bridgeStatusLine(now(playback: "loading", queue: invalid)),
                        "Stopped: r. 2 of 9 built.", "invalid before loading")
@@ -313,13 +313,13 @@ final class BridgeNowTests: XCTestCase {
         var snap = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
         snap.bridge = BridgeNow(link: .answering, playback: "idle", title: "", artist: "", queue: .none, index: nil)
         var out = plain(s.render(frame: frame, snapshot: snap))
-        XCTAssertTrue(out.contains("Nothing playing on \(companionName)."))
+        XCTAssertTrue(out.contains("Nothing playing on \(companionShortName)."))
         XCTAssertTrue(out.contains("Press 4 to browse playlists, 3 for Library."))
         XCTAssertFalse(out.contains("z to shuffle"))
 
         snap.bridge = BridgeNow(link: .notResponding, playback: "stopped", title: "", artist: "", queue: .none, index: nil)
         out = plain(s.render(frame: frame, snapshot: snap))
-        XCTAssertTrue(out.contains("\(companionName) is not responding."))
+        XCTAssertTrue(out.contains("\(companionShortName) is not responding."))
         XCTAssertFalse(out.contains("Nothing playing"))
     }
 
@@ -335,7 +335,7 @@ final class BridgeNowTests: XCTestCase {
         XCTAssertTrue(out.contains("Teardrop"))
         XCTAssertTrue(out.contains("Building queue: 4 of 12 ready."))
         XCTAssertTrue(out.contains("Song 2 of 12"))
-        XCTAssertTrue(out.contains("Shuffle and repeat aren't available on MusicTU\u{2026}"))
+        XCTAssertTrue(out.contains("Shuffle and repeat aren't available on \(companionShortName)."))
         XCTAssertFalse(out.contains("Up Next"))
         XCTAssertFalse(out.contains("Stale"))
         XCTAssertFalse(out.contains("Order") || out.contains("Genius"), "the control grid was drawn")
@@ -537,7 +537,7 @@ final class NowQuietKeyTests: XCTestCase {
         let status = StatusStore()
         _ = scene(status: status, reply: reply(playback: "playing")).handle(.char("x"))
         let toast = settle(status)
-        XCTAssertEqual(toast?.text, "Couldn't pause \(companionName).")
+        XCTAssertEqual(toast?.text, "Couldn't pause \(companionShortName).")
         XCTAssertTrue(toast?.isError ?? false)
     }
 }

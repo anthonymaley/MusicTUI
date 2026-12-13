@@ -98,7 +98,7 @@ final class CLIBridgeTransportCommandTests: XCTestCase {
         let body = Body(h.lockPath)
         let (_, calls) = try withTripwire { try runNow(json: false, env: h.env, musicApp: { _ in body.run() }) }
         XCTAssertEqual(h.io.out, bridgeNowLines(SourceAppControl(path: "/nonexistent", transport: { _, _ in playing }).statusForTest()))
-        XCTAssertEqual(h.io.out.first, "Teardrop \u{2014} Massive Attack [\(companionName)]")
+        XCTAssertEqual(h.io.out.first, "Teardrop \u{2014} Massive Attack [\(companionShortName)]")
         XCTAssertEqual(h.seen.ops, ["slice.status", "slice.status"], "readiness, then the one read")
         XCTAssertEqual(h.seen.locked("slice.status"), [false, false], "a read takes no lock")
         XCTAssertEqual(body.runs, 0)

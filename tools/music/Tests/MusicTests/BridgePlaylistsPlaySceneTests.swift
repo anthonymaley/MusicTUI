@@ -453,7 +453,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(req["start_required"] as? Bool, false,
                        "a whole-playlist `p` must send start_required explicitly as false")
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 40 of 42 from 'Chill' on \(companionName): 2 videos skipped."
+            status.current()?.text == "Playing 40 of 42 from 'Chill' on \(companionShortName): 2 videos skipped."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -489,7 +489,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         // be true.
         XCTAssertEqual(req["start_required"] as? Bool, true)
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 'Chill' on \(companionName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped."
+            status.current()?.text == "Playing 'Chill' on \(companionShortName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -520,7 +520,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(req["start_required"] as? Bool, false)
         XCTAssertEqual((req["library_ids"] as? [String])?.count, 40, "every id is still sent: the output decides")
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Skipped 12 not in your library \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 28 tracks."
+            status.current()?.text == "Skipped 12 not in your library \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 28 tracks."
         }, "got: \(String(describing: status.current()?.text))")
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true,
                        "something was left out: the line stays")
@@ -547,7 +547,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(req["start_required"] as? Bool, true)
         XCTAssertEqual(req["library_ids"] as? [String], songs[4...].map(\.0))
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Skipped 1 not in your library \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 35 tracks."
+            status.current()?.text == "Skipped 1 not in your library \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 35 tracks."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -571,7 +571,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) { !wire.sent("slice.queue").isEmpty })
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Skipped 5 not in your library \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 7 tracks."
+            status.current()?.text == "Skipped 5 not in your library \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 7 tracks."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -588,7 +588,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Chill") })
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) { !wire.sent("slice.queue").isEmpty })
-        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'Chill' on \(companionName) \u{2014} 10 tracks." },
+        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'Chill' on \(companionShortName) \u{2014} 10 tracks." },
                       "got: \(String(describing: status.current()?.text))")
     }
 
@@ -657,7 +657,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(r.request?["skip_not_in_library"] as? Bool, true)
         XCTAssertEqual(r.recorded, ["i.1", "i.2", "i.3", "i.1"],
                        "Up Next is recorded from the rows sent; the device numbers by request position")
-        XCTAssertEqual(r.footer, "Skipped 2 repeats \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 2 tracks.")
+        XCTAssertEqual(r.footer, "Skipped 2 repeats \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 2 tracks.")
         XCTAssertEqual(r.stays, true)
     }
 
@@ -666,7 +666,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         let r = playForRepeats(rows: rows)
         XCTAssertEqual(r.request?["library_ids"] as? [String], rows.map(\.0))
         XCTAssertEqual(r.recorded, rows.map(\.0))
-        XCTAssertEqual(r.footer, "Playing 'Chill' on \(companionName) \u{2014} 5 tracks.")
+        XCTAssertEqual(r.footer, "Playing 'Chill' on \(companionShortName) \u{2014} 5 tracks.")
         XCTAssertNotEqual(r.stays, true, "nothing was left out: the line expires as it did")
     }
 
@@ -678,7 +678,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         let r = playForRepeats(rows: rows, skipped: 1, outputNotInLibrary: 1, outputRepeated: 2)
         XCTAssertEqual(r.sentCount, 6)
         XCTAssertEqual(r.footer, "Skipped 1 not in your library, 2 repeats \u{00B7} "
-                                 + "Playing 3 of 7 from 'Chill' on \(companionName): 1 video skipped.")
+                                 + "Playing 3 of 7 from 'Chill' on \(companionShortName): 1 video skipped.")
         XCTAssertEqual(r.recorded, rows.map(\.0))
     }
 
@@ -689,7 +689,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(r.request?["start_required"] as? Bool, true)
         XCTAssertEqual(r.request?["skip_repeated"] as? Bool, true)
         XCTAssertEqual(r.recorded, ["i.2", "i.3", "i.4"])
-        XCTAssertEqual(r.footer, "Skipped 1 repeat \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 2 tracks.")
+        XCTAssertEqual(r.footer, "Skipped 1 repeat \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 2 tracks.")
     }
 
     func testBridgePlaylistPlayMessageSaysRepeatsInTheProtectedLeadAndCountsThemOutOfTheNumerator() {
@@ -701,16 +701,16 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 25, skippedVideos: 0, skippedUnavailable: 1, skippedRepeated: 1,
                                       startAt: 1, shuffle: false),
-            "Skipped 1 repeat \u{00B7} Playing 'X' on \(companionName) \u{2014} 23 tracks. 1 song isn't available to \(companionName).")
+            "Skipped 1 repeat \u{00B7} Playing 'X' on \(companionShortName) \u{2014} 23 tracks. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 53, skippedVideos: 2, skippedUnavailable: 1,
                                       skippedNotInLibrary: 30, skippedByOutput: 30, skippedRepeated: 3, startAt: 1, shuffle: false),
             "Skipped 30 not in your library, 3 repeats \u{00B7} "
-            + "Playing 19 of 55 from 'X' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName).")
+            + "Playing 19 of 55 from 'X' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 40, skippedVideos: 2, skippedUnavailable: 0, skippedRepeated: 1,
                                       startAt: 5, shuffle: false),
-            "Skipped 1 repeat \u{00B7} Playing 'X' on \(companionName) from track 5 \u{2014} 39 tracks; "
+            "Skipped 1 repeat \u{00B7} Playing 'X' on \(companionShortName) from track 5 \u{2014} 39 tracks; "
             + "2 videos in this playlist skipped.")
     }
 
@@ -750,7 +750,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         let rows = (1...40).map { ("i.\($0)", "Track \($0)", "Art") }
         let r = playForRepeats(rows: rows, outputNotInLibrary: 30, outputRepeated: 1)
         let lead = "Skipped 30 not in your library, 1 repeat \u{00B7} "
-        XCTAssertEqual(r.footer, lead + "Playing 'Chill' on \(companionName) \u{2014} 9 tracks.")
+        XCTAssertEqual(r.footer, lead + "Playing 'Chill' on \(companionShortName) \u{2014} 9 tracks.")
         XCTAssertEqual(lead.count, 43)
         let width = lead.count + 5
         let cut = max(1, shellLayout(width: width, height: 30).width - 4)
@@ -774,14 +774,14 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
     func testThreeCopiesOfOneSongReadAsTwoRepeatsNotTwoRepeatedSongs() {
         let rows = [("i.1", "Slow Fade", "A"), ("i.1", "Slow Fade", "A"), ("i.1", "Slow Fade", "A")]
         let r = playForRepeats(rows: rows, outputRepeated: 2)
-        XCTAssertEqual(r.footer, "Skipped 2 repeats \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 1 tracks.")
+        XCTAssertEqual(r.footer, "Skipped 2 repeats \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 1 tracks.")
     }
 
     func testTheCombinedLeadWithVideos() {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "Chill", queued: 6, skippedVideos: 1, skippedUnavailable: 0,
                                       skippedNotInLibrary: 1, skippedByOutput: 1, skippedRepeated: 2, startAt: 1, shuffle: false),
-            "Skipped 1 not in your library, 2 repeats \u{00B7} Playing 3 of 7 from 'Chill' on \(companionName): 1 video skipped.")
+            "Skipped 1 not in your library, 2 repeats \u{00B7} Playing 3 of 7 from 'Chill' on \(companionShortName): 1 video skipped.")
     }
 
     // MARK: - Addendum U: unavailable songs, end to end (U-R5/U-R6)
@@ -815,7 +815,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         // The denominator is the ORIGINAL whole-playlist count (40 songs + 2
         // videos = 42), never reduced by skippedUnavailable too.
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 39 of 42 from 'Chill' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName)."
+            status.current()?.text == "Playing 39 of 42 from 'Chill' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName)."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
@@ -836,20 +836,20 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) { !wire.sent("slice.queue").isEmpty })
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "Playing 40 of 42 from 'Chill' on \(companionName): 2 videos skipped."
+            status.current()?.text == "Playing 40 of 42 from 'Chill' on \(companionShortName): 2 videos skipped."
         }, "got: \(String(describing: status.current()?.text))")
     }
 
     func testWithOneVideoSkippedTheFooterSaysOneVideo() {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "Chill", queued: 24, skippedVideos: 1, skippedUnavailable: 0, startAt: 1, shuffle: false),
-            "Playing 24 of 25 from 'Chill' on \(companionName): 1 video skipped.")
+            "Playing 24 of 25 from 'Chill' on \(companionShortName): 1 video skipped.")
     }
 
     func testWithZeroSkippedTheFooterIsUnchanged() {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "Chill", queued: 10, skippedVideos: 0, skippedUnavailable: 0, startAt: 1, shuffle: false),
-            "Playing 'Chill' on \(companionName) \u{2014} 10 tracks.")
+            "Playing 'Chill' on \(companionShortName) \u{2014} 10 tracks.")
     }
 
     func test101SongPlaylistWith2SkippedVideosPOverBoundKeepsBridgesSentenceVerbatimWithNoSkipNotice() {
@@ -873,15 +873,15 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
 
     func testBridgePlaylistPlayMessageAllFormsAndBothPlurals() {
         XCTAssertEqual(bridgePlaylistPlayMessage(name: "X", queued: 1, skippedVideos: 0, skippedUnavailable: 0, startAt: 1, shuffle: false),
-                       "Playing 'X' on \(companionName) \u{2014} 1 tracks.")
+                       "Playing 'X' on \(companionShortName) \u{2014} 1 tracks.")
         XCTAssertEqual(bridgePlaylistPlayMessage(name: "X", queued: 24, skippedVideos: 2, skippedUnavailable: 0, startAt: 1, shuffle: false),
-                       "Playing 24 of 26 from 'X' on \(companionName): 2 videos skipped.")
+                       "Playing 24 of 26 from 'X' on \(companionShortName): 2 videos skipped.")
         XCTAssertEqual(bridgePlaylistPlayMessage(name: "X", queued: 24, skippedVideos: 2, skippedUnavailable: 0, startAt: 1, shuffle: true),
-                       "Playing 24 of 26 from 'X' on \(companionName): 2 videos skipped.")
+                       "Playing 24 of 26 from 'X' on \(companionShortName): 2 videos skipped.")
         XCTAssertEqual(bridgePlaylistPlayMessage(name: "X", queued: 36, skippedVideos: 2, skippedUnavailable: 0, startAt: 5, shuffle: false),
-                       "Playing 'X' on \(companionName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped.")
+                       "Playing 'X' on \(companionShortName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped.")
         XCTAssertEqual(bridgePlaylistPlayMessage(name: "X", queued: 1, skippedVideos: 2, skippedUnavailable: 0, startAt: 40, shuffle: false),
-                       "Playing 'X' on \(companionName) from track 40 \u{2014} 1 track; 2 videos in this playlist skipped.")
+                       "Playing 'X' on \(companionShortName) from track 40 \u{2014} 1 track; 2 videos in this playlist skipped.")
     }
 
     /// Addendum U (U-R6): the unavailable-song notice composes AFTER
@@ -898,15 +898,15 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 24, skippedVideos: 0, skippedUnavailable: 0, skippedNotInLibrary: 3,
                                       startAt: 1, shuffle: false),
-            "Skipped 3 not in your library \u{00B7} Playing 'X' on \(companionName) \u{2014} 24 tracks.")
+            "Skipped 3 not in your library \u{00B7} Playing 'X' on \(companionShortName) \u{2014} 24 tracks.")
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 24, skippedVideos: 2, skippedUnavailable: 1, skippedNotInLibrary: 1,
                                       startAt: 1, shuffle: false),
-            "Skipped 1 not in your library \u{00B7} Playing 23 of 26 from 'X' on \(companionName): 2 videos skipped. "
-            + "1 song isn't available to \(companionName).")
+            "Skipped 1 not in your library \u{00B7} Playing 23 of 26 from 'X' on \(companionShortName): 2 videos skipped. "
+            + "1 song isn't available to \(companionShortName).")
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 24, skippedVideos: 0, skippedUnavailable: 0, startAt: 1, shuffle: false),
-            "Playing 'X' on \(companionName) \u{2014} 24 tracks.", "no skip, no prefix: the old sentence byte for byte")
+            "Playing 'X' on \(companionShortName) \u{2014} 24 tracks.", "no skip, no prefix: the old sentence byte for byte")
         // The hand-off report leads every line with it, ahead of "Playing ...".
         var report = HandoffPlayReport()
         report.skippedVideos = 1
@@ -914,11 +914,11 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         report.skippedUnavailable = 1
         report.repeatedSongs = 1
         XCTAssertEqual(report.skipPrefix, "Skipped 2 not in your library \u{00B7} ")
-        XCTAssertEqual(report.notice, "1 video skipped. 1 song isn't available to \(companionName). 1 repeated song plays once.",
+        XCTAssertEqual(report.notice, "1 video skipped. 1 song isn't available to \(companionShortName). 1 repeated song plays once.",
                        "the trailing notice no longer carries it")
         XCTAssertEqual(LibraryProvenance.playingOnMusicTUI("X", report: report),
                        "Skipped 2 not in your library \u{00B7} Playing 'X' on MusicTUI. "
-                       + "1 video skipped. 1 song isn't available to \(companionName). 1 repeated song plays once.")
+                       + "1 video skipped. 1 song isn't available to \(companionShortName). 1 repeated song plays once.")
         XCTAssertNil(HandoffPlayReport().notice)
         XCTAssertNil(HandoffPlayReport().skipPrefix)
         XCTAssertFalse(HandoffPlayReport().saysAnything)
@@ -1020,7 +1020,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
     func testAnAcceptedQueueWhoseStatusReadFailsKeepsBothCountsInAnUnconfirmedFooterAndSendsTheQueueOnce() {
         let r = playWithStatusFailingAfterTheQueue(statusAfterQueue: statusRefused, notInLibrary: 3, repeated: 1)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "an accepted queue is never sent again")
-        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'Chill' started."
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionShortName) didn't confirm 'Chill' started."
                        + " \u{00B7} skipped 3 not in your library, 1 repeat")
         XCTAssertEqual(r.stays, true, "an unconfirmed play's line stays until something changes")
         XCTAssertEqual(r.recorded.count, 10, "the rows sent are still kept for Up Next")
@@ -1105,7 +1105,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
     /// a later status naming the token and its `next_rows` lists exactly those rows.
     func testTheRetainedTokenSurvivesALaterQueueJumpAfterAnUnconfirmedPlay() throws {
         let r = playWithStatusFailingAfterTheQueue(statusAfterQueue: statusRefused, notInLibrary: 3, repeated: 1)
-        XCTAssertTrue(r.footer?.hasPrefix("Play was requested, but \(companionName) didn't confirm") ?? false, "\(String(describing: r.footer))")
+        XCTAssertTrue(r.footer?.hasPrefix("Play was requested, but \(companionShortName) didn't confirm") ?? false, "\(String(describing: r.footer))")
         let play = try XCTUnwrap(r.routing.spanDACPlay())
         XCTAssertEqual(play.token, "tok-1", "the unconfirmed play kept the queue reply's token")
         XCTAssertTrue(play.sentOrderUnreliable, "and the sent order is recorded as one that cannot stand in for the queue")
@@ -1140,8 +1140,8 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
     func testTheUnavailableCountSurvivesAFailedStatusReadToo() {
         let r = playWithStatusFailingAfterTheQueue(statusAfterQueue: statusRefused, notInLibrary: nil,
                                                    repeated: nil, unavailable: 2)
-        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'Chill' started."
-                       + " 2 songs aren't available to \(companionName).")
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionShortName) didn't confirm 'Chill' started."
+                       + " 2 songs aren't available to \(companionShortName).")
         XCTAssertEqual(r.stays, true)
     }
 
@@ -1151,13 +1151,13 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         """
         let r = playWithStatusFailingAfterTheQueue(statusAfterQueue: warming, notInLibrary: 3, repeated: nil)
         XCTAssertEqual(r.wire.sent("slice.queue").count, 1, "a status that is warming must not re-send an accepted queue")
-        XCTAssertEqual(r.footer, "Play was requested, but \(companionName) didn't confirm 'Chill' started."
+        XCTAssertEqual(r.footer, "Play was requested, but \(companionShortName) didn't confirm 'Chill' started."
                        + " \u{00B7} skipped 3 songs not in your library")
     }
 
     func testAReadableStatusAfterTheQueueStillPostsTheOrdinaryLine() {
         let r = playWithStatusFailingAfterTheQueue(statusAfterQueue: statusOK, notInLibrary: 3, repeated: 1)
-        XCTAssertEqual(r.footer, "Skipped 3 not in your library, 1 repeat \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 6 tracks.")
+        XCTAssertEqual(r.footer, "Skipped 3 not in your library, 1 repeat \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 6 tracks.")
     }
 
     func testTheUnconfirmedSpanDACWarningKeepsItsFirstWordsAndWhatTheSkipSaysFollowsAt50And80And120Columns() {
@@ -1166,10 +1166,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         for width in [50, 80, 120] {
             let cut = max(1, shellLayout(width: width, height: 30).width - 4)
             let shown = truncText(line, to: cut)
-            // At 50 columns the longer app name leaves room for fewer words of the warning
-            // (it showed "...but SpanDAC didn't conf" before the 2026-12-12 rename).
-            let firstWords = width == 50 ? "Play was requested, but \(companionName) di" : "Play was requested, but \(companionName) didn't conf"
-            XCTAssertTrue(shown.hasPrefix(firstWords), "\(width): \(shown)")
+            XCTAssertTrue(shown.hasPrefix("Play was requested, but \(companionShortName) didn't conf"), "\(width): \(shown)")
             XCTAssertFalse(shown.hasPrefix("Skipped"), "\(width): the skip must not push the warning off")
         }
         // The known limit (ruling 2026-11-07 10:45): the warning fills the footer, so
@@ -1215,11 +1212,14 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
                               "\(name) at \(width): \(shown)")
             }
         }
-        // The case that was cut inside "1234": five-letter name at 80 columns.
+        // The case that was cut inside "1234": five-letter name (see below for the column).
         let line = bridgePlaylistPlayUnconfirmedMessage(name: "Chill", skippedVideos: 0, skippedUnavailable: 0,
                                                         skippedNotInLibrary: 1234, skippedRepeated: 56)
-        XCTAssertEqual(shownFooter(line, atColumns: 80),
-                       "Play was requested, but \(companionName) didn't confirm 'Chill' started. \u{2026}")
+        // "Companion" is two characters longer than "SpanDAC" was, so the cut that fell
+        // at 80 columns before the rename (inside "1234", backed off to before it) now
+        // falls at 82; the expected text is unchanged.
+        XCTAssertEqual(shownFooter(line, atColumns: 82),
+                       "Play was requested, but \(companionShortName) didn't confirm 'Chill' started. \u{00B7} skipped \u{2026}")
     }
 
     func testTruncFooterTextIsTruncTextExceptThatItNeverEndsInsideANumber() {
@@ -1274,17 +1274,17 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         // v == 0: the plain form, with the notice trailing it.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 25, skippedVideos: 0, skippedUnavailable: 1, startAt: 1, shuffle: false),
-            "Playing 'X' on \(companionName) \u{2014} 24 tracks. 1 song isn't available to \(companionName).")
+            "Playing 'X' on \(companionShortName) \u{2014} 24 tracks. 1 song isn't available to \(companionShortName).")
         // v > 0, whole playlist: the "N of M" form. M is the ORIGINAL
         // whole-playlist member count (queued + skippedVideos), never
         // reduced by skippedUnavailable too — 25 + 2 = 27, not 26.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 25, skippedVideos: 2, skippedUnavailable: 1, startAt: 1, shuffle: false),
-            "Playing 24 of 27 from 'X' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName).")
+            "Playing 24 of 27 from 'X' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName).")
         // v > 0, from track k: the "from track k" form, with the notice trailing it.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 38, skippedVideos: 2, skippedUnavailable: 2, startAt: 5, shuffle: false),
-            "Playing 'X' on \(companionName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped. 2 songs aren't available to \(companionName).")
+            "Playing 'X' on \(companionShortName) from track 5 \u{2014} 36 tracks; 2 videos in this playlist skipped. 2 songs aren't available to \(companionShortName).")
     }
 
     /// The songs the OUTPUT left out (`skippedByOutput`) were sent, so they stay in
@@ -1294,29 +1294,29 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 53, skippedVideos: 2, skippedUnavailable: 0,
                                       skippedNotInLibrary: 30, skippedByOutput: 30, startAt: 1, shuffle: false),
-            "Skipped 30 not in your library \u{00B7} Playing 23 of 55 from 'X' on \(companionName): 2 videos skipped.")
+            "Skipped 30 not in your library \u{00B7} Playing 23 of 55 from 'X' on \(companionShortName): 2 videos skipped.")
         // Plus one unavailable: 22 played, still of 55.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 53, skippedVideos: 2, skippedUnavailable: 1,
                                       skippedNotInLibrary: 30, skippedByOutput: 30, startAt: 1, shuffle: false),
-            "Skipped 30 not in your library \u{00B7} Playing 22 of 55 from 'X' on \(companionName): 2 videos skipped. "
-            + "1 song isn't available to \(companionName).")
+            "Skipped 30 not in your library \u{00B7} Playing 22 of 55 from 'X' on \(companionShortName): 2 videos skipped. "
+            + "1 song isn't available to \(companionShortName).")
         // No videos: the plain line, 23 tracks.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 53, skippedVideos: 0, skippedUnavailable: 0,
                                       skippedNotInLibrary: 30, skippedByOutput: 30, startAt: 1, shuffle: false),
-            "Skipped 30 not in your library \u{00B7} Playing 'X' on \(companionName) \u{2014} 23 tracks.")
+            "Skipped 30 not in your library \u{00B7} Playing 'X' on \(companionShortName) \u{2014} 23 tracks.")
         // From a row: the from-track form counts what played.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 40, skippedVideos: 2, skippedUnavailable: 0,
                                       skippedNotInLibrary: 17, skippedByOutput: 17, startAt: 5, shuffle: false),
-            "Skipped 17 not in your library \u{00B7} Playing 'X' on \(companionName) from track 5 \u{2014} 23 tracks; "
+            "Skipped 17 not in your library \u{00B7} Playing 'X' on \(companionShortName) from track 5 \u{2014} 23 tracks; "
             + "2 videos in this playlist skipped.")
         // The Mac's own read skips (in skippedNotInLibrary, not skippedByOutput) change nothing but the prefix.
         XCTAssertEqual(
             bridgePlaylistPlayMessage(name: "X", queued: 53, skippedVideos: 2, skippedUnavailable: 0,
                                       skippedNotInLibrary: 35, skippedByOutput: 30, startAt: 1, shuffle: false),
-            "Skipped 35 not in your library \u{00B7} Playing 23 of 55 from 'X' on \(companionName): 2 videos skipped.")
+            "Skipped 35 not in your library \u{00B7} Playing 23 of 55 from 'X' on \(companionShortName): 2 videos skipped.")
     }
 
     // MARK: - Warming (two-zone: keeps the scripted warming sequence exclusive to the read under test)

@@ -219,7 +219,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { status.current()?.text.hasPrefix("Playing") == true },
                       "got: \(String(describing: status.current()?.text))")
         XCTAssertEqual(status.current()?.text,
-                       "Playing 'In Rainbows' on \(companionName) \u{2014} 790 of 796 queued. 4 songs aren't available to \(companionName).")
+                       "Playing 'In Rainbows' on \(companionShortName) \u{2014} 790 of 796 queued. 4 songs aren't available to \(companionShortName).")
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true,
                        "a short queue stays on screen until something changes")
     }
@@ -234,7 +234,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         let s = albumScene(wire, status: status)
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) { status.current()?.text.hasPrefix("Playing") == true })
-        XCTAssertEqual(status.current()?.text, "Playing 'In Rainbows' on \(companionName) \u{2014} 3 queued.")
+        XCTAssertEqual(status.current()?.text, "Playing 'In Rainbows' on \(companionShortName) \u{2014} 3 queued.")
         XCTAssertEqual(status.current()?.staysUntilStateChange, false)
     }
 
@@ -265,7 +265,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         let s = albumScene(wire, status: status)
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) { wire.sent("slice.playLibrary").count == 2 }, "warming was not retried")
-        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'In Rainbows' on \(companionName) \u{2014} 3 queued." },
+        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'In Rainbows' on \(companionShortName) \u{2014} 3 queued." },
                       "got: \(String(describing: status.current()?.text))")
     }
 
@@ -444,7 +444,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         XCTAssertTrue(wire.sent("slice.libraryArtistSongs").isEmpty, "the artist's own song list was read")
         XCTAssertTrue(wire.sent("slice.playLibrary").isEmpty, "SpanDAC's own artist play was used")
         XCTAssertTrue(wire.sent("slice.listRev").isEmpty)
-        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'Radiohead' on \(companionName) \u{2014} 3 tracks." },
+        XCTAssertTrue(settleScene(s) { status.current()?.text == "Playing 'Radiohead' on \(companionShortName) \u{2014} 3 tracks." },
                       "got: \(String(describing: status.current()?.text))")
         XCTAssertEqual(r.spanDACPlay()?.rows.map(\.id), ["t3", "t4", "t1"], "Up Next indexes the queue that was sent")
         XCTAssertEqual(r.spanDACPlay()?.token, "qq-1")
@@ -641,7 +641,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         XCTAssertTrue(wire.sent("slice.queue").isEmpty)
         XCTAssertTrue(settleScene(s) { status.current()?.text.hasPrefix("Playing") == true })
         XCTAssertEqual(status.current()?.text,
-                       "Playing 'Chill' on \(companionName) \u{2014} 40 queued. 2 videos in this playlist skipped.")
+                       "Playing 'Chill' on \(companionShortName) \u{2014} 40 queued. 2 videos in this playlist skipped.")
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
     }
 
@@ -660,8 +660,8 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         XCTAssertEqual(wire.sent("slice.playLibrary").first?["skip_not_in_library"] as? Bool, true,
                        "the play asked SpanDAC to skip the songs it then says it skipped")
         XCTAssertEqual(status.current()?.text,
-                       "Skipped 3 not in your library \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 37 queued. "
-                       + "2 videos in this playlist skipped. 1 song isn't available to \(companionName).")
+                       "Skipped 3 not in your library \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 37 queued. "
+                       + "2 videos in this playlist skipped. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
     }
 
@@ -675,7 +675,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         XCTAssertTrue(settlePlayed(wire))
         XCTAssertTrue(settleScene(s) { status.current()?.text.hasPrefix("Skipped") == true })
         XCTAssertEqual(status.current()?.text,
-                       "Skipped 1 not in your library \u{00B7} Playing 'Chill' on \(companionName) \u{2014} 40 queued.")
+                       "Skipped 1 not in your library \u{00B7} Playing 'Chill' on \(companionShortName) \u{2014} 40 queued.")
         XCTAssertEqual(status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
     }
 
@@ -787,7 +787,7 @@ final class SpanDACWholePlaySceneTests: XCTestCase {
         pause(0.2)
         XCTAssertEqual(r.spanDACPlay()?.rows.count, 0)
         XCTAssertEqual(status.current()?.isError, false, "a failed Up Next read is silent")
-        XCTAssertEqual(status.current()?.text, "Playing 'Chill' on \(companionName) \u{2014} 3 queued.")
+        XCTAssertEqual(status.current()?.text, "Playing 'Chill' on \(companionShortName) \u{2014} 3 queued.")
     }
 
     /// A later play wins: the read of the first play lands after the second recorded.

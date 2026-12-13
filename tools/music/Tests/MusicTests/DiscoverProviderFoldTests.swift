@@ -377,11 +377,11 @@ final class DiscoverProviderFoldTests: XCTestCase {
         XCTAssertEqual(queued.first?["ids"] as? [String], ["802", "803"])
         XCTAssertNil(queued.first?["library_ids"], "a catalogue queue must never send library ids")
         XCTAssertEqual(queued.first?.keys.sorted(), ["ids", "op"])
-        XCTAssertEqual(r.status.current()?.text, "Playing S2 on \(companionName) — 2 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing S2 on \(companionShortName) — 2 tracks.")
 
         r.scene.playCatalogSlice(catalogIDs: ["803"], containerTitle: "Boom Bap", trackName: "S3")
         drain(r.actions)
-        XCTAssertEqual(r.status.current()?.text, "Playing S3 on \(companionName).")
+        XCTAssertEqual(r.status.current()?.text, "Playing S3 on \(companionShortName).")
         XCTAssertEqual(r.created.created, [])
     }
 
@@ -393,7 +393,7 @@ final class DiscoverProviderFoldTests: XCTestCase {
         XCTAssertEqual(r.wire.requests.compactMap { $0["op"] as? String },
                        ["slice.containerTracks", "slice.queue"])
         XCTAssertEqual(r.wire.sent("slice.queue").first?["ids"] as? [String], ["901", "902"])
-        XCTAssertEqual(r.status.current()?.text, "Playing 'Boom Bap' on \(companionName) — 2 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing 'Boom Bap' on \(companionShortName) — 2 tracks.")
         XCTAssertEqual(r.feed?.trackItems, [])
         XCTAssertEqual(r.created.created, [])
     }

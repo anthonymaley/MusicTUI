@@ -25,15 +25,15 @@ final class CLIBridgeNowTests: XCTestCase {
     func testTitleLineWhenTitlePresent() {
         for state in states {
             let s = status(playback: state)
-            XCTAssertEqual(bridgeNowLines(s).first, "Teardrop \u{2014} Massive Attack [\(companionName)]", "state \(state)")
+            XCTAssertEqual(bridgeNowLines(s).first, "Teardrop \u{2014} Massive Attack [\(companionShortName)]", "state \(state)")
         }
     }
 
     func testTitleLineWithEmptyOrNilArtistDropsTheDash() {
         for state in states {
-            XCTAssertEqual(bridgeNowLines(status(playback: state, artist: "")).first, "Teardrop [\(companionName)]")
+            XCTAssertEqual(bridgeNowLines(status(playback: state, artist: "")).first, "Teardrop [\(companionShortName)]")
         }
-        XCTAssertEqual(bridgeNowLines(status(artist: nil)).first, "Teardrop [\(companionName)]")
+        XCTAssertEqual(bridgeNowLines(status(artist: nil)).first, "Teardrop [\(companionShortName)]")
     }
 
     func testEmptyTitleIsTreatedAsAbsent() {
@@ -80,7 +80,7 @@ final class CLIBridgeNowTests: XCTestCase {
     func testStatusAndPositionLinesAppendWhenTitlePresent() {
         let s = status(playback: "playing", phase: "building", requested: 12, present: 5, index: 3)
         XCTAssertEqual(bridgeNowLines(s), [
-            "Teardrop \u{2014} Massive Attack [\(companionName)]",
+            "Teardrop \u{2014} Massive Attack [\(companionShortName)]",
             "Building queue: 5 of 12 ready.",
             "Song 4 of 12",
         ])
@@ -94,7 +94,7 @@ final class CLIBridgeNowTests: XCTestCase {
 
     func testNoStatusOrPositionLineWhenNeitherApplies() {
         let s = status(playback: "playing", phase: "complete", requested: 10, index: nil)
-        XCTAssertEqual(bridgeNowLines(s), ["Teardrop \u{2014} Massive Attack [\(companionName)]"])
+        XCTAssertEqual(bridgeNowLines(s), ["Teardrop \u{2014} Massive Attack [\(companionShortName)]"])
     }
 
     // MARK: - JSON: output/state always present
@@ -237,7 +237,7 @@ final class CLIBridgeNowTests: XCTestCase {
         let lines = bridgePlayResultLines(kind: .playlist, label: "Top 25 Most Played", sent: 40,
                                           skippedUnavailable: 1, skippedVideos: 2, shuffle: false)
         XCTAssertEqual(lines, [
-            "Playing 39 of 42 from 'Top 25 Most Played' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName).",
+            "Playing 39 of 42 from 'Top 25 Most Played' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName).",
         ])
     }
 
@@ -253,7 +253,7 @@ final class CLIBridgeNowTests: XCTestCase {
     func testPlaylistWithNoSkipsUsesTheWholeCollectionForm() {
         let lines = bridgePlayResultLines(kind: .playlist, label: "Top 25 Most Played", sent: 25,
                                           skippedUnavailable: 0, skippedVideos: 0, shuffle: false)
-        XCTAssertEqual(lines, ["Playing 'Top 25 Most Played' on \(companionName) \u{2014} 25 tracks."])
+        XCTAssertEqual(lines, ["Playing 'Top 25 Most Played' on \(companionShortName) \u{2014} 25 tracks."])
     }
 
     // MARK: - Play results: album / artist
@@ -262,14 +262,14 @@ final class CLIBridgeNowTests: XCTestCase {
         for kind in [BridgePlayResultKind.album, .artist] {
             let lines = bridgePlayResultLines(kind: kind, label: "OK Computer", sent: 12,
                                               skippedUnavailable: 0, skippedVideos: 0, shuffle: false)
-            XCTAssertEqual(lines, ["Playing 'OK Computer' on \(companionName) \u{2014} 12 tracks."])
+            XCTAssertEqual(lines, ["Playing 'OK Computer' on \(companionShortName) \u{2014} 12 tracks."])
         }
     }
 
     func testAlbumPlayResultWithUnavailableNotice() {
         let lines = bridgePlayResultLines(kind: .album, label: "OK Computer", sent: 12,
                                           skippedUnavailable: 2, skippedVideos: 0, shuffle: false)
-        XCTAssertEqual(lines, ["Playing 'OK Computer' on \(companionName) \u{2014} 10 tracks. 2 songs aren't available to \(companionName)."])
+        XCTAssertEqual(lines, ["Playing 'OK Computer' on \(companionShortName) \u{2014} 10 tracks. 2 songs aren't available to \(companionShortName)."])
     }
 
     func testAlbumArtistJSONHasNoPlaylistOnlyKeys() {
@@ -286,7 +286,7 @@ final class CLIBridgeNowTests: XCTestCase {
     func testSongPlayResultLine() {
         let lines = bridgePlayResultLines(kind: .song, label: "Teardrop", sent: 1,
                                           skippedUnavailable: 0, skippedVideos: 0, shuffle: false)
-        XCTAssertEqual(lines, ["Playing 'Teardrop' on \(companionName)."])
+        XCTAssertEqual(lines, ["Playing 'Teardrop' on \(companionShortName)."])
     }
 
     func testSongPlayResultJSON() {

@@ -57,11 +57,11 @@ func bridgePlaylistPlayMessage(name: String, queued: Int, skippedVideos: Int, sk
     let base: String
     if v == 0 {
         // Byte-identical to Part A's shipped album sentence: never singular.
-        base = "Playing '\(name)' on \(companionName) \u{2014} \(n) tracks."
+        base = "Playing '\(name)' on \(companionShortName) \u{2014} \(n) tracks."
     } else if startAt <= 1 {
-        base = "Playing \(n) of \(queued + v) from '\(name)' on \(companionName): \(v) video\(v == 1 ? "" : "s") skipped."
+        base = "Playing \(n) of \(queued + v) from '\(name)' on \(companionShortName): \(v) video\(v == 1 ? "" : "s") skipped."
     } else {
-        base = "Playing '\(name)' on \(companionName) from track \(startAt) \u{2014} \(n) track\(n == 1 ? "" : "s"); "
+        base = "Playing '\(name)' on \(companionShortName) from track \(startAt) \u{2014} \(n) track\(n == 1 ? "" : "s"); "
              + "\(v) video\(v == 1 ? "" : "s") in this playlist skipped."
     }
     // The songs SpanDAC left out because they are not in the library lead the
@@ -1934,7 +1934,7 @@ final class PlaylistsScene: Scene {
             } catch let e as MusicProviderError {
                 // Bridge's own words reach the footer — the over-100 bound,
                 // the repeated-title refusal, and every other refusal alike.
-                throw ActionError(message: e.errorDescription ?? "\(companionName) couldn't play that.")
+                throw ActionError(message: e.errorDescription ?? "\(companionShortName) couldn't play that.")
             }
         }
     }

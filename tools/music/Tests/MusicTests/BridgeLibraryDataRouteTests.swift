@@ -276,7 +276,7 @@ final class BridgeLibraryDataRouteTests: XCTestCase {
         _ = s.handle(.char("p"))
         XCTAssertTrue(wait { !r.handoff.calls.isEmpty }, "the playlist never reached the hand-off")
         XCTAssertEqual(r.handoff.calls.first?.ids, ["p1", "p2"])
-        let expected = LibraryProvenance.playingOnMusicTUI("Chill") + " 1 song isn't available to \(companionName)."
+        let expected = LibraryProvenance.playingOnMusicTUI("Chill") + " 1 song isn't available to \(companionShortName)."
         XCTAssertTrue(settleScene(s) { r.status.current()?.text == expected },
                       "got: \(String(describing: r.status.current()?.text))")
         XCTAssertEqual(r.status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true,

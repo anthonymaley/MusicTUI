@@ -342,7 +342,7 @@ private func bridgePlaySongLink(_ session: CLIBridgeSession, link: String, json:
     let skipped = try session.mutate { try sendBridgeRef(ref, to: $0) }
     bridgeShowAfterMutation(
         session, json: json, env: env,
-        resultLines: ["Playing Apple Music song \(id) on \(companionName)."],
+        resultLines: ["Playing Apple Music song \(id) on \(companionShortName)."],
         resultJSON: bridgePlayResultJSON(kind: .song, sent: 1, skippedUnavailable: skipped, skippedVideos: 0))
 }
 

@@ -716,7 +716,7 @@ final class DiscoverScene: Scene {
             try require(!catalogIDs.isEmpty, "'\(title)': no tracks to play.")
             try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: false,
                        musicAppTitle: title,
-                       bridgeToast: "Playing '\(title)' on \(companionName) — \(catalogIDs.count) tracks.",
+                       bridgeToast: "Playing '\(title)' on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: (epoch: keypressEpoch, dataEpoch: read.dataEpoch),
                        origin: Self.origin(of: read, singleTrack: false),
                        copy: discoverCopyRequest(container: item, rows: tracks, selected: 0)
@@ -793,8 +793,8 @@ final class DiscoverScene: Scene {
             try self.route(.discoverTrackPlay, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: containerTitle,
                        bridgeToast: catalogIDs.count == 1
-                           ? "Playing \(trackName) on \(companionName)."
-                           : "Playing \(trackName) on \(companionName) — \(catalogIDs.count) tracks.",
+                           ? "Playing \(trackName) on \(companionShortName)."
+                           : "Playing \(trackName) on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: expecting, origin: origin,
                        track: (title: trackName, artist: trackArtist), copy: copy,
                        albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows)
@@ -1066,7 +1066,7 @@ final class DiscoverScene: Scene {
     /// Said when SpanDAC could not confirm a single track's add (CHOSEN
     /// wording, the container sentence's twin).
     static func addOutcomeUnknown(_ title: String) -> String {
-        "Couldn't confirm \(companionName) added '\(title)'. Press Enter again to check."
+        "Couldn't confirm \(companionShortName) added '\(title)'. Press Enter again to check."
     }
     static let signInToBrowse = "Sign in to see your Discover feed (music auth setup)."
 

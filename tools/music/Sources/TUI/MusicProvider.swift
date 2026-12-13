@@ -694,7 +694,7 @@ func bridgeQueueRows(_ rows: [MusicRow], shuffle: Bool, startAt: Int) -> [MusicR
 /// `PlaylistsScene`), so the plural rule is written once.
 func bridgeUnavailableSongsNotice(_ n: Int) -> String {
     guard n > 0 else { return "" }
-    return n == 1 ? "1 song isn't available to \(companionName)." : "\(n) songs aren't available to \(companionName)."
+    return n == 1 ? "1 song isn't available to \(companionShortName)." : "\(n) songs aren't available to \(companionShortName)."
 }
 
 /// The lead of a SpanDAC play footer when the output left entries out (Anthony,

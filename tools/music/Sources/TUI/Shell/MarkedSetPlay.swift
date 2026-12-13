@@ -648,7 +648,7 @@ private func playMarkedSetFromSpanDAC(_ items: [MarkedItem], shuffle: Bool, stam
         status.post(line, untilStateChange: skippedUnavailable > 0 || read.skippedVideos > 0
                         || read.skippedNotInLibrary > 0 || repeatedSongs > 0)
     } catch let error as MusicProviderError {
-        throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionName).")
+        throw ActionError(message: error.errorDescription ?? "Couldn't play '\(name)' on \(companionShortName).")
     } catch let error as SourceAppError {
         throw ActionError(message: error.message)
     }

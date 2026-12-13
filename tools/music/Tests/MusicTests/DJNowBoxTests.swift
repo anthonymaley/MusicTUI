@@ -1360,8 +1360,8 @@ final class DJNowBoxTests: XCTestCase {
             #"{"ok":false,"op":"slice.status","error":{"kind":"player_disconnected","detail":"the player stopped answering"}}"#)
         XCTAssertEqual(f.rig.sent("slice.queue").count, 1, "an accepted queue is never sent again")
         XCTAssertEqual(f.status.current()?.text,
-                       "Play was requested, but \(companionName) didn't confirm 'Jazz you haven't played' started."
-                       + " 2 songs aren't available to \(companionName).")
+                       "Play was requested, but \(companionShortName) didn't confirm 'Jazz you haven't played' started."
+                       + " 2 songs aren't available to \(companionShortName).")
         let play = try XCTUnwrap(f.routing.spanDACPlay())
         XCTAssertEqual(play.token, "qg-1")
         XCTAssertEqual(play.rows.count, 50)
@@ -1371,7 +1371,7 @@ final class DJNowBoxTests: XCTestCase {
         let f = genreQueueWithStatusFailingAfterTheQueue(
             #"{"ok":false,"op":"slice.status","error":{"kind":"warming","detail":"preparing your library","retry_after":0}}"#)
         XCTAssertEqual(f.rig.sent("slice.queue").count, 1)
-        XCTAssertTrue(f.status.current()?.text.hasPrefix("Play was requested, but \(companionName) didn't confirm") ?? false,
+        XCTAssertTrue(f.status.current()?.text.hasPrefix("Play was requested, but \(companionShortName) didn't confirm") ?? false,
                       "\(String(describing: f.status.current()?.text))")
     }
 

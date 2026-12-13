@@ -21,15 +21,15 @@ import Foundation
 /// the routing and the starter, and deliberately not drawn.
 enum SpanDACSwitchCopy {
     static let eyebrow = "\(companionName.uppercased()) IS SET UP ON THIS MAC"
-    static let question = "Switch MusicTUI to \(companionName)?"
+    static let question = "Switch to \(companionShortName)?"
     static let points = [
         "+ Search, Discover and Radio come straight from Apple Music. No developer key.",
         "+ Lossless to your DAC, on this Mac, your iPhone or iPad, when you pick one in Output.",
         "= Your library and new music still play on MusicTUI and your speakers.",
     ]
-    static let keys = "Enter Switch to \(companionName)   Esc Not now"
+    static let keys = "Enter Switch to \(companionShortName)   Esc Not now"
     /// The same keys, drawn inside the box under the promise.
-    static let enterKey = "Enter  Switch to \(companionName)"
+    static let enterKey = "Enter  Switch to \(companionShortName)"
     static let escKey = "Esc  Not now"
 }
 

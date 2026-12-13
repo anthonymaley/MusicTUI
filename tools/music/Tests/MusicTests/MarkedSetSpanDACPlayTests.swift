@@ -196,7 +196,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
                                              "slice.listRev", "slice.libraryAlbums"])
         XCTAssertEqual(r.data.sent("slice.libraryAlbumTracks").map { $0["id"] as? String }, ["al1", "al2"])
         XCTAssertEqual(r.data.sent("slice.libraryPlaylistTracks").first?["id"] as? String, "pl1")
-        XCTAssertEqual(r.status.current()?.text, "Playing '\(mixedName)' on \(companionName) \u{2014} 5 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing '\(mixedName)' on \(companionShortName) \u{2014} 5 tracks.")
         XCTAssertFalse(r.status.current()?.text.contains("needs MusicTUI's own data") ?? false,
                        "the old refusal is gone")
         XCTAssertTrue(r.opsSent.isSubset(of: readAndPlayOps), "a write op was sent: \(r.opsSent)")
@@ -306,7 +306,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         // the single SpanDAC playlist play words it (`bridgePlaylistPlayMessage`):
         // the videos apart from the song SpanDAC can't play.
         XCTAssertEqual(r.status.current()?.text,
-                       "Playing 4 of 7 from '\(mixedName)' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName).")
+                       "Playing 4 of 7 from '\(mixedName)' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(r.status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
     }
 
@@ -336,8 +336,8 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
             skippedVideos: 2, skippedNotInLibrary: 3)
         XCTAssertEqual(r.output.sent("slice.queue").count, 1, "an accepted queue is never sent again")
         XCTAssertEqual(r.status.current()?.text,
-                       "Play was requested, but \(companionName) didn't confirm '\(mixedName)' started."
-                       + " \u{00B7} skipped 3 songs not in your library 2 videos skipped. 1 song isn't available to \(companionName).")
+                       "Play was requested, but \(companionShortName) didn't confirm '\(mixedName)' started."
+                       + " \u{00B7} skipped 3 songs not in your library 2 videos skipped. 1 song isn't available to \(companionShortName).")
         XCTAssertEqual(r.status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
         XCTAssertEqual(r.routing.spanDACPlay()?.token, "tok-1")
         XCTAssertEqual(r.routing.spanDACPlay()?.rows.count, 5)
@@ -348,7 +348,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
             #"{"ok":false,"op":"slice.status","error":{"kind":"warming","detail":"preparing your library","retry_after":0}}"#)
         XCTAssertEqual(r.output.sent("slice.queue").count, 1, "a status that is warming must not re-send an accepted queue")
         XCTAssertEqual(r.status.current()?.text,
-                       "Play was requested, but \(companionName) didn't confirm '\(mixedName)' started. 1 song isn't available to \(companionName).")
+                       "Play was requested, but \(companionShortName) didn't confirm '\(mixedName)' started. 1 song isn't available to \(companionShortName).")
     }
 
     /// Playlist-only songs (Anthony, 2026-11-07): SpanDAC leaves them out of the
@@ -363,8 +363,8 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
 
         XCTAssertEqual(r.output.sent("slice.queue").count, 1)
         XCTAssertEqual(r.status.current()?.text,
-                       "Skipped 3 not in your library \u{00B7} Playing '\(mixedName)' on \(companionName) \u{2014} 4 tracks. "
-                       + "1 song isn't available to \(companionName).")
+                       "Skipped 3 not in your library \u{00B7} Playing '\(mixedName)' on \(companionShortName) \u{2014} 4 tracks. "
+                       + "1 song isn't available to \(companionShortName).")
         XCTAssertEqual(r.status.current(now: Date().addingTimeInterval(3600))?.staysUntilStateChange, true)
     }
 
@@ -377,7 +377,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         r.output.script("slice.queue", [queued()])
         play([chill, other], r)
         XCTAssertEqual(r.status.current()?.text,
-                       "Skipped 3 not in your library \u{00B7} Playing '2 playlists' on \(companionName) \u{2014} 2 tracks.")
+                       "Skipped 3 not in your library \u{00B7} Playing '2 playlists' on \(companionShortName) \u{2014} 2 tracks.")
     }
 
     // MARK: - The MusicTUI output: the hand-off
@@ -437,7 +437,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         // The hand-off's own wording, as a single SpanDAC album or playlist play
         // on the MusicTUI output words it.
         XCTAssertEqual(r.status.current()?.text,
-                       "Playing '\(mixedName)' on MusicTUI. 1 song isn't available to \(companionName).")
+                       "Playing '\(mixedName)' on MusicTUI. 1 song isn't available to \(companionShortName).")
     }
 
     // MARK: - One snapshot for the whole set
@@ -838,7 +838,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         play([inRainbows, chill], r)
 
         XCTAssertEqual(r.output.sent("slice.queue").first?["library_ids"] as? [String], ["t1", "t2", "p1", "p2"])
-        XCTAssertEqual(r.status.current()?.text, "Playing '\(setOfTwo)' on \(companionName) \u{2014} 4 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing '\(setOfTwo)' on \(companionShortName) \u{2014} 4 tracks.")
         XCTAssertEqual(r.data.opsInOrder(), ["slice.libraryAlbums", "slice.libraryAlbumTracks",
                                              "slice.libraryPlaylistTracks", "slice.libraryPlaylistTracks",
                                              "slice.listRev", "slice.libraryAlbums"])
@@ -1008,7 +1008,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
                       spanDAC: MarkedSetSpanDAC(makeProvider: { spanDACDataProvider(routing: routing) },
                                                 handoff: handoff, sleep: { _ in }))
         r.actions.waitUntilIdle()
-        let notice = "1 video skipped. 1 song isn't available to \(companionName)."
+        let notice = "1 video skipped. 1 song isn't available to \(companionShortName)."
         let line = "Playing '\(mixedName)' on MusicTUI. \(notice)"
         XCTAssertEqual(r.status.current()?.text, line, "the play's own line")
         XCTAssertEqual(store.read()?.tracks.count, 4)
@@ -1097,7 +1097,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         XCTAssertEqual(ids, ["t1", "t2", "p1", "p2", "t3"], "the shared song once, at the album's position")
         XCTAssertEqual(Set(ids).count, ids.count, "the request repeats a library ID")
         XCTAssertEqual(r.status.current()?.text,
-                       "Playing '\(mixedName)' on \(companionName) \u{2014} 5 tracks. 1 repeated song plays once.",
+                       "Playing '\(mixedName)' on \(companionShortName) \u{2014} 5 tracks. 1 repeated song plays once.",
                        "a removed duplicate is said, and is not a skipped song")
     }
 
@@ -1121,7 +1121,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
 
         XCTAssertEqual(r.output.sent("slice.queue").first?["library_ids"] as? [String], ["t1", "t2", "p1", "p2", "t3"])
         XCTAssertEqual(r.status.current()?.text,
-                       "Playing 4 of 7 from '\(mixedName)' on \(companionName): 2 videos skipped. 1 song isn't available to \(companionName). "
+                       "Playing 4 of 7 from '\(mixedName)' on \(companionShortName): 2 videos skipped. 1 song isn't available to \(companionShortName). "
                            + "1 repeated song plays once.")
     }
 
@@ -1163,7 +1163,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         play([chill], r)
 
         XCTAssertEqual(r.output.sent("slice.queue").first?["library_ids"] as? [String], ["p1", "p2"])
-        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionName) \u{2014} 2 tracks. 1 repeated song plays once.",
+        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionShortName) \u{2014} 2 tracks. 1 repeated song plays once.",
                        "p1 three times is one repeated song, not the two entries removed")
     }
 
@@ -1177,7 +1177,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
 
         XCTAssertEqual(r.output.sent("slice.queue").first?["library_ids"] as? [String], ["p1", "p2"])
         XCTAssertEqual(r.status.current()?.text,
-                       "Playing 1 of 3 from 'Chill' on \(companionName): 1 video skipped. 1 song isn't available to \(companionName). "
+                       "Playing 1 of 3 from 'Chill' on \(companionShortName): 1 video skipped. 1 song isn't available to \(companionShortName). "
                            + "1 repeated song plays once.")
     }
 
@@ -1188,7 +1188,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         play([chill], r)
 
         XCTAssertEqual(r.output.sent("slice.queue").first?["library_ids"] as? [String], ["p1", "p2", "t3"])
-        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionName) \u{2014} 3 tracks. 2 repeated songs play once.")
+        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionShortName) \u{2014} 3 tracks. 2 repeated songs play once.")
     }
 
     func testOnASpanDACOutputOneRepeatIsSaidInTheSingular() {
@@ -1197,7 +1197,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         r.output.script("slice.queue", [queued()])
         play([chill], r)
 
-        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionName) \u{2014} 2 tracks. 1 repeated song plays once.")
+        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionShortName) \u{2014} 2 tracks. 1 repeated song plays once.")
     }
 
     func testASetWithNoRepeatKeepsItsSpanDACLineOnBothOutputs() {
@@ -1205,7 +1205,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         scriptMixedReads(r)
         r.output.script("slice.queue", [queued()])
         play(mixed, r)
-        XCTAssertEqual(r.status.current()?.text, "Playing '\(mixedName)' on \(companionName) \u{2014} 5 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing '\(mixedName)' on \(companionShortName) \u{2014} 5 tracks.")
 
         let h = rig(output: .musicApp)
         scriptMixedReads(h, aliases: aliases)
@@ -1278,7 +1278,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         r.data.script("slice.libraryPlaylistTracks", [playlistTracks(["p1", "t2", "p2"], skippedVideos: 1, aliases: some)])
         r.library.hits = handoffHits(allRows.filter { $0.id != "t3" })
         let across = handoffWithConfirmer(mixed, r, first: hex("1"))
-        let notice = "1 video skipped. 1 song isn't available to \(companionName). 1 repeated song plays once."
+        let notice = "1 video skipped. 1 song isn't available to \(companionShortName). 1 repeated song plays once."
         XCTAssertEqual(across.confirm.posts, [playNotStartedWarning(mixedName) + " " + notice],
                        "the unconfirmed warning dropped part of the set's notice")
         XCTAssertEqual(r.status.current()?.text, "Playing '\(mixedName)' on MusicTUI. \(notice)",
@@ -1349,7 +1349,7 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         XCTAssertEqual(s.handle(.char("p")), .push(.nowPlaying))
         r.actions.waitUntilIdle()
         XCTAssertEqual(r.output.sent("slice.queue").map { $0["library_ids"] as? [String] }, [["t1", "t2"]])
-        XCTAssertEqual(r.status.current()?.text, "Playing 'In Rainbows' on \(companionName) \u{2014} 2 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing 'In Rainbows' on \(companionShortName) \u{2014} 2 tracks.")
     }
 
     func testPOnTheSpanDACPlaylistsRailPlaysTheMarks() {
@@ -1377,6 +1377,6 @@ final class MarkedSetSpanDACPlayTests: XCTestCase {
         XCTAssertEqual(s.handle(.char("p")), .push(.nowPlaying))
         r.actions.waitUntilIdle()
         XCTAssertEqual(r.output.sent("slice.queue").map { $0["library_ids"] as? [String] }, [["p1", "p2"]])
-        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionName) \u{2014} 2 tracks.")
+        XCTAssertEqual(r.status.current()?.text, "Playing 'Chill' on \(companionShortName) \u{2014} 2 tracks.")
     }
 }

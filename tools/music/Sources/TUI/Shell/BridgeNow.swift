@@ -84,7 +84,7 @@ func bridgeNow(from status: SourceStatus) -> BridgeNow {
 
 /// What the Now tab says in place of the control grid when SpanDAC does not
 /// list `slice.shuffle` or `slice.repeat` (an older build).
-let spanDACNoModesSentence = "Shuffle and repeat aren't available on \(companionName)."
+let spanDACNoModesSentence = "Shuffle and repeat aren't available on \(companionShortName)."
 
 /// Keeps a failed read from flashing a diagnosis.
 ///
@@ -126,8 +126,8 @@ struct BridgeLinkTracker {
 /// the settle window after a command, then a queue still being built.
 func bridgeStatusLine(_ b: BridgeNow) -> String? {
     switch b.link {
-    case .checking:      return "Checking \(companionName)\u{2026}"
-    case .notResponding: return "\(companionName) is not responding."
+    case .checking:      return "Checking \(companionShortName)\u{2026}"
+    case .notResponding: return "\(companionShortName) is not responding."
     case .unavailable(let reason): return reason.hasSuffix(".") ? reason : reason + "."
     case .answering:     break
     }
