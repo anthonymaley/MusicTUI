@@ -610,6 +610,11 @@ final class OutputTabRenderTests: XCTestCase {
                        "plug in your DAC  no DAC on iPhone's cable")
         XCTAssertEqual(text(.notReady("plug in your DAC"), mac: true), "plug in your DAC  no DAC on this Mac")
         XCTAssertEqual(text(.unreachable("asleep")), "not seen  open \(companionName) on it")
+        // This Mac's row sits under the full-name header, so it uses the short
+        // name and the hint survives at 80 columns (ruling 2026-12-13).
+        XCTAssertEqual(text(.unreachable("MusicTUI Companion is not running"), mac: true),
+                       "Companion is not running  open it on this Mac")
+        XCTAssertEqual(text(.unreachable("asleep"), mac: true), "asleep  open it on this Mac")
         XCTAssertEqual(text(.localNetworkBlocked), "blocked  allow Local Network for your terminal in System Settings")
         XCTAssertEqual(text(.checking, SourceOutputInfo(dac: .unknown, name: nil, maxRateHz: nil)), "checking the DAC")
         XCTAssertEqual(text(.forgetPrompt), "forget? y / n")

@@ -294,7 +294,12 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
         }
         return SpanDACRowDetail(text: why, tone: .warning)
     case .unreachable(let why):
-        return SpanDACRowDetail(text: isThisMac ? "\(why)  open it on this Mac" : "not seen  open \(companionName) on it",
+        // The row sits under the MUSICTUI COMPANION header, so a reason that
+        // opens with the full name uses the short one (ruling 2026-12-13) and
+        // the hint still fits at 80 columns.
+        let rowWhy = why.hasPrefix(companionName + " ")
+            ? companionShortName + why.dropFirst(companionName.count) : why
+        return SpanDACRowDetail(text: isThisMac ? "\(rowWhy)  open it on this Mac" : "not seen  open \(companionName) on it",
                                 tone: .warning)
     case .localNetworkBlocked:
         return SpanDACRowDetail(text: SpanDACLinkFailure.localNetworkDenied.note, tone: .warning)
