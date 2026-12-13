@@ -60,8 +60,35 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: PlaylistAppleScriptSpy())
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionName) library (58)")
+            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionShortName) library (58)")
         }, "the header never showed the visible count of 58")
+    }
+
+    /// The rail header is drawn on the same row as the hero, so it must stop at the
+    /// rail's edge: the gutter columns between the rail and the hero stay blank.
+    func testTheRailHeaderStaysInsideTheRailAt80And120Columns() {
+        for (width, expectedFull) in [(120, true), (80, false)] {
+            let wire = BridgeLibraryReadsWire(["slice.libraryPlaylists": [fiftyNineWireOneTemp()]])
+            let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: PlaylistAppleScriptSpy(),
+                                       width: width)
+            let f = shellLayout(width: width, height: 30)
+            XCTAssertTrue(settleScene(s) { !s.railNamesForTest.isEmpty && s.render(frame: f, snapshot: idle).contains("Playlists") }, "\(width)")
+            let rows = screenText(s.render(frame: f, snapshot: idle), width: width, height: 30)
+            guard let row = rows.first(where: { $0.contains("Playlists \u{2014} ") }) else {
+                return XCTFail("\(width): no header row\n\(rows.joined(separator: "\n"))")
+            }
+            let chars = Array(row) + Array(repeating: Character(" "), count: width)
+            let z = playlistZones(width: width)
+            let rail = String(chars[(z.railX - 1)..<(z.railX - 1 + z.railWidth)])  // moveTo columns are 1-based
+            let gutter = String(chars[(z.railX - 1 + z.railWidth)..<(z.heroX - 1)])
+            XCTAssertEqual(gutter.trimmingCharacters(in: .whitespaces), "", "\(width): the header ran past the rail: \(row)")
+            if expectedFull {
+                XCTAssertEqual(rail.trimmingCharacters(in: .whitespaces), "Playlists \u{2014} Companion library (58)")
+            } else {
+                // 30 columns of rail: the header is cut with an ellipsis, never run on.
+                XCTAssertEqual(rail, "Playlists \u{2014} Companion library\u{2026}", "\(width): the 30-column rail cuts the header")
+            }
+        }
     }
 
     func testBridgePlaylistHeaderCountReturnsShownNeverWireTotal() {
@@ -76,7 +103,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         let s = playlistsTestScene(flag: BridgeSelectedFlag(true), wire: wire, spy: PlaylistAppleScriptSpy())
 
         XCTAssertTrue(settleScene(s) {
-            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionName) library (2)")
+            s.render(frame: frame, snapshot: idle).contains("Playlists \u{2014} \(companionShortName) library (2)")
         }, "the header counted a temp container")
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertFalse(out.contains("__album__"), "a temp container was rendered: \(out)")
@@ -217,7 +244,7 @@ final class BridgePlaylistsListSceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Chill") })
         let out = s.render(frame: frame, snapshot: idle)
         XCTAssertTrue(out.contains("Top 25 Most Played"))
-        XCTAssertFalse(out.contains("SpanDAC library"), "a header named SpanDAC in Music.app mode: \(out)")
+        XCTAssertFalse(out.contains("\(companionShortName) library"), "a header named \(companionName) in Music.app mode: \(out)")
         XCTAssertFalse(out.contains("Some of your playlists"), "the SpanDAC-only note showed in Music.app mode")
         XCTAssertEqual(wire.requestCount, 0, "Music.app mode reached the wire at all")
     }

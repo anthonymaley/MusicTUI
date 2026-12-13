@@ -369,7 +369,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertTrue(wire.sent("slice.librarySongs").isEmpty, "Music.app mode asked SpanDAC for the library")
 
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertFalse(out.contains("SpanDAC library"), "Music.app mode named SpanDAC: \(out)")
+        XCTAssertFalse(out.contains("\(companionShortName) library"), "Music.app mode named \(companionName): \(out)")
         XCTAssertTrue(out.contains("FromAppleScript"))
     }
 
@@ -484,7 +484,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
                       "the list did not say it was preparing; got: \(s.render(frame: frame, snapshot: idle))")
         let waiting = s.render(frame: frame, snapshot: idle)
         XCTAssertFalse(waiting.contains("(no songs)"), "a warming library rendered as an empty one: \(waiting)")
-        XCTAssertFalse(waiting.contains("SpanDAC library (0)"), "it claimed a count it does not have: \(waiting)")
+        XCTAssertFalse(waiting.contains("\(companionShortName) library (0)"), "it claimed a count it does not have: \(waiting)")
         XCTAssertTrue(s.songsForTest.isEmpty, "rows appeared before any page did")
 
         wire.release(at: 2)
@@ -673,7 +673,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
         XCTAssertTrue(settle(s) { s.render(frame: frame, snapshot: idle).contains("In Rainbows") },
                       "Albums did not show SpanDAC's own rows; got: \(s.render(frame: frame, snapshot: idle))")
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertFalse(out.contains("SpanDAC has not been granted"),
+        XCTAssertFalse(out.contains("\(companionShortName) has not been granted"),
                        "the Songs failure bled into the Albums list: \(out)")
         XCTAssertFalse(out.contains("Couldn't read the Music library"),
                        "Albums read Music.app instead of SpanDAC: \(out)")
@@ -785,7 +785,7 @@ final class BridgeLibrarySceneTests: XCTestCase {
                           "\(sub) never loaded its rows")
             let out = s.render(frame: frame, snapshot: idle)
             XCTAssertFalse(out.contains("MusicTUI library"), "\(sub) named a library: \(out)")
-            XCTAssertFalse(out.contains("SpanDAC library"), "\(sub) named SpanDAC: \(out)")
+            XCTAssertFalse(out.contains("\(companionShortName) library"), "\(sub) named \(companionName): \(out)")
         }
         XCTAssertTrue(wire.sent("slice.librarySongs").isEmpty, "Music.app mode asked SpanDAC for the library")
     }

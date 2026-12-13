@@ -591,7 +591,7 @@ final class BridgeLibraryCoversSceneTests: XCTestCase {
         XCTAssertEqual(rig.wire.sent("slice.libraryAlbums").count, 2, "a retry waits out its delay, never a tick")
         let out = rig.scene.render(frame: frame, snapshot: idle)
         XCTAssertTrue(out.contains("In Rainbows al1"), "the list on screen is untouched")
-        XCTAssertFalse(out.contains("SpanDAC couldn't"), "no error message to the person")
+        XCTAssertFalse(out.contains("\(companionShortName) couldn't"), "no error message to the person")
     }
 
     /// Ticks at fake time `t` until request number `n` of `op` has been served and its
@@ -914,7 +914,7 @@ final class BridgeLibraryCoversSceneTests: XCTestCase {
         XCTAssertEqual(quietCount(rig, op: "slice.libraryAlbums", from: 0.4, to: 5.2), 2, "a retry waits out its delay, never a tick")
         let out = rig.scene.render(frame: frame, snapshot: idle)
         XCTAssertTrue(out.contains("In Rainbows al1"), "the list on screen is untouched")
-        XCTAssertFalse(out.contains("SpanDAC couldn't"), "no error message to the person")
+        XCTAssertFalse(out.contains("\(companionShortName) couldn't"), "no error message to the person")
     }
 
     func testTheCursorStaysOnTheSameAlbumAcrossARestartRereadAndNewAlbumsAppear() {

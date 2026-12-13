@@ -220,7 +220,7 @@ final class BridgeLibraryListsSceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Nude") })
 
         let out = s.render(frame: frame, snapshot: idle)
-        XCTAssertFalse(out.contains("SpanDAC library"), "a header named SpanDAC in Music.app mode: \(out)")
+        XCTAssertFalse(out.contains("\(companionShortName) library"), "a header named \(companionName) in Music.app mode: \(out)")
         XCTAssertEqual(wire.requestCount, 0, "Music.app mode reached the wire at all")
     }
 

@@ -222,7 +222,7 @@ final class CLIBridgeNowTests: XCTestCase {
                             if isQuiet {
                                 XCTAssertEqual(lines.first, "Nothing playing on \(companionName).", tag)
                             } else {
-                                XCTAssertNotEqual(lines.first, "Nothing playing on SpanDAC.", tag)
+                                XCTAssertNotEqual(lines.first, "Nothing playing on \(companionName).", tag)
                             }
                         }
                     }

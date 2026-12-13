@@ -514,7 +514,7 @@ final class BridgeArtistsRereadSceneTests: XCTestCase {
         run(rig, from: 66, to: 300)
         XCTAssertEqual(server.count(Self.artistsOp), 5, "spent: no fifth retry for the same checkpoint")
         XCTAssertTrue(shows(rig, "Artist ar1"), "a failed re-read touched the rows on screen")
-        XCTAssertFalse(shows(rig, "SpanDAC couldn't"), "a failed automatic re-read spoke to the person")
+        XCTAssertFalse(shows(rig, "\(companionShortName) couldn't"), "a failed automatic re-read spoke to the person")
 
         server.setStatus(instance: Self.instanceA, completion: (Self.instanceA, 9, "installed"))
         server.setArtists(artists("ar1", "ar5"))

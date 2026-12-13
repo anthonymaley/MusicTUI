@@ -84,7 +84,7 @@ final class RadioSourceAppRoutingTests: XCTestCase {
         while Date() < deadline {
             _ = scene.tick(snapshot: snapshot)
             out = scene.render(frame: frame, snapshot: snapshot)
-            if out.contains("SpanDAC") { break }
+            if out.contains(companionName) { break }
             usleep(20_000)
         }
         XCTAssertTrue(out.contains("\(companionName) is not running"),
