@@ -881,7 +881,7 @@ final class RoutingCoordinator {
             let ready = readiness()
             // CHOSEN wording, like the switch's own.
             guard ready == .ready else {
-                throw ActionError(message: "\(companionName) on this Mac is \(ready.label); MusicTUI is still using its own music data.")
+                throw ActionError(message: "\(macCompanionNotReadyClause(ready)); MusicTUI is still using its own music data.")
             }
             guard store.accept() else {
                 throw ActionError(message: "Couldn't save the switch to \(companionName); MusicTUI is still using its own music data.")
@@ -1037,7 +1037,7 @@ final class RoutingCoordinator {
                 let why = ready.label.trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 throw ActionError(message: "\(why). Still using \(name(outgoing)).")
             }
-            throw ActionError(message: "\(companionName) on this Mac is \(ready.label); still using \(name(outgoing))")
+            throw ActionError(message: "\(macCompanionNotReadyClause(ready)); still using \(name(outgoing))")
         }
 
         let paused = (try? pauseOutgoing(outgoing)) ?? false
@@ -1425,5 +1425,16 @@ final class RoutingCoordinator {
             order.unlock()
         }
         return try body()
+    }
+}
+
+/// The Mac companion's not-ready reason as a clause. An `unavailable` reason is
+/// already a whole clause naming the app ("MusicTUI Companion is not running"),
+/// so wrapping it in "… on this Mac is …" doubled the name; only the bare states
+/// (checking, ready) need the frame.
+func macCompanionNotReadyClause(_ readiness: SourceReadiness) -> String {
+    switch readiness {
+    case .unavailable(let reason): return reason.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    default: return "\(companionName) on this Mac is \(readiness.label)"
     }
 }

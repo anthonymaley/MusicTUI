@@ -584,13 +584,21 @@ final class DataOutputRoutingTests: XCTestCase {
     // MARK: - Accepting SpanDAC data
 
     func testAcceptRequiresTheMacSpanDACReady() {
-        for readiness in [SourceReadiness.checking, .notRunning, .unavailable("SpanDAC needs Apple Music access")] {
+        // Spelled out, not rebuilt from `readiness.label`: building the expected
+        // text with the code's own formula is how "… on this Mac is MusicTUI
+        // Companion is not running" passed for months.
+        let cases: [(SourceReadiness, String)] = [
+            (.checking, "MusicTUI Companion on this Mac is checking…; MusicTUI is still using its own music data."),
+            (.notRunning, "MusicTUI Companion is not running; MusicTUI is still using its own music data."),
+            (.unavailable("MusicTUI Companion needs Apple Music access"),
+             "MusicTUI Companion needs Apple Music access; MusicTUI is still using its own music data."),
+        ]
+        for (readiness, expected) in cases {
             let rig = Rig(output: .musicApp, accepted: false)
             let c = rig.coordinator()
             var asked = 0
             XCTAssertThrowsError(try c.acceptSpanDACData(readiness: { asked += 1; return readiness })) {
-                XCTAssertEqual(self.message($0),
-                               "\(companionName) on this Mac is \(readiness.label); MusicTUI is still using its own music data.")
+                XCTAssertEqual(self.message($0), expected)
             }
             XCTAssertEqual(asked, 1, "readiness is read inside the boundary, once")
             XCTAssertNil(rig.bytes(rig.dataPath), "nothing was written")
@@ -750,7 +758,7 @@ final class DataOutputRoutingTests: XCTestCase {
         let open = Rig(output: .musicApp, accepted: false).coordinator()
         collect { _ = try open.switchMode(to: .source, readiness: { .ready }, pauseOutgoing: { _ in true }, dropQueue: { _ in }) }
         collect { _ = try open.acceptSpanDACData(readiness: { .notRunning }) }
-        XCTAssertTrue(sentences.contains("\(companionName) on this Mac is \(companionName) is not running; still using MusicTUI"), "\(sentences)")
+        XCTAssertTrue(sentences.contains("MusicTUI Companion is not running; still using MusicTUI"), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't confirm MusicTUI paused; still using it"), "\(sentences)")
         XCTAssertTrue(sentences.contains("SpanDAC is asleep. Still using MusicTUI."), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't clear MusicTUI's queue; still using it"), "\(sentences)")
