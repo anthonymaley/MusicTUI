@@ -193,7 +193,7 @@ final class SpanDACNowControlsTests: XCTestCase {
         XCTAssertTrue(text.contains("[On]"), text)
         XCTAssertTrue(text.contains("[All]"), text)
         XCTAssertFalse(text.contains("[Off]") || text.contains("[One]"), text)
-        XCTAssertFalse(text.contains("aren't available on \(companionName)"), text)
+        XCTAssertFalse(text.contains("No shuffle or repeat on"), text)
         // Order and Genius cells are dim and struck through, with no active cell.
         for cell in ["Songs", "Shuffle now"] {
             XCTAssertTrue(raw.contains("\(ANSICode.dim)\u{1B}[9m \(cell) "), cell)
@@ -214,14 +214,14 @@ final class SpanDACNowControlsTests: XCTestCase {
         let snap = try snapshot()
         s.tick(snapshot: snap)
         let text = plain(s.render(frame: frame, snapshot: snap))
-        XCTAssertTrue(text.contains("Shuffle and repeat aren't available on \(companionShortName)."), text)
+        XCTAssertTrue(text.contains("No shuffle or repeat on \(companionShortName)."), text)
         XCTAssertFalse(text.contains("Genius"), text)
         XCTAssertEqual(s.footerHint, "[ ] Seek  x Quiet")
         XCTAssertEqual(s.handle(.left), .none)
         for k in [KeyPress.char("s"), .char("r"), .enter] { _ = s.handle(k) }
         actions.waitUntilIdle()
         XCTAssertTrue(lines.isEmpty, "\(lines)")
-        XCTAssertEqual(status.current()?.text, "Shuffle and repeat aren't available on \(companionShortName).")
+        XCTAssertEqual(status.current()?.text, "No shuffle or repeat on \(companionShortName).")
     }
 
     func testPressingTheCellsSendsTheOpsAndMovesTheCellAtOnce() throws {

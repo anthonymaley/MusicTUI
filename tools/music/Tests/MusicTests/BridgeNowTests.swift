@@ -335,7 +335,7 @@ final class BridgeNowTests: XCTestCase {
         XCTAssertTrue(out.contains("Teardrop"))
         XCTAssertTrue(out.contains("Building queue: 4 of 12 ready."))
         XCTAssertTrue(out.contains("Song 2 of 12"))
-        XCTAssertTrue(out.contains("Shuffle and repeat aren't available on \(companionShortName)."))
+        XCTAssertTrue(out.contains("No shuffle or repeat on \(companionShortName)."))
         XCTAssertFalse(out.contains("Up Next"))
         XCTAssertFalse(out.contains("Stale"))
         XCTAssertFalse(out.contains("Order") || out.contains("Genius"), "the control grid was drawn")

@@ -84,7 +84,7 @@ func bridgeNow(from status: SourceStatus) -> BridgeNow {
 
 /// What the Now tab says in place of the control grid when SpanDAC does not
 /// list `slice.shuffle` or `slice.repeat` (an older build).
-let spanDACNoModesSentence = "Shuffle and repeat aren't available on \(companionShortName)."
+let spanDACNoModesSentence = "No shuffle or repeat on \(companionShortName)."
 
 /// Keeps a failed read from flashing a diagnosis.
 ///
