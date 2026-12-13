@@ -145,7 +145,7 @@ final class SpanDACLibraryRelationsTests: XCTestCase {
         let reply = #"{"ok":false,"op":"slice.libraryRelations","error":{"kind":"upstream","detail":"SpanDAC couldn't read your library from Apple Music."}}"#
         XCTAssertThrowsError(try read(reply)) { error in
             XCTAssertEqual(error as? SpanDACLibraryOpError,
-                           .failed("SpanDAC couldn't read your library from Apple Music."))
+                           .failed("\(companionName) couldn't read your library from Apple Music."))
         }
     }
 

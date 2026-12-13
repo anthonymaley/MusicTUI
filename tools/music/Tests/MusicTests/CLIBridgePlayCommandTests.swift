@@ -349,8 +349,30 @@ final class CLIBridgePlayCommandTests: XCTestCase {
         ])
         let (error, _) = play(h, artist: "Bach")
         XCTAssertEqual(error as? ExitCode, .failure)
-        XCTAssertEqual(h.io.out, ["\(companionName) refused: That's 140 songs; SpanDAC queues at most 100 at once."])
+        // The installed companion's sentence says "SpanDAC"; a person reads the new name.
+        XCTAssertEqual(h.io.out, ["MusicTUI Companion refused: That's 140 songs; MusicTUI Companion queues at most 100 at once."])
         XCTAssertEqual(h.wire.sent("slice.queue").count, 1, "a refused mutation is never re-sent")
+    }
+
+    /// The same old-build refusal under --json: the one document has exactly `ok` and
+    /// `error`, and the sentence names the new app (Anthony, 2026-12-13).
+    func testAnOldBuildsSentenceIsRenamedInTheJSONErrorToo() {
+        let tooLarge = #"{"ok":false,"error":{"kind":"too_large","detail":"That's 140 songs; SpanDAC queues at most 100 at once."}}"#
+        let h = H(.source, [
+            "slice.status": [ready],
+            "slice.libraryArtists": [R.page(op: "slice.libraryArtists", kind: "artist", [("r1", "Bach", "", "")])],
+            "slice.libraryArtistSongs": [R.list(op: "slice.libraryArtistSongs", (1...140).map { ("s\($0)", "S\($0)", "Bach") })],
+            "slice.queue": [tooLarge],
+        ])
+        let (error, _) = play(h, artist: "Bach", json: true)
+        XCTAssertEqual(error as? ExitCode, .failure)
+        XCTAssertEqual(h.io.out.count, 1)
+        let doc = cliJSON(h.io.out.first)
+        XCTAssertEqual(Set(doc?.keys.map { $0 } ?? []), ["ok", "error"])
+        XCTAssertEqual(doc?["ok"] as? Bool, false)
+        XCTAssertEqual(doc?["error"] as? String,
+                       "MusicTUI Companion refused: That's 140 songs; MusicTUI Companion queues at most 100 at once.")
+        XCTAssertFalse((doc?["error"] as? String ?? "").contains("SpanDAC"))
     }
 
     // MARK: - Warming and observation

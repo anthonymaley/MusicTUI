@@ -114,7 +114,7 @@ final class PlaylistsScene: Scene {
     /// selectable, and names no playlist — nothing honest can supply a count
     /// or a name list in Bridge mode (no AppleScript read, and
     /// `playlist-meta.json` is Music.app's own stale, name-keyed data).
-    static let bridgeMissingNote = "Some of your playlists aren't in \(companionName)'s library."
+    static let bridgeMissingNote = "Some of your playlists aren't in \(companionShortName)'s library."
     /// The MusicTUI rail's failed names read, on the rail itself.
     static let musicAppReadFailedText = "Couldn't read your playlists - press r to retry"
 
@@ -2313,9 +2313,9 @@ final class PlaylistsScene: Scene {
         // today (`listY = bodyTop + 2` there too).
         out += ANSICode.moveTo(row: bodyTop + 1, col: z.railX)
         let header = bridgeDone
-            ? "Playlists \u{2014} \(companionName) library (\(groupedCount(bridgePlaylistHeaderCount(shown: bridgePlaylistRows.count, wireTotal: bridgeTotal))))"
-            : "Playlists \u{2014} \(companionName) library"
-        out += "\(ANSICode.dim)\(header)\(ANSICode.reset)"
+            ? "Playlists \u{2014} \(companionShortName) library (\(groupedCount(bridgePlaylistHeaderCount(shown: bridgePlaylistRows.count, wireTotal: bridgeTotal))))"
+            : "Playlists \u{2014} \(companionShortName) library"
+        out += "\(ANSICode.dim)\(truncText(header, to: z.railWidth))\(ANSICode.reset)"
 
         let listY = bodyTop + 2
         let bodyHeight = bodyBottom - bodyTop + 1

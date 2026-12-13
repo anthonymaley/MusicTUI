@@ -592,6 +592,19 @@ final class DataOutputRoutingTests: XCTestCase {
             (.notRunning, "MusicTUI Companion is not running; MusicTUI is still using its own music data."),
             (.unavailable("MusicTUI Companion needs Apple Music access"),
              "MusicTUI Companion needs Apple Music access; MusicTUI is still using its own music data."),
+            // A reason with its own ";" ends as a sentence; the rest is a sentence of its own.
+            (.unavailable("MusicTUI Companion is busy; try again in a moment."),
+             "MusicTUI Companion is busy; try again in a moment. MusicTUI is still using its own music data."),
+            (.unavailable("MusicTUI Companion is installed but not licensed - using the MusicTUI output instead. Buy a licence in the app."),
+             "MusicTUI Companion is installed but not licensed - using the MusicTUI output instead. Buy a licence in the app. MusicTUI is still using its own music data."),
+            // A bare fragment from the wire is framed so the message says which app.
+            (.unavailable("plug in your DAC"),
+             "MusicTUI Companion on this Mac: plug in your DAC; MusicTUI is still using its own music data."),
+            (.unavailable("Apple Music access is restricted on this Mac"),
+             "MusicTUI Companion on this Mac: Apple Music access is restricted on this Mac; MusicTUI is still using its own music data."),
+            // An installed build that predates the rename says SpanDAC; a person reads the new name.
+            (.unavailable("SpanDAC needs Apple Music access"),
+             "MusicTUI Companion needs Apple Music access; MusicTUI is still using its own music data."),
         ]
         for (readiness, expected) in cases {
             let rig = Rig(output: .musicApp, accepted: false)
@@ -604,6 +617,40 @@ final class DataOutputRoutingTests: XCTestCase {
             XCTAssertNil(rig.bytes(rig.dataPath), "nothing was written")
             XCTAssertEqual(c.dataEpoch, 0)
             XCTAssertEqual(c.selection, col1)
+        }
+    }
+
+    /// The two names are pinned by value: every other test builds its text from them.
+    func testTheCompanionNamesArePinned() {
+        XCTAssertEqual(companionName, "MusicTUI Companion")
+        XCTAssertEqual(companionShortName, "Companion")
+    }
+
+    /// An installed build's "SpanDAC" is shown as the new name; only the whole word.
+    func testPresentCompanionDetailRenamesTheWholeWordOnly() {
+        XCTAssertEqual(presentCompanionDetail("SpanDAC is asleep; SpanDAC's queue is full."),
+                       "MusicTUI Companion is asleep; MusicTUI Companion's queue is full.")
+        XCTAssertEqual(presentCompanionDetail("a SpanDACLink and spandac stay"), "a SpanDACLink and spandac stay")
+        XCTAssertEqual(presentCompanionDetail("nothing to change"), "nothing to change")
+    }
+
+    func testSwitchingToTheMacCompanionWhenItIsNotReadySaysWhichAppAndWhatStaysInUse() {
+        let cases: [(SourceReadiness, String)] = [
+            (.checking, "MusicTUI Companion on this Mac is checking…; still using MusicTUI"),
+            (.notRunning, "MusicTUI Companion is not running; still using MusicTUI"),
+            (.unavailable("MusicTUI Companion is busy; try again in a moment."),
+             "MusicTUI Companion is busy; try again in a moment. Still using MusicTUI."),
+            (.unavailable("MusicTUI Companion is installed but not licensed - using the MusicTUI output instead. Buy a licence in the app."),
+             "MusicTUI Companion is installed but not licensed - using the MusicTUI output instead. Buy a licence in the app. Still using MusicTUI."),
+            (.unavailable("plug in your DAC"), "MusicTUI Companion on this Mac: plug in your DAC; still using MusicTUI"),
+            (.unavailable("SpanDAC could not read its Apple Music access"),
+             "MusicTUI Companion could not read its Apple Music access; still using MusicTUI"),
+        ]
+        for (readiness, expected) in cases {
+            let c = Rig(output: .musicApp, accepted: true).coordinator()
+            XCTAssertThrowsError(try c.switchMode(to: .source, readiness: { readiness }, pauseOutgoing: { _ in true }, dropQueue: { _ in })) {
+                XCTAssertEqual(self.message($0), expected)
+            }
         }
     }
 
@@ -760,7 +807,7 @@ final class DataOutputRoutingTests: XCTestCase {
         collect { _ = try open.acceptSpanDACData(readiness: { .notRunning }) }
         XCTAssertTrue(sentences.contains("MusicTUI Companion is not running; still using MusicTUI"), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't confirm MusicTUI paused; still using it"), "\(sentences)")
-        XCTAssertTrue(sentences.contains("SpanDAC is asleep. Still using MusicTUI."), "\(sentences)")
+        XCTAssertTrue(sentences.contains("MusicTUI Companion is asleep. Still using MusicTUI."), "\(sentences)")
         XCTAssertTrue(sentences.contains("Couldn't clear MusicTUI's queue; still using it"), "\(sentences)")
         XCTAssertTrue(sentences.contains { $0.hasPrefix("Couldn't save the playback mode; MusicTUI's queue was cleared, still using MusicTUI") },
                       "\(sentences)")

@@ -1154,7 +1154,7 @@ final class SpanDACOutputTabTests: XCTestCase {
         put(s, at: 2)
         XCTAssertEqual(s.footerHint, "\(move)   Enter Play here   \(always)")
         put(s, at: 3)
-        XCTAssertEqual(s.footerHint, "\(move)   Enter Stop using \(companionName)   \(always)")
+        XCTAssertEqual(s.footerHint, "\(move)   Enter Stop using \(companionShortName)   \(always)")
         put(s, at: 4)
         XCTAssertEqual(s.footerHint, "\(move)   Enter Use MusicTUI   \(always)", "volume is refused on a \(companionName) output, so the hint is not offered")
         fake.isPairing = true

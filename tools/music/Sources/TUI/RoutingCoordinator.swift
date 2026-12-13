@@ -881,7 +881,7 @@ final class RoutingCoordinator {
             let ready = readiness()
             // CHOSEN wording, like the switch's own.
             guard ready == .ready else {
-                throw ActionError(message: "\(macCompanionNotReadyClause(ready)); MusicTUI is still using its own music data.")
+                throw ActionError(message: macCompanionNotReadyMessage(ready, then: "MusicTUI is still using its own music data."))
             }
             guard store.accept() else {
                 throw ActionError(message: "Couldn't save the switch to \(companionName); MusicTUI is still using its own music data.")
@@ -1034,10 +1034,10 @@ final class RoutingCoordinator {
         guard outputModeSelectable(target, readiness: ready) else {
             // A SpanDAC on the network's reasons are whole sentences.
             if target.networkSourceID != nil {
-                let why = ready.label.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                let why = presentCompanionDetail(ready.label).trimmingCharacters(in: CharacterSet(charactersIn: "."))
                 throw ActionError(message: "\(why). Still using \(name(outgoing)).")
             }
-            throw ActionError(message: "\(macCompanionNotReadyClause(ready)); still using \(name(outgoing))")
+            throw ActionError(message: macCompanionNotReadyMessage(ready, then: "still using \(name(outgoing))"))
         }
 
         let paused = (try? pauseOutgoing(outgoing)) ?? false
@@ -1428,13 +1428,28 @@ final class RoutingCoordinator {
     }
 }
 
-/// The Mac companion's not-ready reason as a clause. An `unavailable` reason is
-/// already a whole clause naming the app ("MusicTUI Companion is not running"),
-/// so wrapping it in "… on this Mac is …" doubled the name; only the bare states
-/// (checking, ready) need the frame.
+/// The Mac companion's not-ready reason as a clause that says which app it is
+/// about. A reason that already names the app ("MusicTUI Companion is not
+/// running") is used as it stands; a bare fragment from the wire ("plug in your
+/// DAC", "Apple Music access is restricted on this Mac") is framed as
+/// "MusicTUI Companion on this Mac: <fragment>"; the bare states (checking,
+/// ready) get "… on this Mac is …".
 func macCompanionNotReadyClause(_ readiness: SourceReadiness) -> String {
     switch readiness {
-    case .unavailable(let reason): return reason.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    case .unavailable(let raw):
+        let reason = presentCompanionDetail(raw).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return reason.hasPrefix(companionName) ? reason : "\(companionName) on this Mac: \(reason)"
     default: return "\(companionName) on this Mac is \(readiness.label)"
     }
+}
+
+/// The whole refusal sentence: the clause, then what is still in use. A clause
+/// that is already more than one phrase (it holds a ";" or a second sentence)
+/// ends as its own sentence, and the rest follows as a sentence of its own.
+/// `rest` carries its own full stop when it should end with one.
+func macCompanionNotReadyMessage(_ readiness: SourceReadiness, then rest: String) -> String {
+    let clause = macCompanionNotReadyClause(readiness)
+    guard clause.contains(";") || clause.contains(". ") else { return "\(clause); \(rest)" }
+    let sentence = rest.prefix(1).uppercased() + rest.dropFirst()
+    return "\(clause). \(sentence)" + (sentence.hasSuffix(".") ? "" : ".")
 }

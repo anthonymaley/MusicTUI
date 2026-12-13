@@ -122,8 +122,8 @@ final class BridgePlaylistsCoversSceneTests: XCTestCase {
         // Captured from the code before this step (same scene, same wire, same frame):
         // the whole two-zone frame, SHA-256 and byte count. Re-captured 2026-12-12 when
         // the companion app's on-screen name changed from SpanDAC to MusicTUI Companion
-        // (3148 bytes before, 3170 after; only the header names changed).
-        let expected = "125515de1626b01b7529a68433922ded36d7193a1a63054f639f4bb3dbb67007"
+        // (3148 bytes before, 3152 after; only the rail header changed).
+        let expected = "725faca8b300c23542129dc1c09cb52cdd2d080f4b683f5ffabad3886a377935"
         let page = """
         {"ok":true,"op":"slice.libraryPlaylists","generation":3,"total":2,
          "items":[{"id":"pl1","title":"Top 25 Most Played","kind":"playlist"},
@@ -133,7 +133,7 @@ final class BridgePlaylistsCoversSceneTests: XCTestCase {
         let rig = Rig(pages: [page])
         settleRows(rig)
         let out = rig.scene.render(frame: frame, snapshot: idle)
-        XCTAssertEqual(out.utf8.count, 3170)
+        XCTAssertEqual(out.utf8.count, 3152)
         XCTAssertEqual(SHA256.hash(data: Data(out.utf8)).map { String(format: "%02x", $0) }.joined(), expected)
         XCTAssertTrue(rig.spandac.firstRequests.isEmpty)
     }

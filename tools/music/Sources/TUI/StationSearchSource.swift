@@ -131,7 +131,9 @@ enum SourceAppError: Error, Equatable {
 
     /// Deliberately short: it renders inside Radio's one-line message strip
     /// beside a `✗`, not in a log.
-    var message: String {
+    var message: String { presentCompanionDetail(rawMessage) }
+
+    private var rawMessage: String {
         switch self {
         // Op-neutral on purpose: `send` decodes this kind for EVERY op, and only
         // the library read knows it is about a library. A surface with something

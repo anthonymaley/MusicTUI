@@ -360,7 +360,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertEqual(req["start_required"] as? Bool, false,
                        "a whole-playlist `p` must send start_required explicitly as false")
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "A queue holds at most 100 songs in SpanDAC; 101 were requested."
+            status.current()?.text == "A queue holds at most 100 songs in \(companionName); 101 were requested."
         }, "the over-100 sentence never reached the footer verbatim: \(String(describing: status.current()?.text))")
     }
 
@@ -376,13 +376,16 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { s.render(frame: frame, snapshot: idle).contains("Chill") })
         _ = s.handle(.char("p"))
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "That playlist holds one song twice, so SpanDAC can't play it."
+            status.current()?.text == "That playlist holds one song twice, so \(companionName) can't play it."
         })
     }
 
     func testUnsupportedItemAndNotInLibraryOnADrillInShowInThePaneAndPSendsNoQueue() {
-        for (kind, detail) in [("unsupported_item", "1 of 5 items in that playlist aren't songs, and SpanDAC plays only songs."),
-                               ("not_in_library", "1 of 4 tracks in that playlist aren't in your library, so SpanDAC can't play them.")] {
+        // An installed build's sentence says "SpanDAC"; the pane shows the new name.
+        for (kind, detail, shown) in [("unsupported_item", "1 of 5 items in that playlist aren't songs, and SpanDAC plays only songs.",
+                                       "1 of 5 items in that playlist aren't songs, and \(companionName) plays only songs."),
+                                      ("not_in_library", "1 of 4 tracks in that playlist aren't in your library, so SpanDAC can't play them.",
+                                       "1 of 4 tracks in that playlist aren't in your library, so \(companionName) can't play them.")] {
             let failure = """
             {"ok":false,"op":"slice.libraryPlaylistTracks","error":{"kind":"\(kind)","detail":"\(detail)"}}
             """
@@ -394,7 +397,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
             let status = StatusStore(); let actions = ActionRunner(status: status)
             let s = settledScene(wire: wire, status: status, actions: actions)
             _ = s.handle(.enter)
-            XCTAssertTrue(settleScene(s) { s.render(frame: threeZoneFrame, snapshot: idle).contains(detail) },
+            XCTAssertTrue(settleScene(s) { s.render(frame: threeZoneFrame, snapshot: idle).contains(shown) },
                           "kind \(kind) never showed")
             _ = s.handle(.char("p"))
             actions.waitUntilIdle()   // any play it queued has run to its end
@@ -867,7 +870,7 @@ final class BridgePlaylistsPlaySceneTests: XCTestCase {
         XCTAssertTrue(settleScene(s) { !wire.sent("slice.queue").isEmpty })
         XCTAssertEqual((wire.sent("slice.queue").first?["library_ids"] as? [String])?.count, 101)
         XCTAssertTrue(settleScene(s) {
-            status.current()?.text == "A queue holds at most 100 songs in SpanDAC; 101 were requested."
+            status.current()?.text == "A queue holds at most 100 songs in \(companionName); 101 were requested."
         }, "got: \(String(describing: status.current()?.text)) — the sentence must be verbatim with no skip notice")
     }
 

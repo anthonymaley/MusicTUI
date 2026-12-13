@@ -596,10 +596,10 @@ final class OutputTabRenderTests: XCTestCase {
         }
         XCTAssertEqual(text(.ready, ssl), "ready  SSL 2+ \u{00B7} 192 kHz")
         XCTAssertEqual(text(.notPaired(pairable: true)), "not paired  Enter to pair")
-        XCTAssertEqual(text(.notPaired(pairable: false)), "not paired  open \(companionName) on it to pair")
+        XCTAssertEqual(text(.notPaired(pairable: false)), "not paired  open \(companionShortName) on it to pair")
         XCTAssertEqual(text(.notPairableNow("busy")), "pairing with another Mac  try again in a moment")
         XCTAssertEqual(text(.notPairableNow("too_many")), "asked this Mac to wait  try again shortly")
-        XCTAssertEqual(text(.notPairableNow("closed")), "not ready to pair  open \(companionName) on it")
+        XCTAssertEqual(text(.notPairableNow("closed")), "not ready to pair  open \(companionShortName) on it")
         XCTAssertEqual(text(.waitingForAllow(deadline: now.addingTimeInterval(112))), "Tap Allow on iPhone.  1:52 left")
         XCTAssertEqual(spandacRowDetail(state: .waitingForAllow(deadline: now), output: nil, device: "iPhone",
                                         isThisMac: false, now: now).secondLine,
@@ -609,7 +609,7 @@ final class OutputTabRenderTests: XCTestCase {
         XCTAssertEqual(text(.notReady("plug in your DAC"), SourceOutputInfo(dac: .notConnected, name: nil, maxRateHz: nil)),
                        "plug in your DAC  no DAC on iPhone's cable")
         XCTAssertEqual(text(.notReady("plug in your DAC"), mac: true), "plug in your DAC  no DAC on this Mac")
-        XCTAssertEqual(text(.unreachable("asleep")), "not seen  open \(companionName) on it")
+        XCTAssertEqual(text(.unreachable("asleep")), "not seen  open \(companionShortName) on it")
         // This Mac's row sits under the full-name header, so it uses the short
         // name and the hint survives at 80 columns (ruling 2026-12-13).
         XCTAssertEqual(text(.unreachable("MusicTUI Companion is not running"), mac: true),

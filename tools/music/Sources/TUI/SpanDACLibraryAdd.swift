@@ -168,7 +168,7 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     private func refusal(_ reply: [String: Any], unknownWhenSaid: Bool) throws -> [String: Any] {
         if reply["ok"] as? Bool == true { return reply }
         let error = reply["error"] as? [String: Any]
-        let detail = error?["detail"] as? String ?? "\(companionName) refused."
+        let detail = presentCompanionDetail(error?["detail"] as? String ?? "\(companionName) refused.")
         if unknownWhenSaid, reply["outcome"] as? String == "unknown" {
             throw SpanDACLibraryOpError.outcomeUnknown(detail)
         }

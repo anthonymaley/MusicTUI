@@ -64,17 +64,17 @@ enum SourceReadiness: Equatable {
         // Running, reachable, and not ready for THIS op yet. The Output tab
         // asks about status, which no snapshot gates, so this should not reach
         // here; if it ever does, it says what it is rather than "not running".
-        case .warming(let why, _): return .unavailable("\(companionName) is preparing: \(why)")
+        case .warming(let why, _): return .unavailable("\(companionName) is preparing: \(presentCompanionDetail(why))")
         // Only a paged read can see this, and the Output tab does not make one;
         // it says what it is rather than being folded into a generic refusal.
-        case .staleGeneration(let why): return .unavailable("\(companionName)'s library changed mid-read: \(why)")
-        case .malformedReply(let what): return .unavailable(what)
+        case .staleGeneration(let why): return .unavailable("\(companionName)'s library changed mid-read: \(presentCompanionDetail(why))")
+        case .malformedReply(let what): return .unavailable(presentCompanionDetail(what))
         case .notAuthorized:     return .unavailable("\(companionName) has no Apple Music access")
-        case .refused(let why):  return .unavailable("\(companionName) refused: \(why)")
+        case .refused(let why):  return .unavailable("\(companionName) refused: \(presentCompanionDetail(why))")
         case .timedOut:          return .unavailable("\(companionName) did not answer in time")
-        case .socketUnavailable(let why): return .unavailable("\(companionName)'s control socket is unusable: \(why)")
+        case .socketUnavailable(let why): return .unavailable("\(companionName)'s control socket is unusable: \(presentCompanionDetail(why))")
         case .unreadable:        return .unavailable("\(companionName) sent a reply this build could not read")
-        case .didNotStart(let s): return .unavailable("\(companionName) did not start playback (\(s))")
+        case .didNotStart(let s): return .unavailable("\(companionName) did not start playback (\(presentCompanionDetail(s)))")
         // Only a library read can see this, and the Output tab does not make
         // one (D6); if it ever does, this is the older-Bridge line rather than
         // a generic refusal.
@@ -85,11 +85,11 @@ enum SourceReadiness: Equatable {
         case .busy:              return .unavailable("\(companionName) is busy; try again in a moment.")
         // Only a play can see this, and the Output tab does not make one; if it
         // ever does, it says the same sentence a failed play does.
-        case .playerDisconnected(let sentence): return .unavailable(sentence)
+        case .playerDisconnected(let sentence): return .unavailable(presentCompanionDetail(sentence))
         case .link(let failure): return .unavailable(failure.sentence)
-        case .unlicensed(let detail): return .unavailable(spanDACNotLicensedLine(detail))
+        case .unlicensed(let detail): return .unavailable(spanDACNotLicensedLine(presentCompanionDetail(detail)))
         // Only the Mac route's prepare can see this; SpanDAC's own sentence.
-        case .routeOutputRefused(let sentence): return .unavailable(sentence)
+        case .routeOutputRefused(let sentence): return .unavailable(presentCompanionDetail(sentence))
         }
     }
 }

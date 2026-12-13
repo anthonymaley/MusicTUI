@@ -332,7 +332,7 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         drain(f.actions)
 
         XCTAssertEqual((f.rig.sent("slice.queue").first?.body["ids"] as? [String])?.count, 101, "the album was cut")
-        XCTAssertEqual(f.status.current()?.text, "\(companionName) refused: " + Self.tooManySentence,
+        XCTAssertEqual(f.status.current()?.text, "\(companionName) refused: A queue holds at most 100 songs in \(companionName); 101 were requested.",
                        "not the sentence an ordinary Discover play of the same album posts")
         assertNoLibraryOrPlay(f)
     }
@@ -346,7 +346,7 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         drain(f.actions)
 
         XCTAssertEqual(f.rig.sent("slice.queue").first?.body["ids"] as? [String], ["r1", "r2", "r1"])
-        XCTAssertEqual(f.status.current()?.text, "\(companionName) refused: " + Self.repeatedSentence,
+        XCTAssertEqual(f.status.current()?.text, "\(companionName) refused: That album holds one song twice, so \(companionName) can't play it.",
                        "not the sentence an ordinary Discover play of the same album posts")
     }
 

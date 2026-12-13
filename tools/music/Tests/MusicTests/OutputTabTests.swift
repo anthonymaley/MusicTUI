@@ -127,9 +127,10 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                        outputs: FakeSpanDACOutputs = FakeSpanDACOutputs(),
                        speakers: [[String: Any]] = [], status: StatusStore = StatusStore(),
                        dataClients: BuildCounter = BuildCounter(), clock: Clock? = nil,
-                       macSocketExists: @escaping () -> Bool = { false }) -> SpeakersScene {
+                       macSocketExists: @escaping () -> Bool = { false },
+                       macName: String = "Studio Mac") -> SpeakersScene {
         let s = makeOutputTabScene(dir: dir, mode: mode, spandac: outputs, speakers: speakers, status: status,
-                                   macReply: { try answer.reply() },
+                                   macReply: { try answer.reply() }, macName: macName,
                                    clock: clock.map { c in { c.now() } } ?? Date.init,
                                    data: data, starter: starter, dataClients: dataClients,
                                    macSocketExists: macSocketExists)
@@ -340,7 +341,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
         XCTAssertEqual(data().1, .declined)
         XCTAssertEqual(s.routingForTest.dataEpoch, 0, "Not now switches nothing")
 
-        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("ready  Enter to switch MusicTUI to \(companionName)") },
+        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("ready  Enter to switch to \(companionShortName)") },
                       lines(s).joined(separator: "\n"))
         put(s, on: .spandacMac)
         XCTAssertTrue(s.footerHint.contains("Enter Switch to \(companionShortName)"), s.footerHint)
@@ -462,7 +463,7 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
     func testNeedsAccessEnterBringsSpanDACForward() {
         let starter = FakeMacStarter(installed: true)
         let s = scene(data: .none, answer: MacAnswer(notAuthorized), starter: starter)
-        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("needs Apple Music access  Enter to open \(companionName)") },
+        XCTAssertTrue(lines(s).contains { $0.contains("Studio Mac") && $0.contains("needs Apple Music access  Enter to open it") },
                       lines(s).joined(separator: "\n"))
         XCTAssertFalse(s.isShowingSwitchScreen)
         put(s, on: .spandacMac)
@@ -501,6 +502,52 @@ final class SpanDACSwitchOutputTabTests: XCTestCase {
                 }
             }
         }
+    }
+
+    // MARK: The rows under the MUSICTUI COMPANION header at 80 columns
+
+    /// Every row's full text must be on screen at 80 columns with an 18-character
+    /// device name (ruling 2026-12-13: one-liners under the header say "Companion").
+    func testTheCompanionRowsShowTheirWholeTextAt80ColumnsWithAnEighteenCharacterName() {
+        let mac = "Anthony's Mac Mini"   // 18 characters
+        XCTAssertEqual(mac.count, 18)
+        func screen(_ s: SpeakersScene) -> [String] { lines(s, width: 80) }
+
+        // This Mac, before the switch: ready.
+        let readyScene = scene(data: .declined, answer: MacAnswer(ready), macName: mac)
+        XCTAssertTrue(screen(readyScene).contains { $0.contains(mac) && $0.contains("ready  Enter to switch to Companion") },
+                      screen(readyScene).joined(separator: "\n"))
+
+        // The devices on the network, after the switch.
+        let devices = ["Anthony's iPad Pro": SpanDACRowState.notPaired(pairable: false),
+                       "Anthony's iPhone15": .notPairableNow("closed"),
+                       "Anthony's iPad Air": .unreachable("asleep")]
+        let expected = ["Anthony's iPad Pro": "not paired  open Companion on it to pair",
+                        "Anthony's iPhone15": "not ready to pair  open Companion on it",
+                        "Anthony's iPad Air": "not seen  open Companion on it"]
+        let outputs = FakeSpanDACOutputs([
+            spandacRow("A1B2C3D4-0000-4000-8000-00000000B001", "Anthony's iPad Pro", devices["Anthony's iPad Pro"]!, paired: false),
+            spandacRow("A1B2C3D4-0000-4000-8000-00000000B002", "Anthony's iPhone15", devices["Anthony's iPhone15"]!, paired: false),
+            spandacRow("A1B2C3D4-0000-4000-8000-00000000B003", "Anthony's iPad Air", devices["Anthony's iPad Air"]!)])
+        let s = scene(data: .accepted, answer: MacAnswer(ready), outputs: outputs, macName: mac)
+        for (name, text) in expected {
+            XCTAssertTrue(screen(s).contains { $0.contains(name) && $0.contains(text) },
+                          "\(name): \(text)\n\(screen(s).joined(separator: "\n"))")
+        }
+
+        // The footer hint on "Stop using", at its full length.
+        put(s, on: .stopUsingSpanDAC)
+        XCTAssertEqual(s.footerHint, "\u{2191}\u{2193} Move   Enter Stop using Companion   e EQ")
+    }
+
+    /// KNOWN TO FAIL (reported 2026-12-13): with an 18-character Mac name the 80-column row
+    /// is cut to "needs Apple Music access  Enter to open Compan…". The wording is not mine to shorten.
+    func testTheNeedsAccessRowShowsItsWholeTextAt80ColumnsWithAnEighteenCharacterName() {
+        let mac = "Anthony's Mac Mini"
+        let s = scene(data: .declined, answer: MacAnswer(notAuthorized), macName: mac)
+        let shown = lines(s, width: 80)
+        XCTAssertTrue(shown.contains { $0.contains(mac) && $0.contains("needs Apple Music access  Enter to open it") },
+                      shown.joined(separator: "\n"))
     }
 
     // MARK: Stop using SpanDAC for music data

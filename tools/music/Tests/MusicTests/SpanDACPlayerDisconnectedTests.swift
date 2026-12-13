@@ -177,7 +177,8 @@ final class SpanDACPlayerDisconnectedTests: XCTestCase {
         XCTAssertEqual(state, .notReady(sentence))
         let detail = spandacRowDetail(state: state, output: s.output, device: "This Mac",
                                       isThisMac: true, now: Date())
-        XCTAssertEqual(detail.text, sentence)
+        // The row sits under the full-name header, so its first word is the short name.
+        XCTAssertEqual(detail.text, "\(companionShortName) lost its connection to Apple Music's player. Relaunch \(companionName) to play again.")
         XCTAssertEqual(detail.tone, .warning)
     }
 

@@ -1244,7 +1244,7 @@ final class PlaySyncEngineTests: XCTestCase {
         XCTAssertEqual(h.entry(1)?.state, .done, "apply continues after a failed fetch")
 
         h.feed.errors[2] = .malformedReply("SpanDAC's play record page is missing plays")
-        XCTAssertEqual(h.pass().fetch, .failed("SpanDAC's play record page is missing plays"))
+        XCTAssertEqual(h.pass().fetch, .failed("\(companionName)'s play record page is missing plays"))
         XCTAssertEqual(h.pass(inspector: nil).fetch, .ok(newPlays: 0))
         XCTAssertEqual(h.engine(useFeed: false).pass(.explicit).fetch, .skipped)
     }

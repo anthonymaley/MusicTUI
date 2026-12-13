@@ -242,7 +242,7 @@ func notPairableNowText(_ reason: String) -> String {
     switch reason {
     case "busy": return "pairing with another Mac  try again in a moment"
     case "too_many": return "asked this Mac to wait  try again shortly"
-    case "closed": return "not ready to pair  open \(companionName) on it"
+    case "closed": return "not ready to pair  open \(companionShortName) on it"
     default: return reason
     }
 }
@@ -251,6 +251,12 @@ func notPairableNowText(_ reason: String) -> String {
 func minutesSecondsLeft(until deadline: Date, now: Date) -> String {
     let seconds = max(0, Int((deadline.timeIntervalSince(now)).rounded(.up)))
     return String(format: "%d:%02d", seconds / 60, seconds % 60)
+}
+
+/// A row reason that opens with the app's full name says the short one: the row sits
+/// under the MUSICTUI COMPANION header and has to fit at 80 columns (ruling 2026-12-13).
+func rowReason(_ why: String) -> String {
+    why.hasPrefix(companionName + " ") ? companionShortName + why.dropFirst(companionName.count) : why
 }
 
 /// Every word a SpanDAC row shows, by state. `device` is the row's name;
@@ -272,7 +278,7 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
         return SpanDACRowDetail(text: dac.isEmpty ? "ready" : "ready  \(dac)", tone: .ready)
     case .notPaired(let pairable):
         return SpanDACRowDetail(text: pairable ? "not paired  Enter to pair"
-                                               : "not paired  open \(companionName) on it to pair",
+                                               : "not paired  open \(companionShortName) on it to pair",
                                 tone: .neutral)
     case .notPairableNow(let reason):
         return SpanDACRowDetail(text: notPairableNowText(reason), tone: .warning)
@@ -292,14 +298,12 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
                                                     : "plug in your DAC  no DAC on \(device)'s cable",
                                     tone: .warning)
         }
-        return SpanDACRowDetail(text: why, tone: .warning)
+        return SpanDACRowDetail(text: rowReason(why), tone: .warning)
     case .unreachable(let why):
         // The row sits under the MUSICTUI COMPANION header, so a reason that
         // opens with the full name uses the short one (ruling 2026-12-13) and
         // the hint still fits at 80 columns.
-        let rowWhy = why.hasPrefix(companionName + " ")
-            ? companionShortName + why.dropFirst(companionName.count) : why
-        return SpanDACRowDetail(text: isThisMac ? "\(rowWhy)  open it on this Mac" : "not seen  open \(companionName) on it",
+        return SpanDACRowDetail(text: isThisMac ? "\(rowReason(why))  open it on this Mac" : "not seen  open \(companionShortName) on it",
                                 tone: .warning)
     case .localNetworkBlocked:
         return SpanDACRowDetail(text: SpanDACLinkFailure.localNetworkDenied.note, tone: .warning)
@@ -398,7 +402,7 @@ final class SpeakersScene: Scene {
             }
             return "\(move)   Enter Play here   \(always)"
         case .stopUsingSpanDAC?:
-            return "\(move)   Enter Stop using \(companionName)   \(always)"
+            return "\(move)   Enter Stop using \(companionShortName)   \(always)"
         case .spandac?:
             let forget = currentSpanDACRow?.paired == true ? "   f Forget" : ""
             return "\(move)   Enter Play here\(forget)   \(always)"
@@ -1234,9 +1238,9 @@ final class SpeakersScene: Scene {
                 // The refusal carries the status it left behind: publish that,
                 // not the one read before the operation.
                 if let after = refusal.status { fresh = after }
-                problem = (refusal.detail?.isEmpty ?? true) ? Self.notTheMacsSoundOutput : refusal.detail
+                problem = (refusal.detail?.isEmpty ?? true) ? Self.notTheMacsSoundOutput : refusal.detail.map(presentCompanionDetail)
             } catch SourceAppError.refused(let detail) {
-                problem = (detail.isEmpty || detail == "no detail") ? Self.notTheMacsSoundOutput : detail
+                problem = (detail.isEmpty || detail == "no detail") ? Self.notTheMacsSoundOutput : presentCompanionDetail(detail)
             } catch {
                 problem = Self.notTheMacsSoundOutput
             }

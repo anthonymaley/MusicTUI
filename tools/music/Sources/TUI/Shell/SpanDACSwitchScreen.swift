@@ -143,9 +143,9 @@ func macDataRowDetail(_ state: MacDataRowState) -> SpanDACRowDetail {
     switch state {
     case .checking: return SpanDACRowDetail(text: "checking\u{2026}", tone: .neutral)
     case .notInstalled: return SpanDACRowDetail(text: MacSpanDACStartOutcome.notInstalled.sentence, tone: .warning)
-    case .ready: return SpanDACRowDetail(text: "ready  Enter to switch MusicTUI to \(companionName)", tone: .ready)
+    case .ready: return SpanDACRowDetail(text: "ready  Enter to switch to \(companionShortName)", tone: .ready)
     case .notRunning: return SpanDACRowDetail(text: "not running  Enter to start it", tone: .warning)
-    case .needsAccess: return SpanDACRowDetail(text: "needs Apple Music access  Enter to open \(companionName)", tone: .warning)
+    case .needsAccess: return SpanDACRowDetail(text: "needs Apple Music access  Enter to open it", tone: .warning)
     case .starting: return SpanDACRowDetail(text: startingSpanDAC, tone: .active)
     case .startFailed(let why): return SpanDACRowDetail(text: why, tone: .warning)
     case .other(let why): return SpanDACRowDetail(text: why, tone: .warning)
