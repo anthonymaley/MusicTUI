@@ -570,6 +570,8 @@ func runShell() {
     // but idle iterations skip the full-screen truecolor repaint.
     var renderGate = ShellRenderGate()
     var needsRender = true
+    var helpOverlay = HelpOverlayState()
+    var helpMaxScroll = 0
     // What SpanDAC last said about serving, as this loop saw it, so a flip
     // into not serving is told once (`licenceNotice`).
     var lastServing: Bool? = nil
@@ -629,19 +631,34 @@ func runShell() {
             needsRender = false
             var out = renderShellChrome(frame: frame)
             out += renderTabStrip(active: router.active, tabs: tabs, frame: frame)
-            out += scene.render(frame: frame, snapshot: snap)
-            // No persistent now-playing bar — playback (incl. live progress) lives on
-            // the Now tab. Just the footer hint line at the bottom.
-            // Footer = tab nav + the active scene's own keys + the always-on playback
-            // globals (so shuffle/skip/volume are discoverable from any tab).
-            out += ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
-            if let t = toast {
-                // The toast borrows the footer line until it expires.
-                let color = t.isError ? ANSICode.red : ANSICode.amber
-                out += "\(color)\(truncFooterText(t.text, to: max(1, frame.width - 4)))\(ANSICode.reset)"
+            let footerW = max(1, frame.width - 4)
+            if helpOverlay.isOpen {
+                let rendered = renderHelpOverlay(frame: frame, scene: router.active,
+                                                 mode: routing.effectiveOutput,
+                                                 scrollOffset: helpOverlay.scrollOffset)
+                helpMaxScroll = rendered.maxScroll
+                if helpOverlay.scrollOffset > helpMaxScroll { helpOverlay.scrollOffset = helpMaxScroll }
+                out += rendered.ansi
+                out += ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
+                out += renderHelpFooterANSI(toast: toast, canScroll: helpMaxScroll > 0, maxWidth: footerW)
             } else {
-                let globals = shellFooterGlobals(for: routing)
-                out += "\(ANSICode.dim)1-\(tabs.count) Tabs   \(scene.footerHint)   \(globals)  q Quit\(ANSICode.reset)"
+                out += scene.render(frame: frame, snapshot: snap)
+                // No persistent now-playing bar — playback (incl. live progress) lives on
+                // the Now tab. Just the footer hint line at the bottom.
+                // Footer = tab nav + the active scene's own keys + the always-on playback
+                // globals (so shuffle/skip/volume are discoverable from any tab).
+                out += ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
+                if let t = toast {
+                    // The toast borrows the footer line until it expires.
+                    let color = t.isError ? ANSICode.red : ANSICode.amber
+                    out += "\(color)\(truncFooterText(t.text, to: footerW))\(ANSICode.reset)"
+                } else {
+                    let globals = shellFooterGlobals(for: routing)
+                    let footer = buildShellFooter(tabCount: tabs.count, sceneHint: scene.footerHint,
+                                                  globals: globals, sceneCapturing: scene.capturesAllInput,
+                                                  maxWidth: footerW)
+                    out += "\(ANSICode.dim)\(footer)\(ANSICode.reset)"
+                }
             }
             // Synchronized output (terminals that don't support it ignore the
             // escapes): the clear-then-paint inside one frame can't tear.
@@ -651,7 +668,22 @@ func runShell() {
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
         guard let key = KeyPress.read(timeout: 0.1) else { continue }
-        needsRender = true
+
+        // Route `?` open, modal scroll/dismiss, and Ctrl-C through one pure step.
+        switch stepHelpOverlay(&helpOverlay, key: key, sceneCapturing: scene.capturesAllInput,
+                               maxScroll: helpMaxScroll, pageStep: max(1, frame.bodyHeight - 3)) {
+        case .quit:
+            return
+        case .opened, .dismissed:
+            invalidateArtOnSwitch()
+            needsRender = true
+            continue
+        case .handled(let redraw):
+            if redraw { needsRender = true }
+            continue
+        case .passthrough:
+            needsRender = true
+        }
 
         // First decision, before anything else sees the key: typed Ctrl-C
         // quits from every scene through the same `return` as `q`, so the
@@ -719,6 +751,8 @@ func runShell() {
                 }
             case .switchScene(let n):
                 if n >= 1 && n <= tabs.count { switchOrExplain(tabs[n - 1].id) }
+            case .help:
+                break // handled ahead of globals by stepHelpOverlay
             case .quit:       return
             }
             continue

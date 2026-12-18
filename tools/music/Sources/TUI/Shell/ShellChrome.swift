@@ -5,10 +5,12 @@ import Foundation
 /// hidden in the Bare tier.
 func renderShellChrome(frame: ShellFrame) -> String {
     var out = ANSICode.cursorHome
-    out += ANSICode.moveTo(row: frame.labelY, col: 3) + ANSICode.clearLine
-    out += "\(ANSICode.dim)music\(ANSICode.reset)"
-    out += ANSICode.moveTo(row: frame.ruleY, col: 3) + ANSICode.clearLine
-    out += "\(ANSICode.dim)\(String(repeating: "\u{2500}", count: min(40, frame.width - 4)))\(ANSICode.reset)"
+    let col = frame.width >= 3 ? 3 : 1
+    let usableW = max(0, frame.width - (col - 1))
+    out += ANSICode.moveTo(row: frame.labelY, col: col) + ANSICode.clearLine
+    out += "\(ANSICode.dim)\(clipHelpText("music", to: usableW))\(ANSICode.reset)"
+    out += ANSICode.moveTo(row: frame.ruleY, col: col) + ANSICode.clearLine
+    out += "\(ANSICode.dim)\(String(repeating: "\u{2500}", count: max(0, min(40, frame.width - 4))))\(ANSICode.reset)"
     return out
 }
 
