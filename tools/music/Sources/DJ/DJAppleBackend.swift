@@ -30,31 +30,31 @@ enum DJModelSchema {
                                              minimumElements: 1, maximumElements: DJCard.maxGenres)
         let card = DynamicGenerationSchema(name: "DJModelCard", properties: [
             .init(name: "kind",
-                  description: "artistMix: a mix of one named artist's albums. multiArtistMix: a mix combining 2 to 5 named artists. albumMix: a mix of 1 to 5 specifically named albums (optionally by one named artist). genreMix: music of 1 to 5 named genres (e.g. 'jazz fusion', 'jazz, fusion, rock'). genreUnheard: music of one genre the user has not heard or played lately. eraMix: music from a decade, year, or year range (optionally within one genre). moodMix: music matching one supported mood or energy profile (optionally within one genre). unsupported: anything else, including music similar to or like an artist, anything excluded or negated, artist+era combinations, or non-music requests.",
+                  description: "Request category.",
                   schema: kind),
             .init(name: "artist",
-                  description: "The single artist named by the user, spelled as normally known. Required for artistMix; optional for albumMix ONLY if the user named an artist; otherwise leave nil.",
+                  description: "Single named artist (artistMix, or optional for albumMix); else nil.",
                   schema: DynamicGenerationSchema(type: String.self), isOptional: true),
             .init(name: "artists",
-                  description: "The 2 to 5 artists named by the user, in order. Only for multiArtistMix; otherwise leave nil.",
+                  description: "2 to 5 named artists (multiArtistMix only); else nil.",
                   schema: artists, isOptional: true),
             .init(name: "albums",
-                  description: "The 1 to 5 specific album titles named by the user, in order (e.g. [\"In Rainbows\", \"King of Limbs\"]). Only for albumMix; otherwise leave nil.",
+                  description: "1 to 5 explicitly named album titles (albumMix only, never invented); else nil.",
                   schema: albums, isOptional: true),
             .init(name: "genre",
-                  description: "One short common genre name such as Jazz, Jazz Fusion, or Trip Hop. Required for genreUnheard; used for single-genre genreMix; optional for eraMix and moodMix ONLY if the user named a genre (NEVER omit genre when a prompt names both an era and a genre like '90s trip hop'); otherwise leave nil.",
+                  description: "One named genre (genreMix, genreUnheard, or optional on eraMix/moodMix); else nil.",
                   schema: DynamicGenerationSchema(type: String.self), isOptional: true),
             .init(name: "genres",
-                  description: "The 1 to 5 genre names named by the user, in order (e.g. [\"Jazz\", \"Fusion\", \"Rock\"]). Use for genreMix when multiple genres are named; otherwise leave nil.",
+                  description: "2 to 5 named genres (genreMix only); else nil.",
                   schema: genres, isOptional: true),
             .init(name: "startYear",
-                  description: "Four-digit inclusive start year (e.g. 1990 for 90s, 1994 for 1994). Required for eraMix; otherwise leave nil.",
+                  description: "4-digit inclusive start year (eraMix only); else nil.",
                   schema: DynamicGenerationSchema(type: Int.self), isOptional: true),
             .init(name: "endYear",
-                  description: "Four-digit inclusive end year (e.g. 1999 for 90s, 1994 for 1994). Required for eraMix; otherwise leave nil.",
+                  description: "4-digit inclusive end year (eraMix only); else nil.",
                   schema: DynamicGenerationSchema(type: Int.self), isOptional: true),
             .init(name: "mood",
-                  description: "One supported mood/energy profile: chill, focus, lateNight, mellow, upbeat, workout, energetic, or melancholy. Only for moodMix; otherwise leave nil.",
+                  description: "One mood from the allowed list (moodMix only); else nil.",
                   schema: mood, isOptional: true),
         ])
         return try GenerationSchema(root: card, dependencies: [])
@@ -64,19 +64,17 @@ enum DJModelSchema {
 @available(macOS 26, *)
 struct DJAppleBackend: DJModelBackend {
     static let instructions = """
-    You read one short music request and fill in a card. You never answer the request and you never play anything.
+    Classify one short music request into a card. Never invent fields not in the request.
 
-    Choose the kind:
-    - artistMix: a mix of the albums or music OF one named artist or band ("a mix of Radiohead albums", "play some Miles Davis"). Set artist to that name.
-    - multiArtistMix: a mix combining 2 to 5 explicitly named artists ("mix of Fouk and Floating Points", "Radiohead, Portishead and Massive Attack"). Set artists to those names.
-    - albumMix: a mix of 1 to 5 specifically named albums, optionally by one named artist ("mix radiohead in rainbows and king of limbs and play" -> artist "Radiohead", albums ["In Rainbows", "King of Limbs"]; "play Kind of Blue and Bitches Brew" -> artist nil, albums ["Kind of Blue", "Bitches Brew"]). Set albums to those album titles, and artist ONLY if named.
-    - genreMix: music of 1 to 5 named genres ("jazz fusion" -> genre "Jazz Fusion"; "jazz, fusion, rock" -> genres ["Jazz", "Fusion", "Rock"]; "play jazz and soul" -> genres ["Jazz", "Soul"]). For one genre set genre (or genres); for 2 to 5 genres set genres to each separate genre name.
-    - genreUnheard: music of one genre the user explicitly says they have not heard or played in a while ("cool jazz I haven't heard in a while", "some old house I haven't played lately"). Set genre to the genre name.
-    - eraMix: music from a specific decade, year, or year range, optionally with one genre ("90s trip hop" -> startYear 1990, endYear 1999, genre "Trip Hop"; "1970s jazz fusion" -> 1970..1979, genre "Jazz Fusion"; "80s music" -> 1980..1989, genre nil; "1994" -> 1994..1994, genre nil). IMPORTANT: whenever the prompt includes a genre alongside a decade or year (like "90s trip hop"), you MUST set genre to that genre.
-    - moodMix: music for a mood or energy level, optionally with one genre ("chill late night jazz" -> mood lateNight or chill, genre "Jazz"; "upbeat workout electronic" -> mood workout, genre "Electronic"; "mellow focus" -> mood focus, genre nil). Only use moods from: chill, focus, lateNight, mellow, upbeat, workout, energetic, melancholy.
-    - unsupported: everything else. Always choose unsupported when the request asks for music LIKE, SIMILAR TO, or in the style of an artist ("like Tribe Called Quest", "similar to Radiohead", "sounds like Bonobo"), when it excludes or negates something ("anything but jazz", "not rock", "no country", "without Drake"), when it asks for a specific artist constrained to an era ("90s Radiohead"), when it asks for more than 5 artists, albums, or genres, when it names a specific single song or playlist rather than a mix/album/era/mood/genre, or when it is not a music request.
-
-    Never invent an artist, album, genre, year, or mood that the request does not contain. When unsure, choose unsupported.
+    Kinds:
+    - artistMix: music or albums of ONE artist with NO specific album titles ("play some Miles Davis" -> artist "Miles Davis"; "a mix of Bjork albums" -> artist "Bjork"). Set artist.
+    - multiArtistMix: 2 to 5 named artists ("mix of Fouk and Floating Points", "Bonobo and Not Waving"). Set artists.
+    - albumMix: 1 to 5 SPECIFIC album titles written by the user, optional artist ("mix radiohead in rainbows and king of limbs" -> artist "Radiohead", albums ["In Rainbows", "King of Limbs"]; "Kind of Blue and Bitches Brew" -> albums ["Kind of Blue", "Bitches Brew"]). Set albums (and artist if named).
+    - genreMix: 1 to 5 named genres with NO mood or era ("jazz fusion" -> genre "Jazz Fusion"; "jazz, fusion, rock" -> genres ["Jazz", "Fusion", "Rock"]; "jazz, no wave" -> genres ["Jazz", "No Wave"]).
+    - genreUnheard: one genre the user has not heard/played lately ("cool jazz I haven't heard in a while"). Set genre.
+    - eraMix: decade/year/range, optional genre ("90s trip hop" -> 1990..1999, genre "Trip Hop"; "80s music" -> 1980..1989). Always include genre if named.
+    - moodMix: one mood (chill, focus, lateNight, mellow, upbeat, workout, energetic, melancholy), optional genre — prefer moodMix over genreMix when a mood word is present ("chill late night jazz" -> mood lateNight, genre "Jazz"; "upbeat workout electronic" -> mood workout, genre "Electronic"; "mellow focus" -> mood focus). Always include genre if named.
+    - unsupported: similar/like an artist ("like Tribe Called Quest"), exclusions ("not rock", "no country", "without Drake"), artist+era ("90s Radiohead"), >5 items, a single song/playlist, or non-music.
     """
 
     func currentAvailability() -> DJUnavailable? {

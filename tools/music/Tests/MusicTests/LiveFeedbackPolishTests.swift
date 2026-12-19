@@ -1893,4 +1893,161 @@ final class LiveFeedbackPolishTests: XCTestCase {
                        DJCard(kind: .genreMix, genres: ["Jazz", "Fusion", "Rock"]))
     }
     #endif
+
+    func testAlbumHallucinationGuardAndMoodResidualGenreRecovery() async {
+        // 1. Hallucinated albums not present in the user's prompt fail closed as .unsupported.
+        let halluReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: "Radiohead", albums: ["In Rainbows", "Kid A"])))
+        let rHallu = await halluReader.read("a mix of Radiohead albums")
+        XCTAssertEqual(rHallu, .card(.unsupported))
+
+        // I2: Self-titled artist-name echo on generic artist-albums prompts fails closed
+        // (both with `artist` populated and with `artist == nil`).
+        let selfTitledEchoWithArtist = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: "Metallica", albums: ["Metallica"])))
+        let rSelfEcho1 = await selfTitledEchoWithArtist.read("a mix of Metallica albums")
+        XCTAssertEqual(rSelfEcho1, .card(.unsupported))
+
+        let selfTitledEchoNoArtist = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: nil, albums: ["Radiohead"])))
+        let rSelfEcho2 = await selfTitledEchoNoArtist.read("a mix of Radiohead albums")
+        XCTAssertEqual(rSelfEcho2, .card(.unsupported))
+
+        // Round 2 I3: Reversed artist-less self-titled phrasing ("play albums by Metallica",
+        // "a mix of albums from Metallica") also fails closed.
+        let metallicaNoArtist = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: nil, albums: ["Metallica"])))
+        let rSelfRev1 = await metallicaNoArtist.read("play albums by Metallica")
+        XCTAssertEqual(rSelfRev1, .card(.unsupported))
+        let rSelfRev2 = await metallicaNoArtist.read("a mix of albums from Metallica")
+        XCTAssertEqual(rSelfRev2, .card(.unsupported))
+
+        // I2: Explicit self-titled or repeated-title album requests still pass!
+        let rExplicitSelfTitled = await selfTitledEchoWithArtist.read("play Metallica's self-titled album")
+        XCTAssertEqual(rExplicitSelfTitled, .card(DJCard(kind: .albumMix, artist: "Metallica", albums: ["Metallica"])))
+        let rRepeatedSelfTitled = await selfTitledEchoWithArtist.read("play Metallica Metallica")
+        XCTAssertEqual(rRepeatedSelfTitled, .card(DJCard(kind: .albumMix, artist: "Metallica", albums: ["Metallica"])))
+
+        // Hallucinated edition qualifier not in prompt fails closed.
+        let halluEditionReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: "Radiohead", albums: ["In Rainbows (Deluxe Edition)"])))
+        let rHalluEd = await halluEditionReader.read("play In Rainbows")
+        XCTAssertEqual(rHalluEd, .card(.unsupported))
+
+        // Grounded albums pass, including leading "The "/"A " (O1), diacritics, apostrophes, "&"/"and", and "( )".
+        let groundedReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: "Radiohead", albums: ["In Rainbows", "The King of Limbs"])))
+        let rGrounded = await groundedReader.read("mix radiohead in rainbows and king of limbs and play")
+        XCTAssertEqual(rGrounded, .card(DJCard(kind: .albumMix, artist: "Radiohead",
+                                               albums: ["In Rainbows", "The King of Limbs"])))
+
+        let leadingAReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "albumMix", artist: "Radiohead", albums: ["A Moon Shaped Pool"])))
+        let rLeadingA = await leadingAReader.read("play Radiohead Moon Shaped Pool")
+        XCTAssertEqual(rLeadingA, .card(DJCard(kind: .albumMix, artist: "Radiohead",
+                                               albums: ["A Moon Shaped Pool"])))
+
+        XCTAssertTrue(djAlbumMentionedInPrompt(album: "Ágætis byrjun", prompt: "play Sigur Ros Agaetis Byrjun"))
+        XCTAssertTrue(djAlbumMentionedInPrompt(album: "Don't Smile at Me", prompt: "play dont smile at me"))
+        XCTAssertTrue(djAlbumMentionedInPrompt(album: "Speakerboxxx & The Love Below",
+                                               prompt: "play Speakerboxxx and The Love Below"))
+        XCTAssertTrue(djAlbumMentionedInPrompt(album: "( )", prompt: "play ( )"))
+        XCTAssertFalse(djAlbumMentionedInPrompt(album: "( )", prompt: "play Sigur Ros albums"))
+
+        // 2. Mood residual genre recovery catches dropped genres without touching pure mood/activity prompts.
+        let lateNightReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", mood: "lateNight")))
+        let rMoodJazz = await lateNightReader.read("chill late night jazz")
+        XCTAssertEqual(rMoodJazz, .card(DJCard(kind: .moodMix, genre: "jazz", mood: .lateNight)))
+
+        let upbeatReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", mood: "upbeat")))
+        let rMoodElec = await upbeatReader.read("upbeat workout electronic")
+        XCTAssertEqual(rMoodElec, .card(DJCard(kind: .moodMix, genre: "electronic", mood: .upbeat)))
+
+        // I1 + Round 2 O1: Reader-to-picker consistency for ampersand & slash genres ("R&B", "R&B/Soul", "Drum & Bass")!
+        let rMoodRnB = await lateNightReader.read("late night R&B")
+        XCTAssertEqual(rMoodRnB, .card(DJCard(kind: .moodMix, genre: "R&B", mood: .lateNight)))
+        let rMoodRnBSoul = await lateNightReader.read("late night R&B/Soul")
+        XCTAssertEqual(rMoodRnBSoul, .card(DJCard(kind: .moodMix, genre: "R&B/Soul", mood: .lateNight)))
+        let workoutReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", mood: "workout")))
+        let rMoodDnB = await workoutReader.read("workout drum & bass")
+        XCTAssertEqual(rMoodDnB, .card(DJCard(kind: .moodMix, genre: "Drum & Bass", mood: .workout)))
+
+        let ampersandMoodSongs = [
+            DJLibraryMoodSong(persistentID: pid(1), name: "Smooth Track", artist: "A", album: "A",
+                              genre: "R&B", grouping: "", comment: "", bpm: nil),
+            DJLibraryMoodSong(persistentID: pid(2), name: "Soulful Track", artist: "B", album: "B",
+                              genre: "R&B/Soul", grouping: "", comment: "", bpm: nil),
+            DJLibraryMoodSong(persistentID: pid(3), name: "Spelled Track", artist: "C", album: "C",
+                              genre: "R and B", grouping: "", comment: "", bpm: nil),
+            DJLibraryMoodSong(persistentID: pid(4), name: "DnB Amp", artist: "D", album: "D",
+                              genre: "Drum & Bass", grouping: "", comment: "", bpm: nil),
+            DJLibraryMoodSong(persistentID: pid(5), name: "DnB And", artist: "E", album: "E",
+                              genre: "Drum and Bass", grouping: "", comment: "", bpm: nil),
+        ]
+        if case .card(let rnbCard) = rMoodRnB, let mood = rnbCard.mood {
+            let pickedRnB = djPickMood(ampersandMoodSongs, mood: mood, genre: rnbCard.genre,
+                                       shuffler: PolishIdentityShuffle())
+            XCTAssertEqual(Set(pickedRnB.picked.map(\.name)), ["Smooth Track", "Soulful Track", "Spelled Track"])
+        } else {
+            XCTFail("Expected recovered R&B mood card")
+        }
+        if case .card(let dnbCard) = rMoodDnB, let mood = dnbCard.mood {
+            let pickedDnB = djPickMood(ampersandMoodSongs, mood: mood, genre: dnbCard.genre,
+                                       shuffler: PolishIdentityShuffle())
+            XCTAssertEqual(Set(pickedDnB.picked.map(\.name)), ["DnB Amp", "DnB And"])
+        } else {
+            XCTFail("Expected recovered Drum & Bass mood card")
+        }
+
+        // Preserves compound "soft rock", trims boundary conjunctions, tolerates trailing ", please".
+        XCTAssertEqual(djRecoverResidualMoodGenre(from: "chill, soft rock"), "soft rock")
+        XCTAssertEqual(djRecoverResidualMoodGenre(from: "chill and mellow jazz"), "jazz")
+        XCTAssertEqual(djRecoverResidualMoodGenre(from: "chill late night jazz, please"), "jazz")
+        XCTAssertEqual(djRecoverResidualMoodGenre(from: "chill jazz fusion"), "jazz fusion")
+
+        // Pure mood / activity prompts stay .pureMood (never fabricate fake genres).
+        let chillReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", mood: "chill")))
+        let rPureFocus = await chillReader.read("mellow focus")
+        XCTAssertEqual(rPureFocus, .card(DJCard(kind: .moodMix, genre: nil, mood: .chill)))
+        let rPureStudy = await chillReader.read("chill music for studying")
+        XCTAssertEqual(rPureStudy, .card(DJCard(kind: .moodMix, genre: nil, mood: .chill)))
+        let rPureRainy = await chillReader.read("sad rainy day songs")
+        XCTAssertEqual(rPureRainy, .card(DJCard(kind: .moodMix, genre: nil, mood: .chill)))
+        XCTAssertEqual(djAnalyzeResidualMoodGenre(from: "chillout music"), .pureMood)
+
+        // I3 + Round 2 I1/I2: Multi-genre mood prompts fail closed at the reader level as .unsupported
+        // even when the model retains one genre or when unknown framing clauses appear before/after.
+        let rMultiMoodComma = await chillReader.read("chill jazz, rock")
+        XCTAssertEqual(rMultiMoodComma, .card(.unsupported))
+        let rMultiMoodAnd = await lateNightReader.read("chill late night jazz and soul")
+        XCTAssertEqual(rMultiMoodAnd, .card(.unsupported))
+        let rMultiMoodMixed = await chillReader.read("chill jazz, fusion and rock")
+        XCTAssertEqual(rMultiMoodMixed, .card(.unsupported))
+        let rMultiMoodCompound = await chillReader.read("chill jazz and rhythm and blues")
+        XCTAssertEqual(rMultiMoodCompound, .card(.unsupported))
+        let rMultiMoodLeadingFraming = await chillReader.read("yo friend, chill jazz, rock")
+        XCTAssertEqual(rMultiMoodLeadingFraming, .card(.unsupported))
+        let rMultiMoodTrailingFraming = await chillReader.read("chill jazz, rock, cheers")
+        XCTAssertEqual(rMultiMoodTrailingFraming, .card(.unsupported))
+        let rMultiMoodThanks = await chillReader.read("chill jazz, rock, thanks")
+        XCTAssertEqual(rMultiMoodThanks, .card(.unsupported))
+
+        // Round 2 I1: Partially populated model card retaining only one genre still fails closed!
+        let partialMoodReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", genre: "Jazz", mood: "chill")))
+        let rPartialMultiMood = await partialMoodReader.read("chill jazz and soul")
+        XCTAssertEqual(rPartialMultiMood, .card(.unsupported))
+        let rPartialMultiComma = await partialMoodReader.read("chill jazz, rock, cheers")
+        XCTAssertEqual(rPartialMultiComma, .card(.unsupported))
+
+        // Existing model-supplied genre is preserved untouched on valid single-genre mood prompts.
+        let explicitMoodReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "moodMix", genre: "Bossa Nova", mood: "chill")))
+        let rExplicit = await explicitMoodReader.read("chill late night jazz")
+        XCTAssertEqual(rExplicit, .card(DJCard(kind: .moodMix, genre: "Bossa Nova", mood: .chill)))
+    }
 }

@@ -464,6 +464,17 @@ struct DJBackedReader: DJReader {
         if card.kind != .unsupported, DJRequestPhrases.isSimilarityOrNegation(trimmed, card: card) {
             return .card(.unsupported)
         }
+        // Defence in depth against small models hallucinating album titles not
+        // written by the user (e.g. "a mix of Radiohead albums" -> ["In Rainbows", "Kid A"],
+        // or "a mix of Metallica albums" -> artist "Metallica", albums ["Metallica"]):
+        // fail closed unless every returned album title is independently grounded in the prompt.
+        if card.kind == .albumMix,
+           !card.albums.allSatisfy({
+               djAlbumMentionedInPrompt(album: $0, artist: card.artist,
+                                        albumCount: card.albums.count, prompt: trimmed)
+           }) {
+            return .card(.unsupported)
+        }
         // Defence in depth against small models truncating a 6+ genre list down to 5:
         // count non-framing comma items (and trailing "X and Y" conjunctions while
         // preserving compound genres like "Rhythm and Blues" / "Drum & Bass").
@@ -485,8 +496,283 @@ struct DJBackedReader: DJReader {
                 return .card(.unsupported)
             }
         }
+        // Defence in depth for small on-device models on mood requests: always reject
+        // multi-genre mood prompts (even if the model retained one genre, e.g. "chill
+        // jazz and soul" -> genre "Jazz"), and recover a dropped single recognized genre
+        // when `card.genre == nil` while leaving pure mood/activity prompts untouched.
+        if card.kind == .moodMix {
+            switch djAnalyzeResidualMoodGenre(from: trimmed) {
+            case .pureMood:
+                break
+            case .genre(let recovered):
+                if card.genre == nil {
+                    card = DJCard(kind: .moodMix, genre: recovered, mood: card.mood)
+                }
+            case .multiGenreUnsupported:
+                return .card(.unsupported)
+            }
+        }
         return .card(card)
     }
+}
+
+/// Normalize text for prompt grounding: diacritic/case-folded, `&` -> `and`,
+/// apostrophes collapsed (`"don't"` == `"dont"`), other punctuation -> single space.
+private func djPromptGroundingText(_ raw: String) -> String {
+    let folded = raw
+        .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        .replacingOccurrences(of: "æ", with: "ae")
+        .replacingOccurrences(of: "œ", with: "oe")
+        .replacingOccurrences(of: "ß", with: "ss")
+        .replacingOccurrences(of: "&", with: " and ")
+    var out = ""
+    for scalar in folded.unicodeScalars {
+        if scalar == "'" || scalar == "\u{2019}" { continue }
+        if CharacterSet.alphanumerics.contains(scalar) {
+            out.unicodeScalars.append(scalar)
+        } else if out.last != " " && !out.isEmpty {
+            out.append(" ")
+        }
+    }
+    return out.trimmingCharacters(in: .whitespaces)
+}
+
+/// Strip a leading `"the "` or `"a "` when a non-empty remainder exists, matching
+/// `djNormalizeAlbumTitleLiteral`.
+private func djStripLeadingAlbumArticle(_ normalized: String) -> String {
+    for article in ["the ", "a "] where normalized.hasPrefix(article) {
+        let rest = normalized.dropFirst(article.count).trimmingCharacters(in: .whitespaces)
+        if !rest.isEmpty { return rest }
+    }
+    return normalized
+}
+
+/// Count non-overlapping whole-token occurrences of `needle` inside `paddedHaystack`
+/// (where `paddedHaystack` has leading and trailing spaces).
+private func djCountWholeTokenOccurrences(needle: String, in paddedHaystack: String) -> Int {
+    guard !needle.isEmpty else { return 0 }
+    let pattern = " \(needle) "
+    var count = 0
+    var searchStart = paddedHaystack.startIndex
+    while searchStart < paddedHaystack.endIndex,
+          let r = paddedHaystack.range(of: pattern, range: searchStart..<paddedHaystack.endIndex) {
+        count += 1
+        // Step back one index so adjacent occurrences sharing a separating space
+        // (" metallica metallica ") both match!
+        searchStart = paddedHaystack.index(before: r.upperBound)
+    }
+    return count
+}
+
+/// True iff `album` is explicitly and independently grounded in the user's `prompt`
+/// (blocking both hallucinated titles on `"a mix of Radiohead albums"` and self-titled
+/// artist-name echoes on `"a mix of Metallica albums"`, while allowing explicit requests
+/// like `"play Metallica's self-titled album"`, `"play Metallica Metallica"`, and
+/// leading-article omissions like `"play Radiohead Moon Shaped Pool"`).
+func djAlbumMentionedInPrompt(album: String, artist: String? = nil,
+                              albumCount: Int = 1, prompt: String) -> Bool {
+    let albumNorm = djPromptGroundingText(album)
+    if albumNorm.isEmpty {
+        let trimmedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmedAlbum.isEmpty else { return false }
+        return prompt.lowercased().contains(trimmedAlbum)
+    }
+    let paddedPrompt = " \(djPromptGroundingText(prompt)) "
+    let hasSelfTitled = paddedPrompt.contains(" self titled ")
+    let strippedAlbum = djStripLeadingAlbumArticle(albumNorm)
+    let candidates = strippedAlbum == albumNorm ? [albumNorm] : [albumNorm, strippedAlbum]
+
+    let artistNorm = artist.map(djPromptGroundingText) ?? ""
+    let strippedArtist = artistNorm.isEmpty ? "" : djStripLeadingAlbumArticle(artistNorm)
+    let matchesArtist = !artistNorm.isEmpty &&
+        (albumNorm == artistNorm || strippedAlbum == strippedArtist)
+
+    // Explicit possessive/non-possessive self-titled request ("play Metallica's self-titled album").
+    if matchesArtist, hasSelfTitled,
+       paddedPrompt.contains(" \(artistNorm) ") || paddedPrompt.contains(" \(artistNorm)s ") {
+        return true
+    }
+
+    guard let matched = candidates.first(where: { paddedPrompt.contains(" \($0) ") }) else {
+        return false
+    }
+    let occurrences = djCountWholeTokenOccurrences(needle: matched, in: paddedPrompt)
+
+    // When the returned album echoes the artist name, require independent mention
+    // beyond the single artist token ("Metallica Metallica" or "self-titled").
+    if matchesArtist, occurrences < 2, !hasSelfTitled {
+        return false
+    }
+    // Even if the model omitted `artist`, reject a single-album echo in generic
+    // plural artist-albums constructions ("a mix of Radiohead albums",
+    // "play albums by Metallica", "a mix of albums from Metallica").
+    if albumCount == 1, !hasSelfTitled, occurrences == 1 {
+        let genericArtistAlbumPatterns = [
+            " \(matched) albums ",
+            " albums by \(matched) ",
+            " albums from \(matched) ",
+            " albums of \(matched) ",
+        ]
+        if genericArtistAlbumPatterns.contains(where: { paddedPrompt.contains($0) }) {
+            return false
+        }
+    }
+    return true
+}
+
+/// Outcome of analyzing residual words on a `moodMix` card whose model output
+/// left `genre == nil`.
+enum DJResidualMoodAnalysis: Equatable {
+    case pureMood
+    case genre(String)
+    case multiGenreUnsupported
+}
+
+/// Known normalized music genres eligible for deterministic residual recovery when
+/// a small on-device model returns `moodMix(genre: nil)` for prompts like
+/// `"chill late night jazz"` or `"late night R&B"`.
+private let djKnownMoodRecoveryGenres: Set<String> = [
+    // Curated mood genres + broad Apple Music genres (normalized with `&` -> `and`)
+    "ambient", "acoustic", "alternative", "alternative rock", "alt rock",
+    "afrobeat", "americana", "art rock", "baroque", "bebop", "black metal",
+    "bluegrass", "blues", "blues rock", "bossa nova", "breakbeat", "chamber pop",
+    "classic rock", "classical", "cool jazz", "country", "dance", "death metal",
+    "deep house", "disco", "dream pop", "drum and bass", "dnb", "dub", "dubstep",
+    "electronic", "electronica", "electropop", "folk", "folk rock", "funk",
+    "fusion", "garage rock", "gospel", "grunge", "hard rock", "heavy metal",
+    "hip hop", "holiday", "house", "idm", "indie", "indie folk", "indie pop",
+    "indie rock", "instrumental", "j pop", "jazz", "jazz fusion", "jazz rock",
+    "jungle", "k pop", "latin", "lo fi", "lounge", "metal", "metalcore",
+    "minimal", "motown", "neo classical", "neo soul", "new wave", "no wave",
+    "nu disco", "opera", "pop", "post punk", "post rock", "progressive rock",
+    "psychedelic", "punk", "punk rock", "r and b", "r and b soul", "rap", "reggae",
+    "rhythm and blues", "rock", "rock and roll", "shoegaze", "singer songwriter",
+    "ska", "slowcore", "smooth jazz", "soft rock", "soul", "soundtrack",
+    "soundtracks", "synth pop", "synthwave", "tech house", "techno", "trance",
+    "trip hop", "uk garage", "vocal jazz", "world",
+]
+
+/// Human-friendly display forms for recovered ampersand/abbreviated genres.
+private let djMoodRecoveryDisplayNames: [String: String] = [
+    "r and b": "R&B",
+    "r and b soul": "R&B/Soul",
+    "drum and bass": "Drum & Bass",
+    "rhythm and blues": "Rhythm & Blues",
+    "rock and roll": "Rock & Roll",
+    "lo fi": "Lo-Fi",
+    "hip hop": "Hip-Hop",
+    "neo soul": "Neo-Soul",
+    "post rock": "Post-Rock",
+    "post punk": "Post-Punk",
+    "nu disco": "Nu-Disco",
+]
+
+/// Count recognized genres inside a single residual phrase joined by `" and "`
+/// (preserving compound genres like `"rhythm and blues"` / `"drum and bass"`).
+/// Returns `nil` if the phrase cannot be partitioned cleanly into recognized genres.
+private func djRecognizedGenreCount(in phrase: String) -> Int? {
+    if djKnownMoodRecoveryGenres.contains(phrase) { return 1 }
+    let tokens = phrase.split(separator: " ").map(String.init)
+    guard tokens.count >= 3 else { return nil }
+    for idx in 1..<(tokens.count - 1) where tokens[idx] == "and" {
+        let left = tokens[0..<idx].joined(separator: " ")
+        let right = tokens[(idx + 1)...].joined(separator: " ")
+        if djKnownMoodRecoveryGenres.contains(left),
+           let rightCount = djRecognizedGenreCount(in: right) {
+            return 1 + rightCount
+        }
+    }
+    return nil
+}
+
+/// Analyze residual words on a `moodMix` prompt when the small on-device model
+/// left `genre == nil`:
+/// - `.genre(String)` when exactly one recognized genre remains (`"chill late night jazz"`,
+///   `"late night R&B"`, `"workout drum & bass"`).
+/// - `.multiGenreUnsupported` when 2+ recognized genres remain (`"chill jazz, rock"`,
+///   `"chill late night jazz and soul"`) so multi-genre mood prompts fail closed instead
+///   of silently playing unrestricted mood music.
+/// - `.pureMood` for pure mood or activity prompts (`"mellow focus"`, `"sad rainy day songs"`).
+func djAnalyzeResidualMoodGenre(from prompt: String) -> DJResidualMoodAnalysis {
+    let moodPhrases = [
+        "late night", "after hours", "feel good", "high energy", "laid back",
+        "deep work", "low key", "slow burn", "good vibes", "chill out",
+        "wind down", "turn up", "get pumped", "late at night",
+    ]
+    let moodAndFillerWords: Set<String> = [
+        // Mood words (intentionally excludes real genres like acoustic, instrumental, dance)
+        "chill", "chilled", "chilling", "chillout", "relax", "relaxed", "relaxing",
+        "calm", "calming", "focus", "focused", "study", "studying", "work", "working",
+        "coding", "concentration", "midnight", "night", "nighttime", "nocturne", "3am",
+        "mellow", "gentle", "soft", "easy", "quiet", "warm", "cozy", "downtempo",
+        "upbeat", "happy", "party", "sunny", "bright", "uplifting",
+        "workout", "gym", "run", "running", "cardio", "training", "pump", "pumped",
+        "hiit", "exercise", "energetic", "energy", "hype", "fast", "driving", "intense",
+        "melancholy", "melancholic", "sad", "moody", "wistful", "somber", "rainy",
+        "gloomy", "vibe", "vibes", "mood", "moods", "late",
+        // Conversational filler
+        "play", "me", "some", "a", "an", "the", "of", "from", "for", "to", "in",
+        "on", "with", "at", "music", "songs", "tracks", "tunes", "mix", "playlist",
+        "stuff", "something", "anything", "please", "pls", "thanks", "thank", "you",
+        "hey", "dj", "ok", "okay", "give", "put", "queue", "start", "let", "lets",
+        "want", "need", "good", "great", "nice", "random", "pure", "my", "session",
+        "time", "listening",
+    ]
+
+    var residualClauses: [String] = []
+    for rawClause in prompt.split(separator: ",") {
+        var text = " \(djPromptGroundingText(String(rawClause))) "
+        for phrase in moodPhrases {
+            text = text.replacingOccurrences(of: " \(phrase) ", with: " ")
+        }
+        let tokens = text.split(separator: " ").map(String.init)
+        var words: [String] = []
+        for (i, token) in tokens.enumerated() {
+            // Preserve the compound genre "soft rock" while still stripping standalone mood word "soft".
+            if token == "soft", i + 1 < tokens.count, tokens[i + 1] == "rock" {
+                words.append(token)
+                continue
+            }
+            if !moodAndFillerWords.contains(token) {
+                words.append(token)
+            }
+        }
+        // Trim boundary conjunctions left when stripping adjacent mood words ("chill and mellow jazz")
+        // without collapsing interior conjunctions between two genres ("jazz and soul").
+        while words.first == "and" { words.removeFirst() }
+        while words.last == "and" { words.removeLast() }
+        if !words.isEmpty {
+            residualClauses.append(words.joined(separator: " "))
+        }
+    }
+    guard !residualClauses.isEmpty else { return .pureMood }
+
+    var recognizedGenres: [String] = []
+    var totalGenres = 0
+    var hasUnknownClause = false
+    for clause in residualClauses {
+        if let count = djRecognizedGenreCount(in: clause) {
+            totalGenres += count
+            recognizedGenres.append(clause)
+        } else {
+            hasUnknownClause = true
+        }
+    }
+    // Fail closed once 2+ recognized genres are present, even alongside unknown
+    // framing clauses ("yo, chill jazz, rock" or "chill jazz, rock, cheers").
+    if totalGenres >= 2 { return .multiGenreUnsupported }
+    guard !hasUnknownClause, totalGenres == 1, recognizedGenres.count == 1 else {
+        return .pureMood
+    }
+    let key = recognizedGenres[0]
+    return .genre(djMoodRecoveryDisplayNames[key] ?? key)
+}
+
+/// Convenience wrapper returning the single recovered genre string (or `nil` for
+/// pure mood / unsupported multi-genre prompts).
+func djRecoverResidualMoodGenre(from prompt: String) -> String? {
+    if case .genre(let g) = djAnalyzeResidualMoodGenre(from: prompt) { return g }
+    return nil
 }
 
 /// Estimate the number of distinct list items in a comma-separated genre prompt

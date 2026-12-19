@@ -10,13 +10,18 @@
 // explicit genre + mood combination has no supporting evidence in the library.
 import Foundation
 
-/// Normalize a genre label for exact curated mood comparison: lowercase, replace
-/// punctuation/separators with single spaces (so `"Post-Rock"` == `"post rock"`,
+/// Normalize a genre label for exact curated mood comparison: lowercase, expand
+/// `&` to `and` (so `"R&B"` == `"r and b"` and `"Drum & Bass"` == `"drum and bass"`),
+/// replace punctuation/separators with single spaces (so `"Post-Rock"` == `"post rock"`,
 /// `"Hip-Hop"` == `"hip hop"`, `"Lo-Fi"` == `"lo fi"`), never substring-matching
 /// distinct genres like `"Rock"` into `"Soft Rock"` or `"Trap"` into `"Rap"`.
 func djNormalizeCuratedGenre(_ raw: String) -> String {
+    let working = raw
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased()
+        .replacingOccurrences(of: "&", with: " and ")
     var out = ""
-    for scalar in raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().unicodeScalars {
+    for scalar in working.unicodeScalars {
         if CharacterSet.alphanumerics.contains(scalar) {
             out.unicodeScalars.append(scalar)
         } else if out.last != " " && !out.isEmpty {
@@ -55,24 +60,24 @@ extension DJMood {
         switch self {
         case .chill:
             return ["Chill", "Chillout", "Downtempo", "Ambient", "Lo-Fi", "Lounge",
-                    "Trip Hop", "Neo-Soul", "Soul", "Bossa Nova", "Jazz", "Vocal Jazz",
-                    "Smooth Jazz", "Cool Jazz", "Acoustic"]
+                    "Trip Hop", "Neo-Soul", "Soul", "R&B/Soul", "Bossa Nova", "Jazz",
+                    "Vocal Jazz", "Smooth Jazz", "Cool Jazz", "Acoustic"]
         case .focus:
             return ["Ambient", "Classical", "Instrumental", "Post-Rock", "Lo-Fi",
                     "Minimal", "Soundtrack", "Neo-Classical", "Electronic", "Jazz",
                     "Downtempo", "Chillout"]
         case .lateNight:
             return ["Jazz", "Vocal Jazz", "Smooth Jazz", "Cool Jazz", "Ambient",
-                    "Downtempo", "Trip Hop", "Soul", "Neo-Soul", "R&B", "Blues",
-                    "Lo-Fi", "Chillout", "Deep House"]
+                    "Downtempo", "Trip Hop", "Soul", "Neo-Soul", "R&B", "R&B/Soul",
+                    "Blues", "Lo-Fi", "Chillout", "Deep House"]
         case .mellow:
             return ["Folk", "Acoustic", "Indie Folk", "Jazz", "Vocal Jazz",
-                    "Smooth Jazz", "Cool Jazz", "Soul", "Neo-Soul", "Soft Rock",
-                    "Singer/Songwriter", "Bossa Nova", "Ambient", "Chill",
-                    "Chillout", "Downtempo"]
+                    "Smooth Jazz", "Cool Jazz", "Soul", "Neo-Soul", "R&B/Soul",
+                    "Soft Rock", "Singer/Songwriter", "Bossa Nova", "Ambient",
+                    "Chill", "Chillout", "Downtempo"]
         case .upbeat:
             return ["Pop", "Funk", "Disco", "Dance", "Indie Pop", "Nu-Disco",
-                    "House", "Soul", "Motown", "Ska", "Reggae", "Electronic"]
+                    "House", "Soul", "R&B/Soul", "Motown", "Ska", "Reggae", "Electronic"]
         case .workout:
             return ["Dance", "Electronic", "House", "Techno", "Drum & Bass", "DnB",
                     "Hip-Hop", "Rap", "Rock", "Hard Rock", "Punk", "Metal", "Pop",
