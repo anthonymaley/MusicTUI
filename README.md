@@ -39,7 +39,7 @@ An optional [Claude Code plugin](#claude-code-plugin-optional) adds natural-lang
 | Tier | What it gives you | Setup |
 |------|-------------------|-------|
 | **1. Free CLI + TUI** (`music`) | Native `Music.app` playback (with Apple Music lossless support), full Library browsing (`All / 12″·EP / Albums`), playlists, verified multi-room AirPlay, AirPods, venue EQ, radio favorites, scriptable `--json` CLI, optional Claude Code plugin | `brew install anthonymaley/musictui/musictui` (no Apple Developer account; Automation permission required, Accessibility for EQ/Genius) |
-| **2. MusicTUI Companion** *(optional)* | Full Apple Music catalog search, Discover / For You, library-clean catalog playback when using Companion output, per-song USB DAC sample-rate switching on Mac, encrypted iPhone/iPad DAC endpoints, and catalog artist mixes in the on-device DJ | Signed native Mac / iPhone / iPad companion app — one-time purchase with a 14-day free trial (**no $99/yr Apple Developer account**; currently in beta) |
+| **2. MusicTUI Companion** *(optional)* | Full Apple Music catalog search, Discover / For You, library-clean catalog playback when using Companion output, per-song USB DAC sample-rate switching on Mac, encrypted iPhone/iPad DAC endpoints, and catalog artist mixes in the on-device DJ | Signed native Mac / iPhone / iPad companion app — **$12 one-time** via Polar (3 Macs + paired iPhone/iPad, all v1.x updates) with an auto-starting **14-day free trial** (no email or card, **no $99/yr Apple Developer account**) |
 | **3. Self-Hosted REST API** *(advanced)* | Direct catalog search, playlist listing/creation/add, and discovery over Apple's REST API without the Companion app | Bring your own Apple Developer account ($99/yr) + MusicKit `.p8` key ([setup below](#self-hosted-rest-api-advanced)) |
 
 ## Install
@@ -56,7 +56,10 @@ Everything in Tier 1 works with no Apple Developer account once Automation permi
 
 ### MusicTUI Companion (optional — no $99 Apple Developer account)
 
-Apple restricts native MusicKit tokens to signed app bundles distributed under a paid Apple Developer membership. **MusicTUI Companion** is the signed native companion app for Mac, iPhone, and iPad — designed as a one-time purchase with a 14-day free trial (currently in beta) — so you do not need your own $99/year Apple Developer account.
+Apple restricts native MusicKit tokens to signed app bundles distributed under a paid Apple Developer membership. **MusicTUI Companion** is the signed native companion app for Mac, iPhone, and iPad — **$12 one-time** via Polar (covers **3 Macs + paired iPhone/iPad** and all v1.x updates) — so you do not need your own $99/year Apple Developer account.
+
+- **14-day free trial:** starts automatically on first launch of Companion on your Mac with no account, email, or credit card. When a trial ends without a licence, the free **MusicTUI** CLI and TUI keep working forever and fall back cleanly to the local MusicTUI output.
+- **Offline-friendly:** activation verifies once online (with self-serve deactivation across up to 3 Macs); an activated Mac is never hard-locked for being offline.
 
 With **MusicTUI Companion** paired from the TUI's **Output** tab, you get:
 
@@ -340,4 +343,6 @@ Credentials are stored as owner-only plain files under `~/.config/music/` (`0700
 
 ## License
 
-MIT
+**MusicTUI** (this CLI, TUI, Claude Code plugin, and associated documentation) is distributed under the [MIT License](LICENSE). Third-party notices (`swift-argument-parser`, Apache 2.0 with Swift Runtime Library Exception; `chafa`, `LGPL-3.0-or-later` external binary) are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+**MusicTUI Companion** (the signed Mac, iPhone, and iPad apps) is separately licensed proprietary software. No trademark rights to *MusicTUI* or *MusicTUI Companion* are granted.

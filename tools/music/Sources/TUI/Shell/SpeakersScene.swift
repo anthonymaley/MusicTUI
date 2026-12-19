@@ -228,12 +228,13 @@ enum OutputRowTone: Equatable {
     case ready, neutral, warning, active
 }
 
-/// What a SpanDAC row says beside its name, and the second line it grows while
-/// waiting for Allow on the device.
+/// What a SpanDAC row says beside its name, and optional dim lines beneath it
+/// (pairing guidance, Mac DAC rate evidence, or a subtle trial reminder).
 struct SpanDACRowDetail: Equatable {
     let text: String
     let tone: OutputRowTone
     var secondLine: String? = nil
+    var thirdLine: String? = nil
 }
 
 /// The words for a device's refusal to pair right now (`busy`, `too_many`,
@@ -543,9 +544,13 @@ final class SpeakersScene: Scene {
     /// What the Mac's SpanDAC last said about its DAC; written with
     /// `bridgeReadiness`, by `tick()` only.
     private var macOutput: SourceOutputInfo? = nil
+    /// Subtle trial reminder from Companion's `licence` while serving (days 11–14
+    /// on the Output tab only); written with `bridgeReadiness`, by `tick()` only.
+    private var macTrialReminder: String? = nil
     private let readinessLock = NSLock()
     private var inboxReadiness: (readiness: SourceReadiness, data: SourceReadiness,
-                                 output: SourceOutputInfo?, installed: Bool?)? = nil   // guarded by readinessLock
+                                 output: SourceOutputInfo?, installed: Bool?,
+                                 trialReminder: String?)? = nil   // guarded by readinessLock
     private var readinessInFlight = false
     private var lastReadinessKick = Date.distantPast   // clock(), tick()-thread only
     private var lastCountdownSecond = 0                // tick()-thread only
@@ -613,8 +618,10 @@ final class SpeakersScene: Scene {
 
     /// Test-only: lands a Mac status in the inbox exactly as a probe would,
     /// so a test can set the DAC the Mac reports without a socket.
-    func deliverMacStatusForTest(readiness: SourceReadiness, output: SourceOutputInfo?) {
-        publishReadiness(readiness, data: macDataReadiness(readiness), output: output)
+    func deliverMacStatusForTest(readiness: SourceReadiness, output: SourceOutputInfo?,
+                                 trialReminder: String? = nil) {
+        publishReadiness(readiness, data: macDataReadiness(readiness), output: output,
+                         trialReminder: trialReminder)
     }
 
     /// The pairing Enter started, and the output epoch at that moment: a pair
@@ -743,19 +750,20 @@ final class SpeakersScene: Scene {
     /// queue while `render` read it on the main loop — a data race that happened
     /// to be invisible because the write never ran at all.
     private func publishReadiness(_ readiness: SourceReadiness, data: SourceReadiness,
-                                  output: SourceOutputInfo?, installed: Bool? = nil) {
+                                  output: SourceOutputInfo?, installed: Bool? = nil,
+                                  trialReminder: String? = nil) {
         readinessLock.lock()
-        inboxReadiness = (readiness, data, output, installed)
+        inboxReadiness = (readiness, data, output, installed, trialReminder)
         readinessLock.unlock()
     }
 
-    /// One status read of the Mac's SpanDAC: its readiness and its DAC. The
-    /// readiness is exactly what `SourceAppClient.readiness()` answers; the
-    /// status is read once so the DAC comes from the same answer.
+    /// One status read of the Mac's SpanDAC: its readiness, its DAC, and any
+    /// serving trial reminder. The status is read once so all fields come from
+    /// the same answer.
     private static func readMacStatus(_ client: SourceAppClient)
-        -> (readiness: SourceReadiness, data: SourceReadiness, output: SourceOutputInfo?) {
+        -> (readiness: SourceReadiness, data: SourceReadiness, output: SourceOutputInfo?, trialReminder: String?) {
         let read = readMacStatusWithMacOutput(client)
-        return (read.readiness, read.data, read.output)
+        return (read.readiness, read.data, read.output, read.trialReminder)
     }
 
     /// `readMacStatus` plus `macOutput`: the Mac's sound output as the reply
@@ -763,16 +771,18 @@ final class SpeakersScene: Scene {
     /// where the Mac's sound goes, and that fact is what the MusicTUI line
     /// after a switch needs (Codex 2cb5eca0).
     private static func readMacStatusWithMacOutput(_ client: SourceAppClient)
-        -> (readiness: SourceReadiness, data: SourceReadiness, output: SourceOutputInfo?, macOutput: SourceOutputInfo?) {
+        -> (readiness: SourceReadiness, data: SourceReadiness, output: SourceOutputInfo?,
+            macOutput: SourceOutputInfo?, trialReminder: String?) {
         do {
             let status = try client.control.status()
             // Not serving: the licence line is the whole story. Its DAC says
             // nothing a person can use while SpanDAC will not play.
             return (status.readiness, status.dataReadiness,
-                    status.licence?.serving == false ? nil : status.output, status.output)
+                    status.licence?.serving == false ? nil : status.output, status.output,
+                    status.licence?.trialReminderText)
         } catch {
             let readiness = SourceReadiness.from(error)
-            return (readiness, readiness, nil, nil)
+            return (readiness, readiness, nil, nil, nil)
         }
     }
 
@@ -792,12 +802,13 @@ final class SpeakersScene: Scene {
         let make = makeSourceClient
         let starter = routing.macStarter
         DispatchQueue.global().async { [weak self] in
-            let (readiness, data, output) = Self.readMacStatus(make())
+            let (readiness, data, output, trialReminder) = Self.readMacStatus(make())
             // Installed: LaunchServices or its socket knows it, or it just
             // answered. Asking never starts it.
             let answered = readiness != .checking && readiness != .notRunning
             self?.publishReadiness(readiness, data: data, output: output,
-                                   installed: answered || starter.isInstalled)
+                                   installed: answered || starter.isInstalled,
+                                   trialReminder: trialReminder)
         }
     }
 
@@ -1201,7 +1212,8 @@ final class SpeakersScene: Scene {
                 case .musicApp:
                     self.leaveMacDACRoute(always: true)
                     let read = Self.readMacStatusWithMacOutput(client)
-                    self.publishReadiness(read.readiness, data: read.data, output: read.output)
+                    self.publishReadiness(read.readiness, data: read.data, output: read.output,
+                                          trialReminder: read.trialReminder)
                     let notice = macSoundStillOnTheDAC(read.macOutput)
                     if leftUnanswered {
                         // Both facts, the reminder first.
@@ -1248,7 +1260,8 @@ final class SpeakersScene: Scene {
         readinessLock.lock()
         inboxOutputProblem = .some(problem)
         readinessLock.unlock()
-        publishReadiness(fresh.readiness, data: fresh.dataReadiness, output: fresh.output)
+        publishReadiness(fresh.readiness, data: fresh.dataReadiness, output: fresh.output,
+                         trialReminder: fresh.licence?.trialReminderText)
         if let problem { status.post("\(companionName) is selected, but \(problem)") }
     }
 
@@ -1336,10 +1349,11 @@ final class SpeakersScene: Scene {
         if let freshReadiness {
             readinessInFlight = false
             if freshReadiness.readiness != bridgeReadiness || freshReadiness.data != bridgeDataReadiness
-                || freshReadiness.output != macOutput {
+                || freshReadiness.output != macOutput || freshReadiness.trialReminder != macTrialReminder {
                 bridgeReadiness = freshReadiness.readiness
                 bridgeDataReadiness = freshReadiness.data
                 macOutput = freshReadiness.output
+                macTrialReminder = freshReadiness.trialReminder
                 changed = true
             }
             if macDACRouteOn, let output = freshReadiness.output {
@@ -1864,6 +1878,11 @@ final class SpeakersScene: Scene {
                                    + "\(ANSICode.dim)\(truncText(second, to: room))\(ANSICode.reset)")
                 y += 1
             }
+            if let third = detail.thirdLine, y <= bottom {
+                out += sectionLine(String(repeating: " ", count: lead)
+                                   + "\(ANSICode.dim)\(truncText(third, to: room))\(ANSICode.reset)")
+                y += 1
+            }
         }
 
         for (dispIdx, dispRow) in display.enumerated() {
@@ -1890,6 +1909,17 @@ final class SpeakersScene: Scene {
                 if macDACRouteOn, routing.mode == .musicApp, !blocked, detail.secondLine == nil,
                    let evidence = macRouteEvidenceLine() {
                     detail.secondLine = evidence
+                }
+                // Trial reminder (days 11-14): shown subtly on Output only when
+                // Companion sends a non-empty trial sentence while actively serving.
+                // Rendered on its own dim line when DAC evidence already occupies
+                // `secondLine` so neither message truncates away at 80 columns.
+                if let reminder = macTrialReminder, macInstalled != false {
+                    if detail.secondLine == nil {
+                        detail.secondLine = reminder
+                    } else {
+                        detail.thirdLine = reminder
+                    }
                 }
                 spandacLine(isCursor: isCursor, selected: macDACRouteOn && routing.mode == .musicApp && !blocked, name: macName, detail: detail)
                 // Before the switch, SpanDACs on the network are drawn under

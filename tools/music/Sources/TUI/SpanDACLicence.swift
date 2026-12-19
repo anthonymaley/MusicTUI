@@ -13,14 +13,37 @@ import Foundation
 /// The refusal kind a not-serving SpanDAC answers every gated op with.
 let spanDACLicenceRefusalKind = "unlicensed"
 
+/// Sanitize Companion-provided licence text before displaying it on the terminal:
+/// strips ANSI/OSC escape sequences and C0/DEL/C1 control characters and collapses
+/// newlines/tabs to single spaces.
+private func sanitizeLicenceText(_ raw: String) -> String {
+    let singleLine = raw
+        .replacingOccurrences(of: "\r", with: " ")
+        .replacingOccurrences(of: "\n", with: " ")
+    return sanitizeLyricsText(singleLine)
+        .split(whereSeparator: \.isWhitespace)
+        .joined(separator: " ")
+}
+
 /// What SpanDAC's `licence` object says. `state` is its own spelling
-/// (`licensed`, `licensed_offline`, `none`, `check_in`, `invalid`,
-/// `unreadable`, `store_error`) and is carried, never decided on; `serving` is
-/// the one bit a client acts on; `text` is shown verbatim.
+/// (`licensed`, `licensed_offline`, `trial`, `trial_expired`, `none`,
+/// `check_in`, `invalid`, `unreadable`, `store_error`) and is carried, never
+/// decided on; `serving` is the one bit a client acts on; `text` is sanitized
+/// of terminal control sequences before display.
 struct SpanDACLicenceInfo: Equatable {
     let serving: Bool
     let state: String
     let text: String
+
+    /// Subtle Output-tab reminder shown only while Companion is actively serving
+    /// on a trial and sends its own non-empty reminder sentence (e.g. days 11–14:
+    /// `"Trial: 3 days left"`). Silent (`nil`) on days 1–10 (`text == ""`),
+    /// when licensed, or when not serving (not-serving uses `spanDACNotLicensedLine`).
+    var trialReminderText: String? {
+        guard serving, state == "trial" else { return nil }
+        let cleaned = sanitizeLicenceText(text)
+        return cleaned.isEmpty ? nil : cleaned
+    }
 
     /// What a person reads when a reply says it is not serving and gives no
     /// sentence of its own, or sends a `licence` this build cannot read.
@@ -34,7 +57,7 @@ struct SpanDACLicenceInfo: Equatable {
             self.init(serving: false, state: "unreadable", text: Self.unreadableText)
             return
         }
-        let text = (object["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = sanitizeLicenceText((object["text"] as? String) ?? "")
         self.init(serving: serving,
                   state: object["state"] as? String ?? "unreadable",
                   text: text.isEmpty && !serving ? Self.unreadableText : text)
@@ -65,7 +88,7 @@ func spanDACServing(_ status: [String: Any]) -> Bool {
 /// serving: what happened, what MusicTUI does instead, then SpanDAC's own
 /// sentence. The output name is the one every other surface uses.
 func spanDACNotLicensedLine(_ text: String) -> String {
-    let detail = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let detail = sanitizeLicenceText(text)
     let head = "\(companionName) is installed but not licensed - using the \(musicTUIOutputName) output instead."
     return detail.isEmpty ? head : head + " " + detail
 }

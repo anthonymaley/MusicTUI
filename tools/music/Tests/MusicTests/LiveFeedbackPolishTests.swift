@@ -2050,4 +2050,104 @@ final class LiveFeedbackPolishTests: XCTestCase {
         let rExplicit = await explicitMoodReader.read("chill late night jazz")
         XCTAssertEqual(rExplicit, .card(DJCard(kind: .moodMix, genre: "Bossa Nova", mood: .chill)))
     }
+
+    func testTrialReminderTextAndOutputTabRendering() {
+        // Days 1-10: silent (`text` empty).
+        let earlyTrial = SpanDACLicenceInfo(status: ["licence": ["serving": true, "state": "trial", "text": ""]])
+        XCTAssertNil(earlyTrial?.trialReminderText)
+
+        // Days 11-14: subtle reminder carried cleanly, ANSI/control sanitized.
+        let lateTrial = SpanDACLicenceInfo(status: [
+            "licence": ["serving": true, "state": "trial", "text": "Trial: 3 days left"]
+        ])
+        XCTAssertEqual(lateTrial?.trialReminderText, "Trial: 3 days left")
+
+        let dirtyTrial = SpanDACLicenceInfo(status: [
+            "licence": ["serving": true, "state": "trial", "text": "\u{1B}[31mTrial:\n 2\tdays left\u{1B}[0m"]
+        ])
+        XCTAssertEqual(dirtyTrial?.trialReminderText, "Trial: 2 days left")
+
+        // Licensed and expired states never emit a trial reminder.
+        let licensed = SpanDACLicenceInfo(status: [
+            "licence": ["serving": true, "state": "licensed", "text": "Licensed"]
+        ])
+        XCTAssertNil(licensed?.trialReminderText)
+        let expired = SpanDACLicenceInfo(status: [
+            "licence": ["serving": false, "state": "trial_expired", "text": "Your 14-day trial ended."]
+        ])
+        XCTAssertNil(expired?.trialReminderText)
+
+        // Round 2 I1: Non-serving expired-trial messages also sanitize ANSI escapes and newlines
+        // (both through SpanDACLicenceInfo(status:) and direct spanDACNotLicensedLine(_:)).
+        let dirtyExpired = SpanDACLicenceInfo(status: [
+            "licence": ["serving": false, "state": "trial_expired",
+                        "text": "\u{1B}[31mYour 14-day trial ended.\n\u{1B}]0;evil\u{07}Activate in Companion.\u{1B}[0m"]
+        ])
+        XCTAssertEqual(dirtyExpired?.text, "Your 14-day trial ended. Activate in Companion.")
+        let notLicensedLine = spanDACNotLicensedLine("\u{1B}[31mTrial ended.\n\tEnter key.\u{1B}[0m")
+        XCTAssertFalse(notLicensedLine.contains("\u{1B}"))
+        XCTAssertFalse(notLicensedLine.contains("\n"))
+        XCTAssertTrue(notLicensedLine.hasSuffix("Trial ended. Enter key."))
+
+        let onlyEscapesExpired = SpanDACLicenceInfo(status: [
+            "licence": ["serving": false, "state": "trial_expired", "text": "\u{1B}[31m\n\u{1B}[0m"]
+        ])
+        XCTAssertEqual(onlyEscapesExpired?.text, SpanDACLicenceInfo.unreadableText)
+
+        // SpeakersScene Output tab renders the days 11-14 reminder under This Mac,
+        // and clears it cleanly once licensed (or silent days 1-10).
+        let routing = makeRouting(mode: .musicApp, accepted: true)
+        let status = StatusStore()
+        let scene = SpeakersScene(
+            backend: AppleScriptBackend(executable: "/usr/bin/true"),
+            status: status,
+            actions: ActionRunner(status: status),
+            routing: routing,
+            confirmMusicAppPaused: { true },
+            macName: "Studio Mac",
+            fetchSpeakers: { [] },
+            fetchEQ: { _ in EQSnapshot(enabled: false, current: nil, presets: []) },
+            macSocketExists: { false }
+        )
+        let snap = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
+        let frame = shellLayout(width: 100, height: 30)
+
+        scene.deliverMacStatusForTest(readiness: .ready, output: nil, trialReminder: "Trial: 3 days left")
+        XCTAssertTrue(scene.tick(snapshot: snap))
+        let renderedTrial = scene.render(frame: frame, snapshot: snap)
+        XCTAssertTrue(renderedTrial.contains("Trial: 3 days left"),
+                      "Output tab should show the subtle days 11-14 trial reminder under This Mac")
+
+        scene.deliverMacStatusForTest(readiness: .ready, output: nil, trialReminder: nil)
+        XCTAssertTrue(scene.tick(snapshot: snap))
+        let renderedLicensed = scene.render(frame: frame, snapshot: snap)
+        XCTAssertFalse(renderedLicensed.contains("Trial: 3 days left"),
+                       "Output tab must clear the trial reminder once licensed or silent")
+
+        // I2: At 80 columns with active Mac DAC route evidence occupying `secondLine`,
+        // the trial reminder renders on its own dim line so neither message truncates away!
+        let narrowRouting = makeRouting(mode: .musicApp, accepted: true)
+        narrowRouting.macRouteStore.set(true)
+        let narrowScene = SpeakersScene(
+            backend: AppleScriptBackend(executable: "/usr/bin/true"),
+            status: status,
+            actions: ActionRunner(status: status),
+            routing: narrowRouting,
+            confirmMusicAppPaused: { true },
+            macName: "Anthony's MacBook!",
+            fetchSpeakers: { [] },
+            fetchEQ: { _ in EQSnapshot(enabled: false, current: nil, presets: []) },
+            macSocketExists: { false }
+        )
+        narrowScene.macRouteEvidenceLine = { "converted to 192 kHz: DAC limit — rate unconfirmed" }
+        narrowScene.deliverMacStatusForTest(readiness: .ready,
+                                            output: SourceOutputInfo(dac: .connected, name: "SSL 2+", maxRateHz: 192000),
+                                            trialReminder: "Trial: 3 days left")
+        XCTAssertTrue(narrowScene.tick(snapshot: snap))
+        let renderedNarrow = narrowScene.render(frame: shellLayout(width: 80, height: 30), snapshot: snap)
+        XCTAssertTrue(renderedNarrow.contains("converted to 192 kHz"),
+                      "Active DAC evidence must stay visible at 80 columns")
+        XCTAssertTrue(renderedNarrow.contains("Trial: 3 days left"),
+                      "Trial reminder must stay visible on its own dim line at 80 columns alongside long DAC evidence")
+    }
 }
