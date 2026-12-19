@@ -78,6 +78,8 @@ struct DJCard: Equatable, Sendable {
     static let maxArtists = 5
     /// Maximum distinct albums in an `albumMix`.
     static let maxAlbums = 5
+    /// Maximum distinct genres in a `genreMix`.
+    static let maxGenres = 5
     /// Earliest release year accepted in an `eraMix`.
     static let minYear = 1900
     /// Maximum year span (`endYear - startYear`) accepted in an `eraMix`.
@@ -88,21 +90,30 @@ struct DJCard: Equatable, Sendable {
     let artists: [String]
     let albums: [String]
     let genre: String?
+    let genres: [String]
     let startYear: Int?
     let endYear: Int?
     let mood: DJMood?
 
     init(kind: Kind, artist: String? = nil, artists: [String] = [],
-         albums: [String] = [], genre: String? = nil, startYear: Int? = nil,
-         endYear: Int? = nil, mood: DJMood? = nil) {
+         albums: [String] = [], genre: String? = nil, genres: [String] = [],
+         startYear: Int? = nil, endYear: Int? = nil, mood: DJMood? = nil) {
         self.kind = kind
         self.artist = artist
         self.artists = artists
         self.albums = albums
         self.genre = genre
+        self.genres = genres
         self.startYear = startYear
         self.endYear = endYear
         self.mood = mood
+    }
+
+    /// Unified list of genres for `.genreMix` (whether single `genre` or multi `genres`).
+    var resolvedGenres: [String] {
+        if !genres.isEmpty { return genres }
+        if let genre { return [genre] }
+        return []
     }
 
     static let unsupported = DJCard(kind: .unsupported)
@@ -159,11 +170,17 @@ struct DJCard: Equatable, Sendable {
             return DJCard(kind: .albumMix, artist: artist.value, albums: unique)
 
         case Kind.genreMix.rawValue:
-            guard let genre = cleanField(raw.genre) else { return .unsupported }
-            return DJCard(kind: .genreMix, genre: genre)
+            guard let unique = parseGenreMix(rawGenre: raw.genre, rawGenres: raw.genres) else {
+                return .unsupported
+            }
+            if unique.count == 1 {
+                return DJCard(kind: .genreMix, genre: unique[0])
+            }
+            return DJCard(kind: .genreMix, genres: unique)
 
         case Kind.genreUnheard.rawValue:
-            guard let genre = cleanField(raw.genre) else { return .unsupported }
+            let g = resolveSingleGenre(rawGenre: raw.genre, rawGenres: raw.genres, required: true)
+            guard g.valid, let genre = g.value else { return .unsupported }
             return DJCard(kind: .genreUnheard, genre: genre)
 
         case Kind.eraMix.rawValue:
@@ -173,19 +190,129 @@ struct DJCard: Equatable, Sendable {
                   end <= currentYear + 1,
                   (end - start) <= maxYearSpan
             else { return .unsupported }
-            let genre = tryOptionalField(raw.genre)
+            let genre = resolveSingleGenre(rawGenre: raw.genre, rawGenres: raw.genres, required: false)
             guard genre.valid else { return .unsupported }
             return DJCard(kind: .eraMix, genre: genre.value, startYear: start, endYear: end)
 
         case Kind.moodMix.rawValue:
             guard let mood = DJMood.parse(raw.mood) else { return .unsupported }
-            let genre = tryOptionalField(raw.genre)
+            let genre = resolveSingleGenre(rawGenre: raw.genre, rawGenres: raw.genres, required: false)
             guard genre.valid else { return .unsupported }
             return DJCard(kind: .moodMix, genre: genre.value, mood: mood)
 
         default:
             return .unsupported
         }
+    }
+
+    /// Split a single raw genre string on commas (e.g. `"Jazz, Fusion, and Rock"` ->
+    /// `["Jazz", "Fusion", "Rock"]`), rejecting control chars before trimming,
+    /// empty segments, or empty normalized values. Non-comma names (`"Rhythm and Blues"`,
+    /// `"Drum & Bass"`) stay intact.
+    private static func expandRawGenreEntry(_ raw: String) -> [String]? {
+        guard !raw.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            return nil
+        }
+        guard let cleaned = cleanField(raw) else { return nil }
+        if !cleaned.contains(",") {
+            guard !djNormalizeCuratedGenre(cleaned).isEmpty else { return nil }
+            return [cleaned]
+        }
+        let parts = cleaned.split(separator: ",", omittingEmptySubsequences: false).map { part -> String in
+            var s = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = s.lowercased()
+            if lower.hasPrefix("and ") {
+                s = String(s.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if lower.hasPrefix("& ") {
+                s = String(s.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return s
+        }
+        var out: [String] = []
+        for p in parts {
+            guard let cleanPart = cleanField(p),
+                  !djNormalizeCuratedGenre(cleanPart).isEmpty else { return nil }
+            out.append(cleanPart)
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// Unified multi-genre parser for `.genreMix`: expands comma-packed strings in
+    /// BOTH `rawGenre` and `rawGenres`, reconciles equivalent scalar+array outputs,
+    /// enforces raw `1...maxGenres` BEFORE deduplication, and rejects malformed fields.
+    private static func parseGenreMix(rawGenre: String?, rawGenres: [String]?) -> [String]? {
+        var expandedFromArray: [String]? = nil
+        if let rawGenres {
+            guard !rawGenres.isEmpty, rawGenres.count <= maxGenres else { return nil }
+            var items: [String] = []
+            for entry in rawGenres {
+                guard let parts = expandRawGenreEntry(entry) else { return nil }
+                items.append(contentsOf: parts)
+                guard items.count <= maxGenres else { return nil }
+            }
+            expandedFromArray = items
+        }
+
+        var expandedFromScalar: [String]? = nil
+        if let rawGenre {
+            let opt = tryOptionalField(rawGenre)
+            guard opt.valid else { return nil }
+            if let scalarText = opt.value {
+                guard let parts = expandRawGenreEntry(scalarText),
+                      parts.count <= maxGenres else { return nil }
+                expandedFromScalar = parts
+            }
+        }
+
+        var combined: [String]
+        switch (expandedFromArray, expandedFromScalar) {
+        case (let arr?, let scalar?):
+            // When the model fills both `genre` and `genres`, require `scalar` to be
+            // an exact normalized subset of `arr` (e.g. `genre: "Jazz"` with
+            // `genres: ["Jazz", "Rock"]`, or `genre: "Jazz, Rock"` with `["Jazz", "Rock"]`).
+            // Contradictory outputs like `genre: "Jazz Fusion"` + `genres: ["Jazz", "Fusion"]`
+            // or `genre: "Rock"` + `genres: ["Jazz", "Soul"]` fail closed.
+            let arrNorms = Set(arr.map(djNormalizeCuratedGenre))
+            let scalarNorms = Set(scalar.map(djNormalizeCuratedGenre))
+            guard scalarNorms.isSubset(of: arrNorms) else { return nil }
+            combined = arr
+        case (let arr?, nil):
+            combined = arr
+        case (nil, let scalar?):
+            combined = scalar
+        case (nil, nil):
+            return nil
+        }
+
+        var unique: [String] = []
+        var seen = Set<String>()
+        for entry in combined {
+            let norm = djNormalizeCuratedGenre(entry)
+            guard !norm.isEmpty else { return nil }
+            if seen.insert(norm).inserted {
+                unique.append(entry)
+            }
+        }
+        return unique.isEmpty ? nil : unique
+    }
+
+    /// Resolve a single genre qualifier for kinds that only support one genre
+    /// (`genreUnheard`, `eraMix`, `moodMix`). Never silently discards a populated
+    /// `raw.genres` field: fails closed if >1 distinct genre is supplied or if
+    /// `raw.genre` and `raw.genres` disagree.
+    private static func resolveSingleGenre(rawGenre: String?, rawGenres: [String]?,
+                                           required: Bool) -> (valid: Bool, value: String?) {
+        let hasNonEmptyGenres = rawGenres.map { !$0.isEmpty } ?? false
+        let scalarOpt = tryOptionalField(rawGenre)
+        guard scalarOpt.valid else { return (false, nil) }
+        if !hasNonEmptyGenres && scalarOpt.value == nil {
+            return required ? (false, nil) : (true, nil)
+        }
+        guard let parsed = parseGenreMix(rawGenre: rawGenre, rawGenres: hasNonEmptyGenres ? rawGenres : nil),
+              parsed.count == 1 else {
+            return (false, nil)
+        }
+        return (true, parsed[0])
     }
 
     /// Optional text field: `nil` or blank is absent (valid); non-blank must pass `cleanField`
@@ -220,18 +347,20 @@ struct DJRawCard: Equatable, Sendable {
     var artists: [String]?
     var albums: [String]?
     var genre: String?
+    var genres: [String]?
     var startYear: Int?
     var endYear: Int?
     var mood: String?
 
     init(kind: String, artist: String? = nil, artists: [String]? = nil,
-         albums: [String]? = nil, genre: String? = nil, startYear: Int? = nil,
-         endYear: Int? = nil, mood: String? = nil) {
+         albums: [String]? = nil, genre: String? = nil, genres: [String]? = nil,
+         startYear: Int? = nil, endYear: Int? = nil, mood: String? = nil) {
         self.kind = kind
         self.artist = artist
         self.artists = artists
         self.albums = albums
         self.genre = genre
+        self.genres = genres
         self.startYear = startYear
         self.endYear = endYear
         self.mood = mood
@@ -335,6 +464,12 @@ struct DJBackedReader: DJReader {
         if card.kind != .unsupported, DJRequestPhrases.isSimilarityOrNegation(trimmed, card: card) {
             return .card(.unsupported)
         }
+        // Defence in depth against small models truncating a 6+ genre list down to 5:
+        // count non-framing comma items (and trailing "X and Y" conjunctions while
+        // preserving compound genres like "Rhythm and Blues" / "Drum & Bass").
+        if card.kind == .genreMix, djEstimatedPromptGenreListCount(trimmed) > DJCard.maxGenres {
+            return .card(.unsupported)
+        }
         // Defence in depth for small on-device models dropping optional `genre` on
         // era requests like "90s trip hop": recover residual genre words from the
         // prompt so an era+genre request never silently degrades to a generic decade mix,
@@ -352,6 +487,64 @@ struct DJBackedReader: DJReader {
         }
         return .card(card)
     }
+}
+
+/// Estimate the number of distinct list items in a comma-separated genre prompt
+/// for truncation defense (`> DJCard.maxGenres`). Excludes standalone polite /
+/// framing segments (`"please"`, `"hey dj"`, `"play"`) and preserves compound
+/// genre names (`"rhythm and blues"`, `"drum and bass"`, `"rock and roll"`).
+private func djEstimatedPromptGenreListCount(_ prompt: String) -> Int {
+    guard prompt.contains(",") else { return 1 }
+    let framing: Set<String> = [
+        "please", "pls", "thanks", "thank you", "play", "play me", "give me",
+        "mix", "playlist", "hey", "hey dj", "dj", "ok", "okay", "music", "songs",
+    ]
+    let compoundAndGenres: Set<String> = [
+        "rhythm and blues", "rhythm & blues", "drum and bass", "drum & bass",
+        "rock and roll", "rock & roll", "r & b", "r and b",
+    ]
+    let trailingSuffixes = [
+        " thank you", " please", " pls", " thanks",
+        " playlist", " music", " songs", " mix",
+    ]
+    let outerPunct = CharacterSet(charactersIn: ".!?;:\"'")
+    let rawParts = prompt.split(separator: ",")
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: outerPunct) }
+        .filter { !$0.isEmpty }
+    let contentParts = rawParts.filter { !framing.contains($0.lowercased()) }
+    var count = 0
+    for (idx, part) in contentParts.enumerated() {
+        var lower = part.lowercased()
+        // On the final content segment, strip recognized trailing polite/framing words
+        // before checking compound genre names or splitting an "X and Y" / "X & Y"
+        // conjunction (e.g. "blues and reggae, please" -> 2, "rhythm and blues please" -> 1).
+        if idx == contentParts.count - 1 {
+            var stripped = true
+            while stripped {
+                stripped = false
+                for suffix in trailingSuffixes where lower.hasSuffix(suffix) {
+                    lower = String(lower.dropLast(suffix.count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .trimmingCharacters(in: outerPunct)
+                    stripped = true
+                }
+            }
+            if lower.isEmpty || framing.contains(lower) { continue }
+            if !lower.hasPrefix("and "), !lower.hasPrefix("& "),
+               !compoundAndGenres.contains(lower) {
+                if let r = lower.range(of: " and ") ?? lower.range(of: " & ") {
+                    let left = String(lower[..<r.lowerBound]).trimmingCharacters(in: .whitespaces)
+                    let right = String(lower[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    if !left.isEmpty, !right.isEmpty, !framing.contains(left), !framing.contains(right) {
+                        count += 2
+                        continue
+                    }
+                }
+            }
+        }
+        count += 1
+    }
+    return count
 }
 
 /// Outcome of analyzing residual non-era words on an `eraMix` card whose model
@@ -466,11 +659,11 @@ enum DJRequestPhrases {
     private static let contextualNegationPattern: NSRegularExpression =
         try! NSRegularExpression(pattern: #"(?:,\s*(not|no)|\band\s+not)\b"#, options: [.caseInsensitive])
     /// Bare `no <word>` or `not <word>` on era/genre/mood cards (which never name
-    /// artists like `"No Doubt"`): catches `"90s no rock"`, `"90s not pop"`, etc.,
-    /// while preserving the real genre `"no wave"` and unheard-genre phrasing
-    /// `"have not heard/played/listened"`.
+    /// artists like `"No Doubt"`): catches `"90s no rock"`, `"90s not pop"`,
+    /// `"jazz no \"rock\""`, and Unicode `"no Électro"`, while preserving the real
+    /// genre `"no wave"` and unheard-genre phrasing `"have not heard/played/listened"`.
     private static let bareGenreEraNegationPattern: NSRegularExpression =
-        try! NSRegularExpression(pattern: #"\b(no|not)\s+([a-zA-Z0-9]+)\b"#, options: [.caseInsensitive])
+        try! NSRegularExpression(pattern: #"\b(no|not)\s+["'“‘(\[]*([\p{L}\p{N}]+)"#, options: [.caseInsensitive])
 
     private static let patterns: [NSRegularExpression] = [
         // similarity
@@ -508,7 +701,14 @@ enum DJRequestPhrases {
                       let nextRange = Range(m.range(at: 2), in: collapsed) else { return true }
                 let kw = collapsed[kwRange].lowercased()
                 let next = collapsed[nextRange].lowercased()
-                if kw == "no" && next == "wave" { continue }
+                if kw == "no" && next == "wave" {
+                    if kind == .genreMix {
+                        let hasNoWave = card?.resolvedGenres.contains { djNormalizeCuratedGenre($0) == "no wave" } ?? false
+                        if hasNoWave { continue }
+                    } else {
+                        continue
+                    }
+                }
                 if kind == .genreUnheard, kw == "not",
                    ["heard", "played", "listened", "spun"].contains(next) { continue }
                 return true
@@ -524,6 +724,7 @@ enum DJRequestPhrases {
         case .artistMix:      namedArtists = card?.artist.map { [$0.lowercased()] } ?? []
         case .multiArtistMix: namedArtists = card?.artists.map { $0.lowercased() } ?? []
         case .albumMix:       namedArtists = card?.albums.map { $0.lowercased() } ?? []
+        case .genreMix:       namedArtists = card?.resolvedGenres.map { $0.lowercased() } ?? []
         default:              namedArtists = []
         }
         for m in matches {
@@ -546,6 +747,11 @@ enum DJRequestPhrases {
                     || tail.hasPrefix(",")
                     || tail.hasPrefix(" and ")
                     || tail.hasPrefix(" & ")
+                    || tail == " please"
+                    || tail == " pls"
+                    || tail == " music"
+                    || tail == " songs"
+                    || tail == " mix"
             }
             if !matchesArtist { return true }
         }

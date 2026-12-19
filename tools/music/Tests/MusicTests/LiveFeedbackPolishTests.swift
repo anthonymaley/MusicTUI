@@ -848,6 +848,77 @@ final class LiveFeedbackPolishTests: XCTestCase {
         )
         XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix", genre: "   ")), .unsupported)
         XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz\nFusion")), .unsupported)
+        // Multi-genre validation: array, comma-packed single field, dedupe, bounds, control chars.
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genres: ["Jazz", "Fusion", "Rock"])),
+            DJCard(kind: .genreMix, genres: ["Jazz", "Fusion", "Rock"])
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz, Fusion, and Rock")),
+            DJCard(kind: .genreMix, genres: ["Jazz", "Fusion", "Rock"])
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genres: ["Jazz", "jazz"])),
+            DJCard(kind: .genreMix, genre: "Jazz")
+        )
+        XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix", genres: [])), .unsupported)
+        XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix",
+                                                  genres: ["A", "B", "C", "D", "E", "F"])), .unsupported)
+        XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz, , Rock")), .unsupported)
+        XCTAssertEqual(DJCard.validated(DJRawCard(kind: "genreMix", genres: ["Jazz", "Ro\u{1B}ck"])), .unsupported)
+        // B1: Incompatible populated `genres` on moodMix / eraMix / genreUnheard never silently disappears!
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "moodMix", genres: ["Jazz", "Soul"], mood: "chill")),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "eraMix", genre: "Jazz", genres: ["Jazz", "Soul"],
+                                       startYear: 1990, endYear: 1999)),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreUnheard", genre: "Jazz", genres: ["Jazz", "Soul"])),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "moodMix", genres: ["Jazz"], mood: "chill")),
+            DJCard(kind: .moodMix, genre: "Jazz", mood: .chill)
+        )
+        // I1: Unified comma-splitting across BOTH `genre` and `genres`, reconciliation,
+        // contradictory scalar+array rejection, and >5 rejection.
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genres: ["Jazz, Rock"])),
+            DJCard(kind: .genreMix, genres: ["Jazz", "Rock"])
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz, Rock", genres: ["Jazz", "Rock"])),
+            DJCard(kind: .genreMix, genres: ["Jazz", "Rock"])
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz", genres: ["Jazz", "Rock"])),
+            DJCard(kind: .genreMix, genres: ["Jazz", "Rock"])
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Jazz Fusion", genres: ["Jazz", "Fusion"])),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Rock", genres: ["Jazz", "Soul"])),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genres: ["Jazz, Rock, Soul, Pop, Blues, Funk"])),
+            .unsupported
+        )
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Funk", genres: ["Jazz", "Rock", "Soul", "Pop", "Blues"])),
+            .unsupported
+        )
+        // Does not split non-comma genre names like "Rhythm and Blues" or "Drum & Bass".
+        XCTAssertEqual(
+            DJCard.validated(DJRawCard(kind: "genreMix", genre: "Rhythm and Blues")),
+            DJCard(kind: .genreMix, genre: "Rhythm and Blues")
+        )
 
         XCTAssertEqual(
             DJCard.validated(DJRawCard(kind: "albumMix", artist: "Radiohead",
@@ -1682,6 +1753,114 @@ final class LiveFeedbackPolishTests: XCTestCase {
         XCTAssertEqual(KeyPress.read(), .delete)
     }
 
+    func testMultiGenrePickerBalancesRareGenresDeduplicatesHybridsAndWorksEndToEnd() async {
+        // Negation vs real genre "No Wave" on multi-genre prompts (including I3 quotes, Unicode & polite suffix).
+        let okNoWave = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "genreMix", genres: ["Jazz", "No Wave"])))
+        let rNoWave = await okNoWave.read("jazz, no wave")
+        XCTAssertEqual(rNoWave, .card(DJCard(kind: .genreMix, genres: ["Jazz", "No Wave"])))
+        let rNoWavePlease = await okNoWave.read("jazz, no wave please")
+        XCTAssertEqual(rNoWavePlease, .card(DJCard(kind: .genreMix, genres: ["Jazz", "No Wave"])))
+
+        let negReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "genreMix", genres: ["Jazz", "Fusion"])))
+        let rNeg1 = await negReader.read("jazz, fusion, not rock")
+        XCTAssertEqual(rNeg1, .card(.unsupported))
+        let rNeg2 = await negReader.read("jazz, fusion, no rock")
+        XCTAssertEqual(rNeg2, .card(.unsupported))
+        let rNegQuoted = await negReader.read("jazz and soul but no \"rock\"")
+        XCTAssertEqual(rNegQuoted, .card(.unsupported))
+        let rNegUnicode = await negReader.read("jazz and soul no Électro")
+        XCTAssertEqual(rNegUnicode, .card(.unsupported))
+
+        // I2: Unambiguous 6-genre comma-separated or conjunction prompt truncated to 5 fails closed,
+        // while valid 5-genre prompts with polite framing or compound genre names pass!
+        let fiveCard = DJRawCard(kind: "genreMix", genres: ["Jazz", "Rock", "Soul", "Funk", "Blues"])
+        let truncReader = DJBackedReader(backend: PolishScriptedBackend(fiveCard))
+        let r6Comma = await truncReader.read("jazz, rock, soul, funk, blues, reggae")
+        XCTAssertEqual(r6Comma, .card(.unsupported))
+        let r6And = await truncReader.read("jazz, rock, soul, funk, blues and reggae")
+        XCTAssertEqual(r6And, .card(.unsupported))
+        let r6AndPlease = await truncReader.read("jazz, rock, soul, funk, blues and reggae, please")
+        XCTAssertEqual(r6AndPlease, .card(.unsupported))
+        let r6AndGluedPlease = await truncReader.read("jazz, rock, soul, funk, blues and reggae please")
+        XCTAssertEqual(r6AndGluedPlease, .card(.unsupported))
+        let r5Trail = await truncReader.read("jazz, rock, soul, funk, blues, please")
+        XCTAssertEqual(r5Trail, .card(DJCard(kind: .genreMix, genres: ["Jazz", "Rock", "Soul", "Funk", "Blues"])))
+        let r5Lead = await truncReader.read("please, jazz, rock, soul, funk, blues")
+        XCTAssertEqual(r5Lead, .card(DJCard(kind: .genreMix, genres: ["Jazz", "Rock", "Soul", "Funk", "Blues"])))
+        let rnbReader = DJBackedReader(backend: PolishScriptedBackend(
+            DJRawCard(kind: "genreMix", genres: ["Jazz", "Rock", "Soul", "Funk", "Rhythm and Blues"])))
+        let r5RnB = await rnbReader.read("jazz, rock, soul, funk, rhythm and blues")
+        XCTAssertEqual(r5RnB, .card(DJCard(kind: .genreMix, genres: ["Jazz", "Rock", "Soul", "Funk", "Rhythm and Blues"])))
+        let r5RnBPlease = await rnbReader.read("jazz, rock, soul, funk, rhythm and blues please")
+        XCTAssertEqual(r5RnBPlease, .card(DJCard(kind: .genreMix, genres: ["Jazz", "Rock", "Soul", "Funk", "Rhythm and Blues"])))
+
+        // Balanced sampling across Jazz (4), Fusion (2), Rock (4) with limit 6 -> 2 of each!
+        let songs = [
+            DJLibraryCatalogSong(persistentID: pid(1), name: "J1", artist: "A", album: "A", genre: "Jazz"),
+            DJLibraryCatalogSong(persistentID: pid(2), name: "J2", artist: "A", album: "A", genre: "Jazz"),
+            DJLibraryCatalogSong(persistentID: pid(3), name: "J3", artist: "A", album: "A", genre: "Jazz"),
+            DJLibraryCatalogSong(persistentID: pid(4), name: "J4", artist: "A", album: "A", genre: "Jazz"),
+            DJLibraryCatalogSong(persistentID: pid(5), name: "F1", artist: "B", album: "B", genre: "Fusion"),
+            DJLibraryCatalogSong(persistentID: pid(6), name: "F2", artist: "B", album: "B", genre: "Fusion"),
+            DJLibraryCatalogSong(persistentID: pid(7), name: "R1", artist: "C", album: "C", genre: "Rock"),
+            DJLibraryCatalogSong(persistentID: pid(8), name: "R2", artist: "C", album: "C", genre: "Rock"),
+            DJLibraryCatalogSong(persistentID: pid(9), name: "R3", artist: "C", album: "C", genre: "Rock"),
+            DJLibraryCatalogSong(persistentID: pid(10), name: "R4", artist: "C", album: "C", genre: "Rock"),
+        ]
+        let pick = djPickMultiGenre(songs, genres: ["Jazz", "Fusion", "Rock"],
+                                    limit: 6, shuffler: PolishIdentityShuffle())
+        guard case .picked(let chosen) = pick else {
+            return XCTFail("expected .picked, got \(pick)")
+        }
+        XCTAssertEqual(chosen.count, 6)
+        XCTAssertEqual(Set(chosen.map(\.persistentID)).count, 6, "Must never duplicate tracks")
+        XCTAssertEqual(chosen.filter { $0.genre == "Jazz" }.count, 2)
+        XCTAssertEqual(chosen.filter { $0.genre == "Fusion" }.count, 2)
+        XCTAssertEqual(chosen.filter { $0.genre == "Rock" }.count, 2)
+        XCTAssertEqual(djGenreMixLine(genres: ["Jazz", "Fusion", "Rock"], songs: chosen.count),
+                       "Jazz, Fusion & Rock · 6 songs")
+
+        // Hybrid track matching both Jazz & Rock never duplicates and still preserves Jazz-only track.
+        let hybridSongs = [
+            DJLibraryCatalogSong(persistentID: pid(1), name: "Jazz Rock Hybrid", artist: "A", album: "A", genre: "Jazz Rock"),
+            DJLibraryCatalogSong(persistentID: pid(2), name: "Pure Jazz", artist: "B", album: "B", genre: "Jazz"),
+        ]
+        if case .picked(let hChosen) = djPickMultiGenre(hybridSongs, genres: ["Jazz", "Rock"],
+                                                        limit: 2, shuffler: PolishIdentityShuffle()) {
+            XCTAssertEqual(Set(hChosen.map(\.name)), ["Jazz Rock Hybrid", "Pure Jazz"])
+        } else {
+            XCTFail("expected .picked for hybrid songs")
+        }
+
+        // Missing genre fails closed naming the missing genre.
+        XCTAssertEqual(djPickMultiGenre(songs, genres: ["Jazz", "Fusion", "Polka"],
+                                        shuffler: PolishIdentityShuffle()),
+                       .missingGenre("Polka"))
+
+        // End-to-end DJHost open play for "jazz, fusion, rock".
+        let payload = [
+            [pid(1), pid(5), pid(7)].joined(separator: rs),
+            ["J1", "F1", "R1"].joined(separator: rs),
+            ["A", "B", "C"].joined(separator: rs),
+            ["A", "B", "C"].joined(separator: rs),
+            ["A", "B", "C"].joined(separator: rs),
+            ["Jazz", "Fusion", "Rock"].joined(separator: rs),
+            [pid(1), pid(5), pid(7)].joined(separator: rs),
+        ].joined(separator: fs)
+        let openRouting = makeRouting(mode: .musicApp, accepted: false)
+        let played = NSMutableArray()
+        let h = makeHost(routing: openRouting,
+                         reader: PolishFixedReader(.card(DJCard(kind: .genreMix, genres: ["Jazz", "Fusion", "Rock"]))),
+                         runScript: { _, _ in payload },
+                         playedQueues: played)
+        askAndWait(h.host, "jazz, fusion, rock")
+        XCTAssertEqual(h.host.model.stage, .playing("Jazz, Fusion & Rock · 3 songs"))
+        drain(h.actions)
+        XCTAssertEqual(Set((played.firstObject as? AppQueue)?.tracks.map(\.name) ?? []), ["J1", "F1", "R1"])
+    }
+
     #if canImport(FoundationModels)
     func testDJModelSchemaIncludesGenreMixAndAlbumMixAndDecodesGeneratedContent() throws {
         guard #available(macOS 26, *) else { return }
@@ -1698,11 +1877,20 @@ final class LiveFeedbackPolishTests: XCTestCase {
         XCTAssertEqual(decodedAlbum.albums, ["In Rainbows", "King of Limbs"])
 
         let genreContent = try GeneratedContent(json: """
-        {"kind":"genreMix","artist":null,"artists":null,"albums":null,"genre":"Jazz Fusion","startYear":null,"endYear":null,"mood":null}
+        {"kind":"genreMix","artist":null,"artists":null,"albums":null,"genre":"Jazz Fusion","genres":null,"startYear":null,"endYear":null,"mood":null}
         """)
         let decodedGenre = try DJAppleBackend.decode(genreContent)
         XCTAssertEqual(decodedGenre.kind, "genreMix")
         XCTAssertEqual(decodedGenre.genre, "Jazz Fusion")
+
+        let multiGenreContent = try GeneratedContent(json: """
+        {"kind":"genreMix","artist":null,"artists":null,"albums":null,"genre":null,"genres":["Jazz","Fusion","Rock"],"startYear":null,"endYear":null,"mood":null}
+        """)
+        let decodedMultiGenre = try DJAppleBackend.decode(multiGenreContent)
+        XCTAssertEqual(decodedMultiGenre.kind, "genreMix")
+        XCTAssertEqual(decodedMultiGenre.genres, ["Jazz", "Fusion", "Rock"])
+        XCTAssertEqual(DJCard.validated(decodedMultiGenre),
+                       DJCard(kind: .genreMix, genres: ["Jazz", "Fusion", "Rock"]))
     }
     #endif
 }

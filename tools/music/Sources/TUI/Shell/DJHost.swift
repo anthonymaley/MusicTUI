@@ -369,8 +369,9 @@ final class DJHost {
                 return albumMixOutcome(artistName: card.artist, chosenArtist: nil, albums: card.albums,
                                        seams: seams, stamp: stamp, report: report, live: live)
             case .genreMix:
-                guard let genre = card.genre else { return .message(djUnsupportedRequest) }
-                return plainGenreOutcome(genre: genre, seams: seams, stamp: stamp,
+                let genres = card.resolvedGenres
+                guard !genres.isEmpty else { return .message(djUnsupportedRequest) }
+                return plainGenreOutcome(genres: genres, seams: seams, stamp: stamp,
                                          report: report, live: live)
             case .genreUnheard:
                 guard let genre = card.genre else { return .message(djUnsupportedRequest) }
@@ -483,31 +484,38 @@ final class DJHost {
         }
     }
 
-    /// Plain genre mix over MusicTUI's local Music.app library (without an unheard-days window).
-    private func plainGenreOutcome(genre: String, seams: DJSeams, stamp: DJStamp,
+    /// Plain genre mix (1 to 5 genres) over MusicTUI's local Music.app library (without an unheard-days window).
+    private func plainGenreOutcome(genres: [String], seams: DJSeams, stamp: DJStamp,
                                    report: @escaping (DJOutcome) -> Void,
                                    live: @escaping () -> Bool) -> DJOutcome? {
         guard live() else { return nil }
+        let title = djGenreMixTitle(genres: genres)
         do {
             switch routing.selection {
             case .consistent(.open, .musicApp):
                 try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
                 guard live() else { return nil }
-                report(.working(genre))
+                report(.working(title))
                 let read = try djReadLibraryForCatalog(run: seams.runScript)
                 guard live() else { return nil }
-                let pick = djPickPlainGenre(read.songs, genre: genre,
-                                            limit: djGenreSongLimit, shuffler: seams.shuffler)
-                guard !pick.picked.isEmpty else {
+                switch djPickMultiGenre(read.songs, genres: genres,
+                                        limit: djGenreSongLimit, shuffler: seams.shuffler) {
+                case .missingGenre(let missing):
                     if read.songs.isEmpty, read.skippedBadIDs > 0 {
                         return .message(djLibraryMisaligned)
                     }
-                    return .message(djNoPlainGenreSongs(genre: genre))
+                    return .message(djNoPlainGenreSongs(genre: missing))
+                case .picked(let songs):
+                    guard !songs.isEmpty else {
+                        return .message(djNoPlainGenreSongs(genre: title))
+                    }
+                    guard let queue = djOpenCatalogQueue(songs, title: title) else {
+                        return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
+                    }
+                    return .plan(DJPlan(payload: .genreOpen(queue),
+                                        line: djGenreMixLine(genres: genres, songs: songs.count),
+                                        stamp: stamp))
                 }
-                guard let queue = djOpenCatalogQueue(pick.picked, title: genre) else {
-                    return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
-                }
-                return .plan(DJPlan(payload: .genreOpen(queue), line: pick.line(genre: genre), stamp: stamp))
             case .consistent(.spandacMac, _):
                 return .message(djGenreMixNeedsOpenData)
             default:

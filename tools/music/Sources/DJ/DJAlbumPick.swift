@@ -125,7 +125,7 @@ func djOpenCatalogQueue(_ songs: [DJLibraryCatalogSong], title: String) -> AppQu
     )
 }
 
-// MARK: - Plain genre mix
+// MARK: - Plain genre mix (1 to 5 genres)
 
 struct DJPlainGenrePick: Equatable {
     /// Frozen queue order: eligible songs uniformly sampled up to `limit`, shuffled.
@@ -138,11 +138,19 @@ struct DJPlainGenrePick: Equatable {
     }
 }
 
+func djGenreMixTitle(genres: [String]) -> String {
+    djJoinArtistNames(genres.map { DJBoxModel.clean($0) }.filter { !$0.isEmpty })
+}
+
 func djPlainGenreLine(genre: String, songs: Int) -> String {
     "\(DJBoxModel.clean(genre)) \u{00B7} \(djCount(songs, "song"))"
 }
 
-/// Filter library tracks to `genre` using directional whole-token matching
+func djGenreMixLine(genres: [String], songs: Int) -> String {
+    "\(djGenreMixTitle(genres: genres)) \u{00B7} \(djCount(songs, "song"))"
+}
+
+/// Filter library tracks to a single `genre` using directional whole-token matching
 /// (`"jazz fusion"` matches `"Jazz Fusion"`, not generic `"Jazz"`), then take a
 /// uniformly random `limit` tracks in shuffled order.
 func djPickPlainGenre(_ songs: [DJLibraryCatalogSong], genre: String,
@@ -157,6 +165,89 @@ func djPickPlainGenre(_ songs: [DJLibraryCatalogSong], genre: String,
     let ordered = eligible.sorted { $0.persistentID < $1.persistentID }
     let taken = Array(shuffler.shuffled(ordered).prefix(max(0, limit)))
     return DJPlainGenrePick(picked: taken, eligible: eligible.count)
+}
+
+enum DJMultiGenrePickResult: Equatable {
+    case picked(songs: [DJLibraryCatalogSong])
+    case missingGenre(String)
+}
+
+/// Pick a balanced mix across 1–5 requested genres from the local Music.app library.
+///
+/// - Uses directional whole-token matching (`djTokenGenreMatchesNormalized`) per genre.
+/// - Fails closed with `.missingGenre` if ANY requested genre has zero matching songs.
+/// - For 1 genre, behaves identically to `djPickPlainGenre`.
+/// - For 2–5 genres, reserves 1 track per genre (smallest bucket first, preferring
+///   tracks matching fewer genres so rare genres like `Fusion` are never starved by
+///   hybrid-tagged tracks), then fills remaining slots up to `limit` via balanced
+///   round-robin across all requested genres with track-ID deduplication, and shuffles
+///   the final queue order.
+func djPickMultiGenre(_ songs: [DJLibraryCatalogSong], genres: [String],
+                      limit: Int = djGenreSongLimit, shuffler: DJShuffling) -> DJMultiGenrePickResult {
+    guard !genres.isEmpty else { return .missingGenre("") }
+    if genres.count == 1 {
+        let single = djPickPlainGenre(songs, genre: genres[0], limit: limit, shuffler: shuffler)
+        guard !single.picked.isEmpty else { return .missingGenre(genres[0]) }
+        return .picked(songs: single.picked)
+    }
+
+    let indexedSongs = songs.map { (song: $0, normGenre: djNormalizeCuratedGenre($0.genre)) }
+    var rawBuckets: [[DJLibraryCatalogSong]] = []
+    var genreHitCountByID: [String: Int] = [:]
+    for genre in genres {
+        let want = djNormalizeCuratedGenre(genre)
+        guard !want.isEmpty else { return .missingGenre(genre) }
+        let paddedWant = " \(want) "
+        let matching = indexedSongs
+            .filter { djTokenGenreMatchesNormalized(normalizedSong: $0.normGenre, paddedWanted: paddedWant) }
+            .map(\.song)
+            .sorted { $0.persistentID < $1.persistentID }
+        guard !matching.isEmpty else { return .missingGenre(genre) }
+        for s in matching { genreHitCountByID[s.persistentID, default: 0] += 1 }
+        rawBuckets.append(shuffler.shuffled(matching))
+    }
+
+    let cap = max(0, limit)
+    guard cap > 0 else { return .picked(songs: []) }
+
+    var chosen: [DJLibraryCatalogSong] = []
+    var usedIDs = Set<String>()
+
+    // Step 1: Reserve 1 song per genre (smallest buckets first), preferring tracks
+    // that belong only to this genre so shared hybrid tracks remain available if needed.
+    let reserveOrder = (0..<rawBuckets.count).sorted { rawBuckets[$0].count < rawBuckets[$1].count }
+    for idx in reserveOrder where chosen.count < cap {
+        let bucket = rawBuckets[idx]
+        if let preferred = bucket.first(where: { !usedIDs.contains($0.persistentID) && (genreHitCountByID[$0.persistentID] ?? 1) == 1 }) {
+            usedIDs.insert(preferred.persistentID)
+            chosen.append(preferred)
+        } else if let anyUnused = bucket.first(where: { !usedIDs.contains($0.persistentID) }) {
+            usedIDs.insert(anyUnused.persistentID)
+            chosen.append(anyUnused)
+        }
+        // If every song in this bucket is already in `usedIDs` (e.g. a single hybrid track
+        // matching two requested genres), that song is already in `chosen` and covers it.
+    }
+
+    // Step 2: Balanced round-robin fill up to `cap`, deduplicating by persistentID.
+    var cursors = Array(repeating: 0, count: rawBuckets.count)
+    var madeProgress = true
+    while chosen.count < cap && madeProgress {
+        madeProgress = false
+        for i in 0..<rawBuckets.count where chosen.count < cap {
+            while cursors[i] < rawBuckets[i].count {
+                let candidate = rawBuckets[i][cursors[i]]
+                cursors[i] += 1
+                if usedIDs.insert(candidate.persistentID).inserted {
+                    chosen.append(candidate)
+                    madeProgress = true
+                    break
+                }
+            }
+        }
+    }
+
+    return .picked(songs: shuffler.shuffled(chosen))
 }
 
 // MARK: - Album title normalization & matching
