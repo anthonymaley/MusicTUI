@@ -830,7 +830,8 @@ final class NowPlayingScene: Scene {
             for i in first..<min(picker.hits.count, first + pickerSlots) {
                 let hit = picker.hits[i]
                 let selected = i == picker.cursor
-                let label = truncText(DJBoxModel.clean((selected ? "\u{25B8} " : "  ") + hit.title), to: inner)
+                let rowText = djPickerRowLabel(hit, in: picker.hits)
+                let label = truncText(DJBoxModel.clean((selected ? "\u{25B8} " : "  ") + rowText), to: inner)
                 out += line(y, selected ? "\(ANSICode.bold)\(ANSICode.brightWhite)\(label)\(reset)" : label,
                             visible: label.count)
                 y += 1

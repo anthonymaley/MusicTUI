@@ -149,15 +149,30 @@ final class DJHost {
             }
             return true
         case .choose(let hit, let requestID)?:
-            // The picker's world must still be the one it was read in.
-            if let asked = askedStamp, asked != currentStamp() {
+            // The picker's world must still be the one it was read in, and the
+            // original `askedStamp` is carried into the continuation job so a
+            // concurrent play or output switch can never be silently adopted.
+            guard let asked = askedStamp, asked == currentStamp() else {
                 drop(saying: djChangedLine)
                 return true
             }
             let seams = self.seams
-            startRequest(requestID: requestID) { live, stamp, report in
+            seams.beforePickerContinuation()
+            startRequest(requestID: requestID, stamp: asked) { live, stamp, report in
                 self.artistMixOutcome(name: hit.title, chosen: hit, seams: seams, stamp: stamp,
                                       report: report, live: live)
+            }
+            return true
+        case .chooseMulti(let resolved, let remaining, let requestID)?:
+            guard let asked = askedStamp, asked == currentStamp() else {
+                drop(saying: djChangedLine)
+                return true
+            }
+            let seams = self.seams
+            seams.beforePickerContinuation()
+            startRequest(requestID: requestID, stamp: asked) { live, stamp, report in
+                self.multiArtistMixOutcome(resolved: resolved, remaining: remaining,
+                                           seams: seams, stamp: stamp, report: report, live: live)
             }
             return true
         case nil:
@@ -199,13 +214,14 @@ final class DJHost {
     // MARK: asking
 
     /// Starts one background job for a request the model just numbered, under
-    /// the session and stamp of now. A nil answer is a job that found itself
-    /// stale: nothing is delivered for it.
+    /// `fixedStamp` (for picker continuations) or the stamp of now (for a fresh
+    /// prompt). A nil answer is a job that found itself stale: nothing is delivered.
     private func startRequest(requestID: Int,
+                              stamp fixedStamp: DJStamp? = nil,
                               _ work: @escaping (_ live: @escaping () -> Bool, _ stamp: DJStamp,
                                                  _ report: @escaping (DJOutcome) -> Void) -> DJOutcome?) {
         let session = self.session
-        let stamp = currentStamp()
+        let stamp = fixedStamp ?? currentStamp()
         askedStamp = stamp
         lock.lock(); live = (session, requestID); inbox = nil; lock.unlock()
         DispatchQueue.global().async { [weak self] in
@@ -327,9 +343,21 @@ final class DJHost {
                 guard let artist = card.artist else { return .message(djUnsupportedRequest) }
                 return artistMixOutcome(name: artist, chosen: nil, seams: seams, stamp: stamp,
                                         report: report, live: live)
+            case .multiArtistMix:
+                guard card.artists.count >= 2 else { return .message(djUnsupportedRequest) }
+                return multiArtistMixOutcome(resolved: [], remaining: card.artists,
+                                             seams: seams, stamp: stamp, report: report, live: live)
             case .genreUnheard:
                 guard let genre = card.genre else { return .message(djUnsupportedRequest) }
                 return genreOutcome(genre: genre, seams: seams, stamp: stamp, live: live)
+            case .eraMix:
+                guard let start = card.startYear, let end = card.endYear else { return .message(djUnsupportedRequest) }
+                return eraOutcome(startYear: start, endYear: end, genre: card.genre,
+                                  seams: seams, stamp: stamp, report: report, live: live)
+            case .moodMix:
+                guard let mood = card.mood else { return .message(djUnsupportedRequest) }
+                return moodOutcome(mood: mood, genre: card.genre,
+                                   seams: seams, stamp: stamp, report: report, live: live)
             }
         }
     }
@@ -372,6 +400,143 @@ final class DJHost {
             return .plan(DJPlan(payload: .artistMix(mix), line: mix.line, stamp: stamp))
         } catch let error as DJArtistMixError {
             return error == .cancelled ? nil : .message(error.message)
+        } catch {
+            return .message(djErrorText(error))
+        }
+    }
+
+    /// Multi-artist mix: resolves 2–5 named artists sequentially (entering the
+    /// disambiguation picker whenever any artist is ambiguous) and builds a
+    /// balanced round-robin mix on a Companion output (same D3 ruling as `artistMix`).
+    private func multiArtistMixOutcome(resolved: [CatalogueHit], remaining: [String],
+                                       seams: DJSeams, stamp: DJStamp,
+                                       report: @escaping (DJOutcome) -> Void,
+                                       live: @escaping () -> Bool) -> DJOutcome? {
+        switch routing.selection {
+        case .consistent(.spandacMac, .musicApp): return .message(djArtistMixSpanDACOnly)
+        case .consistent(.spandacMac, _): break
+        default: return .message(djArtistMixNeedsSpanDACData)
+        }
+        seams.beforeProgress()
+        report(.working(remaining.first ?? djJoinArtistNames(resolved.map(\.title))))
+        do {
+            let choice: ProviderChoice<DJCatalogue?> = try routing.choose(.catalogSearch,
+                musicApp: { nil },
+                source: { BridgeMusicProvider(control: $0.control) })
+            guard live() else { return nil }
+            guard choice.stamp == stamp.routing, let catalogue = choice.provider else { return .message(djChangedLine) }
+
+            var currentResolved = resolved
+            for (idx, name) in remaining.enumerated() {
+                guard live() else { return nil }
+                if idx > 0 { report(.working(name)) }
+                let results = try catalogue.browseCatalogue(term: name, limit: Self.searchLimit)
+                guard live() else { return nil }
+                guard results.artistsServed else {
+                    return .message(results.artistsNote ?? CatalogueSearchResults.artistsNeedNewerSpanDAC)
+                }
+                switch djResolveArtist(named: name, in: results.artists) {
+                case .none:
+                    return .message(djNoArtistFound(name))
+                case .pick(let hits):
+                    let rest = Array(remaining.dropFirst(idx + 1))
+                    return .pick(artist: name, hits: hits,
+                                 resolvedArtists: currentResolved, remainingArtists: rest)
+                case .chosen(let hit):
+                    currentResolved.append(hit)
+                }
+            }
+            guard live() else { return nil }
+            report(.working(djJoinArtistNames(currentResolved.map(\.title))))
+            let mix = try djBuildMultiArtistMix(artists: currentResolved, catalogue: catalogue,
+                                                shuffler: seams.shuffler, isCurrent: live)
+            return .plan(DJPlan(payload: .artistMix(mix), line: mix.line, stamp: stamp))
+        } catch let error as DJArtistMixError {
+            return error == .cancelled ? nil : .message(error.message)
+        } catch {
+            return .message(djErrorText(error))
+        }
+    }
+
+    /// Era / decade mix over MusicTUI's local library year (+ optional genre) tags.
+    private func eraOutcome(startYear: Int, endYear: Int, genre: String?,
+                            seams: DJSeams, stamp: DJStamp,
+                            report: @escaping (DJOutcome) -> Void,
+                            live: @escaping () -> Bool) -> DJOutcome? {
+        let title = djEraTitle(startYear: startYear, endYear: endYear, genre: genre)
+        do {
+            switch routing.selection {
+            case .consistent(.open, .musicApp):
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                report(.working(title))
+                let read = try djReadLibraryForEra(run: seams.runScript)
+                guard live() else { return nil }
+                let pick = djPickEra(read.songs, startYear: startYear, endYear: endYear, genre: genre,
+                                     limit: djGenreSongLimit, shuffler: seams.shuffler)
+                guard !pick.picked.isEmpty else {
+                    if read.songs.isEmpty, read.skippedBadIDs > 0 {
+                        return .message(djLibraryMisaligned)
+                    }
+                    var notes: [String] = []
+                    if pick.missingYear > 0 { notes.append("\(pick.missingYear) without a year tag skipped") }
+                    if pick.unreadableYear > 0 { notes.append("\(pick.unreadableYear) with an unreadable year skipped") }
+                    let tail = notes.isEmpty ? "" : " (\(notes.joined(separator: "; ")).)"
+                    return .message(djNoEraSongs(startYear: startYear, endYear: endYear, genre: genre) + tail)
+                }
+                guard let queue = djOpenEraQueue(pick.picked, title: title) else {
+                    return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
+                }
+                return .plan(DJPlan(payload: .genreOpen(queue),
+                                    line: pick.line(startYear: startYear, endYear: endYear, genre: genre),
+                                    stamp: stamp))
+            case .consistent(.spandacMac, _):
+                return .message(djEraNeedsOpenData)
+            default:
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                return .message(djChangedLine)
+            }
+        } catch let error as DJLibraryReadError {
+            return .message(error.message)
+        } catch {
+            return .message(djErrorText(error))
+        }
+    }
+
+    /// Mood / energy mix over MusicTUI's local library genres, grouping/comment tags, and BPM.
+    private func moodOutcome(mood: DJMood, genre: String?,
+                             seams: DJSeams, stamp: DJStamp,
+                             report: @escaping (DJOutcome) -> Void,
+                             live: @escaping () -> Bool) -> DJOutcome? {
+        let title = djMoodTitle(mood: mood, genre: genre)
+        do {
+            switch routing.selection {
+            case .consistent(.open, .musicApp):
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                report(.working(title))
+                let read = try djReadLibraryForMood(run: seams.runScript)
+                guard live() else { return nil }
+                let pick = djPickMood(read.songs, mood: mood, genre: genre,
+                                      limit: djGenreSongLimit, shuffler: seams.shuffler)
+                guard !pick.picked.isEmpty else {
+                    if read.songs.isEmpty, read.skippedBadIDs > 0 {
+                        return .message(djLibraryMisaligned)
+                    }
+                    return .message(djNoMoodSongs(mood: mood, genre: genre))
+                }
+                guard let queue = djOpenMoodQueue(pick.picked, title: title) else {
+                    return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
+                }
+                return .plan(DJPlan(payload: .genreOpen(queue),
+                                    line: pick.line(mood: mood, genre: genre),
+                                    stamp: stamp))
+            case .consistent(.spandacMac, _):
+                return .message(djMoodNeedsOpenData)
+            default:
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                return .message(djChangedLine)
+            }
+        } catch let error as DJLibraryReadError {
+            return .message(error.message)
         } catch {
             return .message(djErrorText(error))
         }

@@ -222,19 +222,27 @@ func djReadLibraryForGenre(run: (String, TimeInterval) throws -> String) throws 
 
 // MARK: - The frozen queue (MusicTUI's own data)
 
-/// The picked songs as an app-owned queue addressed by persistent ID, in the
-/// frozen order. Nil when any song's identity is not a persistent ID, or when
-/// there is nothing to queue: the whole pick fails, nothing is substituted.
-func djOpenQueue(_ songs: [DJLibrarySong], title: String) -> AppQueue? {
-    guard !songs.isEmpty else { return nil }
+/// Shared persistent-ID queue builder for local Music.app DJ picks (genre, era, mood).
+/// Nil when empty or when any entry's identity is not a valid persistent ID.
+func djBuildPersistentIDQueue(items: [(persistentID: String, name: String, artist: String, album: String)],
+                              title: String) -> AppQueue? {
+    guard !items.isEmpty else { return nil }
     var entries: [TrackListEntry] = []
-    for song in songs {
-        guard let entry = persistentIDQueueEntry(persistentID: song.persistentID, name: song.name,
-                                                 artist: song.artist, album: song.album.isEmpty ? nil : song.album)
+    entries.reserveCapacity(items.count)
+    for item in items {
+        guard let entry = persistentIDQueueEntry(persistentID: item.persistentID, name: item.name,
+                                                 artist: item.artist, album: item.album.isEmpty ? nil : item.album)
         else { return nil }
         entries.append(entry)
     }
     return AppQueue(playlistName: persistentIDQueueSource, tracks: entries, currentIndex: 1, displayName: title)
+}
+
+/// The picked songs as an app-owned queue addressed by persistent ID, in the
+/// frozen order. Nil when any song's identity is not a persistent ID, or when
+/// there is nothing to queue: the whole pick fails, nothing is substituted.
+func djOpenQueue(_ songs: [DJLibrarySong], title: String) -> AppQueue? {
+    djBuildPersistentIDQueue(items: songs.map { ($0.persistentID, $0.name, $0.artist, $0.album) }, title: title)
 }
 
 // MARK: - SpanDAC's data

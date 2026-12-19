@@ -16,20 +16,36 @@ import FoundationModels
 // same choices and descriptions as the macro version it replaces.
 @available(macOS 26, *)
 enum DJModelSchema {
-    static let kinds = ["artistMix", "genreUnheard", "unsupported"]
+    static let kinds = ["artistMix", "multiArtistMix", "genreUnheard", "eraMix", "moodMix", "unsupported"]
+    static let moods = DJMood.allCases.map(\.rawValue)
 
     static func make() throws -> GenerationSchema {
         let kind = DynamicGenerationSchema(name: "DJModelKind", anyOf: kinds)
+        let mood = DynamicGenerationSchema(name: "DJModelMood", anyOf: moods)
+        let artists = DynamicGenerationSchema(arrayOf: DynamicGenerationSchema(type: String.self),
+                                              minimumElements: 2, maximumElements: DJCard.maxArtists)
         let card = DynamicGenerationSchema(name: "DJModelCard", properties: [
             .init(name: "kind",
-                  description: "artistMix: the user asks to play a mix of one named artist's albums. genreUnheard: the user asks for music of one genre that they have not heard or played in a while. unsupported: anything else, including music similar to or like an artist, anything excluded or negated, and anything not about those two.",
+                  description: "artistMix: a mix of one named artist's albums. multiArtistMix: a mix combining 2 to 5 named artists. genreUnheard: music of one genre the user has not heard or played lately. eraMix: music from a decade, year, or year range (optionally within one genre). moodMix: music matching one supported mood or energy profile (optionally within one genre). unsupported: anything else, including music similar to or like an artist, anything excluded or negated, artist+era combinations, or non-music requests.",
                   schema: kind),
             .init(name: "artist",
-                  description: "The one artist named by the user, spelled as the artist is normally known. Only for artistMix; otherwise leave empty.",
+                  description: "The single artist named by the user, spelled as normally known. Only for artistMix; otherwise leave nil.",
                   schema: DynamicGenerationSchema(type: String.self), isOptional: true),
+            .init(name: "artists",
+                  description: "The 2 to 5 artists named by the user, in order. Only for multiArtistMix; otherwise leave nil.",
+                  schema: artists, isOptional: true),
             .init(name: "genre",
-                  description: "The one genre named by the user, as a short common genre name such as Jazz. Only for genreUnheard; otherwise leave empty.",
+                  description: "One short common genre name such as Jazz or Trip Hop. Required for genreUnheard; optional for eraMix and moodMix ONLY if the user named a genre; otherwise leave nil.",
                   schema: DynamicGenerationSchema(type: String.self), isOptional: true),
+            .init(name: "startYear",
+                  description: "Four-digit inclusive start year (e.g. 1990 for 90s, 1994 for 1994). Required for eraMix; otherwise leave nil.",
+                  schema: DynamicGenerationSchema(type: Int.self), isOptional: true),
+            .init(name: "endYear",
+                  description: "Four-digit inclusive end year (e.g. 1999 for 90s, 1994 for 1994). Required for eraMix; otherwise leave nil.",
+                  schema: DynamicGenerationSchema(type: Int.self), isOptional: true),
+            .init(name: "mood",
+                  description: "One supported mood/energy profile: chill, focus, lateNight, mellow, upbeat, workout, energetic, or melancholy. Only for moodMix; otherwise leave nil.",
+                  schema: mood, isOptional: true),
         ])
         return try GenerationSchema(root: card, dependencies: [])
     }
@@ -41,11 +57,14 @@ struct DJAppleBackend: DJModelBackend {
     You read one short music request and fill in a card. You never answer the request and you never play anything.
 
     Choose the kind:
-    - artistMix: the request asks for a mix of the albums or music OF one named artist or band ("a mix of Radiohead albums", "play some Miles Davis"). Set artist to that name.
-    - genreUnheard: the request asks for music of one genre the user has not heard or played in a while ("cool jazz I haven't heard in a while", "some old house I haven't played lately"). Set genre to the genre name, such as Jazz.
-    - unsupported: everything else. In particular, always choose unsupported when the request asks for music LIKE, SIMILAR TO, or in the style of an artist ("like Tribe Called Quest", "similar to Radiohead", "sounds like Bonobo"), when it excludes or negates something ("anything but jazz", "not rock", "no country", "without Drake"), when it names no artist and no genre, when it names more than one artist or genre, or when it is not a music request.
+    - artistMix: a mix of the albums or music OF one named artist or band ("a mix of Radiohead albums", "play some Miles Davis"). Set artist to that name.
+    - multiArtistMix: a mix combining 2 to 5 explicitly named artists ("mix of Fouk and Floating Points", "Radiohead, Portishead and Massive Attack"). Set artists to those names.
+    - genreUnheard: music of one genre the user has not heard or played in a while ("cool jazz I haven't heard in a while", "some old house I haven't played lately"). Set genre to the genre name.
+    - eraMix: music from a specific decade, year, or year range, optionally with one genre ("90s trip hop" -> startYear 1990, endYear 1999, genre "Trip Hop"; "1970s jazz" -> 1970..1979, genre "Jazz"; "80s music" -> 1980..1989, genre nil; "1994" -> 1994..1994).
+    - moodMix: music for a mood or energy level, optionally with one genre ("chill late night jazz" -> mood lateNight or chill, genre "Jazz"; "upbeat workout electronic" -> mood workout, genre "Electronic"; "mellow focus" -> mood focus, genre nil). Only use moods from: chill, focus, lateNight, mellow, upbeat, workout, energetic, melancholy.
+    - unsupported: everything else. Always choose unsupported when the request asks for music LIKE, SIMILAR TO, or in the style of an artist ("like Tribe Called Quest", "similar to Radiohead", "sounds like Bonobo"), when it excludes or negates something ("anything but jazz", "not rock", "no country", "without Drake"), when it asks for a specific artist constrained to an era ("90s Radiohead"), when it asks for more than 5 artists, when it names a specific track or playlist rather than a mix/era/mood/genre, or when it is not a music request.
 
-    Never invent an artist or a genre that the request does not contain. When unsure, choose unsupported.
+    Never invent an artist, genre, year, or mood that the request does not contain. When unsure, choose unsupported.
     """
 
     func currentAvailability() -> DJUnavailable? {
@@ -63,14 +82,21 @@ struct DJAppleBackend: DJModelBackend {
         }
     }
 
+    static func decode(_ card: GeneratedContent) throws -> DJRawCard {
+        DJRawCard(kind: try card.value(String.self, forProperty: "kind"),
+                  artist: try card.value(String?.self, forProperty: "artist"),
+                  artists: try card.value([String]?.self, forProperty: "artists"),
+                  genre: try card.value(String?.self, forProperty: "genre"),
+                  startYear: try card.value(Int?.self, forProperty: "startYear"),
+                  endYear: try card.value(Int?.self, forProperty: "endYear"),
+                  mood: try card.value(String?.self, forProperty: "mood"))
+    }
+
     func classify(_ prompt: String) async throws -> DJRawCard {
         let session = LanguageModelSession(model: SystemLanguageModel.default, instructions: Self.instructions)
         do {
             let response = try await session.respond(to: prompt, schema: try DJModelSchema.make())
-            let card = response.content
-            return DJRawCard(kind: try card.value(String.self, forProperty: "kind"),
-                             artist: try card.value(String?.self, forProperty: "artist"),
-                             genre: try card.value(String?.self, forProperty: "genre"))
+            return try Self.decode(response.content)
         } catch let error as LanguageModelSession.GenerationError {
             switch error {
             case .unsupportedLanguageOrLocale: throw DJBackendError.unavailable(.unsupportedLanguage)

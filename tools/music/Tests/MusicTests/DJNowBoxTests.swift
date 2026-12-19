@@ -538,7 +538,8 @@ final class DJNowBoxTests: XCTestCase {
         f.reader.answer("music like tribe called quest", with: .card(.unsupported))
         askAndWait(f, "music like tribe called quest")
         XCTAssertEqual(message(f), djUnsupportedRequest)
-        XCTAssertEqual(djUnsupportedRequest, "The DJ can do artist mixes and genres you haven't heard lately for now.")
+        XCTAssertEqual(djUnsupportedRequest,
+                       "The DJ can do artist or multi-artist mixes, genres you haven't heard lately, decades/eras, and moods for now.")
         XCTAssertTrue(screen(f).contains(djUnsupportedRequest), "the refusal is not on screen")
         drain(f.actions)
         assertNothingPlayed(f)

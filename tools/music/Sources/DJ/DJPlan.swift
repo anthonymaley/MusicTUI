@@ -36,15 +36,17 @@ struct DJPlan: Equatable {
 /// A background request's answer, as the box applies it.
 enum DJOutcome: Equatable {
     case message(String)
-    /// The DJ understood and is looking things up (the artist's name).
+    /// The DJ understood and is looking things up (the artist, era, mood, or genre).
     case working(String)
-    case pick(artist: String, hits: [CatalogueHit])
+    case pick(artist: String, hits: [CatalogueHit],
+              resolvedArtists: [CatalogueHit] = [], remainingArtists: [String] = [])
     case plan(DJPlan)
 }
 
 // MARK: - The words
 
-let djUnsupportedRequest = "The DJ can do artist mixes and genres you haven't heard lately for now."
+let djUnsupportedRequest =
+    "The DJ can do artist or multi-artist mixes, genres you haven't heard lately, decades/eras, and moods for now."
 
 /// A reader call that has not answered by then is abandoned.
 let djReaderTimeoutSeconds: TimeInterval = 20
@@ -67,6 +69,20 @@ func djNoArtistFound(_ name: String) -> String { "No artist found for \(name)." 
 func djNoGenreSongs(genre: String, days: Int) -> String {
     "No \(genre) songs you haven't played in \(days) days."
 }
+
+func djNoEraSongs(startYear: Int, endYear: Int, genre: String?) -> String {
+    "No \(djEraTitle(startYear: startYear, endYear: endYear, genre: genre)) songs found in your library."
+}
+
+func djNoMoodSongs(mood: DJMood, genre: String?) -> String {
+    "No \(djMoodTitle(mood: mood, genre: genre)) songs found in your library."
+}
+
+let djEraNeedsOpenData =
+    "Era mixes use year tags from your local Music library (not exposed by \(companionName) yet). Switch data to MusicTUI on the Output tab."
+
+let djMoodNeedsOpenData =
+    "Mood mixes use genres, tags, and BPM from your local Music library (not exposed by \(companionName) yet). Switch data to MusicTUI on the Output tab."
 
 let djLibraryReadTimedOut = "MusicTUI took too long to read your library, so the DJ couldn't use it. Nothing played."
 let djLibraryMisaligned = "MusicTUI's library read didn't line up, so the DJ didn't use it. Nothing played."

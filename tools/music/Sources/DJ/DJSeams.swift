@@ -30,6 +30,10 @@ struct DJSeams {
     /// reports its progress. Does nothing in the app; a test parks the job here
     /// to close and reopen the box under it.
     var beforeProgress: () -> Void = {}
+    /// Called right after picker stamp validation and before launching the
+    /// picker continuation job. Does nothing in production; a test uses it to
+    /// advance `playSerial` or switch outputs in that exact race window.
+    var beforePickerContinuation: () -> Void = {}
 
     /// The shell's wiring: Apple's model, the real AppleScript runner, the
     /// shell's queue store and hand-off. Constructs nothing and reads nothing

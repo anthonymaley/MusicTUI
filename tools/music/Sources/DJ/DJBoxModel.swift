@@ -28,6 +28,10 @@ struct DJBoxModel {
         let artist: String
         let hits: [CatalogueHit]
         var cursor = 0
+        /// Already-resolved artists in an in-progress `multiArtistMix`.
+        var resolvedArtists: [CatalogueHit] = []
+        /// Remaining artist names to resolve after this picker in a `multiArtistMix`.
+        var remainingArtists: [String] = []
     }
 
     enum Stage: Equatable {
@@ -46,6 +50,7 @@ struct DJBoxModel {
     enum Emission: Equatable {
         case ask(prompt: String, requestID: Int)
         case choose(CatalogueHit, requestID: Int)
+        case chooseMulti(resolved: [CatalogueHit], remaining: [String], requestID: Int)
     }
 
     /// What an answer did to the box.
@@ -74,7 +79,9 @@ struct DJBoxModel {
         case .typing: return nil
         case .reading: return "Asking the DJ\u{2026}"
         case .working(let what): return "Looking up \(what)\u{2026}"
-        case .pick(let picker): return "Which \(picker.artist)? \u{2191}\u{2193} to move, Enter to play"
+        case .pick(let picker):
+            let verb = picker.remainingArtists.isEmpty ? "play" : "continue"
+            return "Which \(picker.artist)? \u{2191}\u{2193} to move, Enter to \(verb)"
         case .playing(let line): return "Playing: \(line)"
         case .message(let text): return text
         }
@@ -144,8 +151,16 @@ struct DJBoxModel {
             guard picker.hits.indices.contains(picker.cursor) else { return Outcome() }
             let hit = picker.hits[picker.cursor]
             requestID += 1
-            stage = .working(hit.title)
-            return Outcome(changed: true, emission: .choose(hit, requestID: requestID))
+            if picker.resolvedArtists.isEmpty && picker.remainingArtists.isEmpty {
+                stage = .working(hit.title)
+                return Outcome(changed: true, emission: .choose(hit, requestID: requestID))
+            }
+            let resolved = picker.resolvedArtists + [hit]
+            let label = picker.remainingArtists.first ?? djJoinArtistNames(resolved.map(\.title))
+            stage = .working(label)
+            return Outcome(changed: true, emission: .chooseMulti(resolved: resolved,
+                                                                 remaining: picker.remainingArtists,
+                                                                 requestID: requestID))
         case .typing, .reading, .working, .playing, .message:
             let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !prompt.isEmpty else { return Outcome() }
@@ -167,13 +182,15 @@ struct DJBoxModel {
         }
         switch outcome {
         case .working(let what):
-            guard case .reading = stage else { return .ignored }
-            stage = .working(Self.clean(what))
+            let cleaned = Self.clean(what)
+            if case .working(let current) = stage, current == cleaned { return .ignored }
+            stage = .working(cleaned)
         case .message(let words):
             stage = .message(Self.clean(words))
-        case .pick(let artist, let hits):
+        case .pick(let artist, let hits, let resolvedArtists, let remainingArtists):
             guard !hits.isEmpty else { return .ignored }
-            stage = .pick(Picker(artist: Self.clean(artist), hits: hits))
+            stage = .pick(Picker(artist: Self.clean(artist), hits: hits,
+                                 resolvedArtists: resolvedArtists, remainingArtists: remainingArtists))
         case .plan(let plan):
             // Played straight away: the box empties for the next request.
             stage = .playing(Self.clean(plan.line))
@@ -205,4 +222,23 @@ struct DJBoxModel {
             !($0.value < 0x20 || (0x7F...0x9F).contains($0.value))
         }))
     }
+}
+
+/// Render label for a picker candidate row. When `hits` contains duplicate titles
+/// (e.g. two artists named `"Nirvana"` or `"Fouk"`), disambiguate with `subtitle`
+/// when available and distinct, falling back to `[hit.id]` so the listener can
+/// tell identical-name choices apart.
+func djPickerRowLabel(_ hit: CatalogueHit, in hits: [CatalogueHit]) -> String {
+    let sameTitle = hits.filter { $0.title == hit.title }
+    guard sameTitle.count > 1 else { return hit.title }
+    if let sub = hit.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines), !sub.isEmpty {
+        let sameSub = sameTitle.filter {
+            $0.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) == sub
+        }
+        if sameSub.count == 1 {
+            return "\(hit.title) \u{2014} \(sub)"
+        }
+        return "\(hit.title) \u{2014} \(sub) [\(hit.id)]"
+    }
+    return "\(hit.title) [\(hit.id)]"
 }

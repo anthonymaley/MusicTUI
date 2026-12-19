@@ -10,36 +10,164 @@
 // box says what it understood ("Playing: ...") the moment it plays.
 import Foundation
 
+/// Supported mood/energy profiles the DJ maps honestly onto library genres,
+/// user grouping/comment tags, and BPM metadata (when tagged).
+enum DJMood: String, CaseIterable, Equatable, Sendable {
+    case chill
+    case focus
+    case lateNight
+    case mellow
+    case upbeat
+    case workout
+    case energetic
+    case melancholy
+
+    var displayName: String {
+        switch self {
+        case .chill: return "Chill"
+        case .focus: return "Focus"
+        case .lateNight: return "Late Night"
+        case .mellow: return "Mellow"
+        case .upbeat: return "Upbeat"
+        case .workout: return "Workout"
+        case .energetic: return "Energetic"
+        case .melancholy: return "Melancholy"
+        }
+    }
+
+    /// Parse a model-supplied mood string into a canonical `DJMood` (strict allowlist).
+    static func parse(_ raw: String?) -> DJMood? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !trimmed.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+        else { return nil }
+        let compact = trimmed.lowercased()
+            .replacingOccurrences(of: "_", with: "")
+            .replacingOccurrences(of: "-", with: "")
+            .replacingOccurrences(of: " ", with: "")
+        switch compact {
+        case "chill": return .chill
+        case "focus": return .focus
+        case "latenight": return .lateNight
+        case "mellow": return .mellow
+        case "upbeat": return .upbeat
+        case "workout": return .workout
+        case "energetic": return .energetic
+        case "melancholy": return .melancholy
+        default: return nil
+        }
+    }
+}
+
 /// What the DJ understood. Only the fields its kind uses are ever set.
 struct DJCard: Equatable, Sendable {
     enum Kind: String, Equatable, Sendable {
         case artistMix
+        case multiArtistMix
         case genreUnheard
+        case eraMix
+        case moodMix
         case unsupported
     }
 
     /// The longest artist or genre the DJ will carry, after trimming.
     static let maxFieldLength = 100
+    /// Maximum distinct artists in a `multiArtistMix`.
+    static let maxArtists = 5
+    /// Earliest release year accepted in an `eraMix`.
+    static let minYear = 1900
+    /// Maximum year span (`endYear - startYear`) accepted in an `eraMix`.
+    static let maxYearSpan = 100
 
     let kind: Kind
     let artist: String?
+    let artists: [String]
     let genre: String?
+    let startYear: Int?
+    let endYear: Int?
+    let mood: DJMood?
 
-    static let unsupported = DJCard(kind: .unsupported, artist: nil, genre: nil)
+    init(kind: Kind, artist: String? = nil, artists: [String] = [],
+         genre: String? = nil, startYear: Int? = nil, endYear: Int? = nil,
+         mood: DJMood? = nil) {
+        self.kind = kind
+        self.artist = artist
+        self.artists = artists
+        self.genre = genre
+        self.startYear = startYear
+        self.endYear = endYear
+        self.mood = mood
+    }
+
+    static let unsupported = DJCard(kind: .unsupported)
 
     /// Validate a model's raw output. Anything that is not a well-formed card of
     /// a known kind becomes `.unsupported`; a field the kind does not use is dropped.
-    static func validated(_ raw: DJRawCard) -> DJCard {
+    static func validated(_ raw: DJRawCard,
+                          currentYear: Int = Calendar(identifier: .gregorian).component(.year, from: Date())) -> DJCard {
         switch raw.kind {
         case Kind.artistMix.rawValue:
             guard let artist = cleanField(raw.artist) else { return .unsupported }
-            return DJCard(kind: .artistMix, artist: artist, genre: nil)
+            return DJCard(kind: .artistMix, artist: artist)
+
+        case Kind.multiArtistMix.rawValue:
+            // Enforce the schema's raw element bounds (2...maxArtists) BEFORE deduplication
+            // so a 1-element array or an oversized >5-element array with duplicates never
+            // silently slips past the contract.
+            guard let rawArtists = raw.artists,
+                  rawArtists.count >= 2, rawArtists.count <= maxArtists else { return .unsupported }
+            var unique: [String] = []
+            var seen = Set<String>()
+            for entry in rawArtists {
+                // Reject any malformed, overlong, or control-character artist entry wholesale.
+                guard let cleaned = cleanField(entry) else { return .unsupported }
+                let norm = djNormalizedArtistName(cleaned)
+                if seen.insert(norm).inserted {
+                    unique.append(cleaned)
+                }
+            }
+            if unique.count == 1 {
+                return DJCard(kind: .artistMix, artist: unique[0])
+            }
+            return DJCard(kind: .multiArtistMix, artists: unique)
+
         case Kind.genreUnheard.rawValue:
             guard let genre = cleanField(raw.genre) else { return .unsupported }
-            return DJCard(kind: .genreUnheard, artist: nil, genre: genre)
+            return DJCard(kind: .genreUnheard, genre: genre)
+
+        case Kind.eraMix.rawValue:
+            guard let start = raw.startYear, let end = raw.endYear,
+                  start >= minYear,
+                  start <= end,
+                  end <= currentYear + 1,
+                  (end - start) <= maxYearSpan
+            else { return .unsupported }
+            let genre = tryOptionalGenre(raw.genre)
+            guard genre.valid else { return .unsupported }
+            return DJCard(kind: .eraMix, genre: genre.value, startYear: start, endYear: end)
+
+        case Kind.moodMix.rawValue:
+            guard let mood = DJMood.parse(raw.mood) else { return .unsupported }
+            let genre = tryOptionalGenre(raw.genre)
+            guard genre.valid else { return .unsupported }
+            return DJCard(kind: .moodMix, genre: genre.value, mood: mood)
+
         default:
             return .unsupported
         }
+    }
+
+    /// Optional genre field: `nil` or blank is absent (valid); non-blank must pass `cleanField`
+    /// so control characters or overlong strings fail closed instead of silently vanishing.
+    private static func tryOptionalGenre(_ raw: String?) -> (valid: Bool, value: String?) {
+        guard let raw else { return (true, nil) }
+        if raw.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+            return (false, nil)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return (true, nil) }
+        guard trimmed.count <= maxFieldLength else { return (false, nil) }
+        return (true, trimmed)
     }
 
     /// Trimmed, nonempty, bounded, and free of control characters (an escape
@@ -54,11 +182,27 @@ struct DJCard: Equatable, Sendable {
     }
 }
 
-/// A model's output before validation: strings exactly as it produced them.
+/// A model's output before validation: strings and bounds exactly as it produced them.
 struct DJRawCard: Equatable, Sendable {
     var kind: String
     var artist: String?
+    var artists: [String]?
     var genre: String?
+    var startYear: Int?
+    var endYear: Int?
+    var mood: String?
+
+    init(kind: String, artist: String? = nil, artists: [String]? = nil,
+         genre: String? = nil, startYear: Int? = nil, endYear: Int? = nil,
+         mood: String? = nil) {
+        self.kind = kind
+        self.artist = artist
+        self.artists = artists
+        self.genre = genre
+        self.startYear = startYear
+        self.endYear = endYear
+        self.mood = mood
+    }
 }
 
 /// Why the DJ cannot read at all. Five distinct states, each with its own words.
@@ -153,9 +297,10 @@ struct DJBackedReader: DJReader {
 
         let card = DJCard.validated(raw)
         // Defence in depth: the model is told to refuse these, but a returned
-        // artistMix or genreUnheard card for a "like X" or "not X" request is
-        // exactly the misread this DJ cannot honour, so code refuses it too.
-        if card.kind != .unsupported, DJRequestPhrases.isSimilarityOrNegation(trimmed) {
+        // card for a "like X" or "not X" request is exactly the misread this DJ
+        // cannot honour, so code refuses it too (while preserving comma-separated
+        // artist lists containing real artist names like "No Doubt" / "Not Waving").
+        if card.kind != .unsupported, DJRequestPhrases.isSimilarityOrNegation(trimmed, card: card) {
             return .card(.unsupported)
         }
         return .card(card)
@@ -166,11 +311,14 @@ struct DJBackedReader: DJReader {
 /// Phrase-based on purpose: bare words ("no", "like", "but", "skip") are inside
 /// real artist names (No Doubt, Nothing But Thieves, Skip James).
 enum DJRequestPhrases {
+    private static let contextualNegationPattern: NSRegularExpression =
+        try! NSRegularExpression(pattern: #"(?:,\s*(not|no)|\band\s+not)\b"#, options: [.caseInsensitive])
+
     private static let patterns: [NSRegularExpression] = [
         // similarity
         #"\b(sounds?|sounded) like\b"#,
         #"\bsimilar to\b"#,
-        #"\b(songs?|music|stuff|tracks?|something|anything|artists?|bands?|more|things?) like\b"#,
+        #"\b(mix|playlist|vibe|mood|songs?|music|stuff|tracks?|something|anything|artists?|bands?|more|things?) like\b"#,
         #"\breminds? me of\b"#,
         #"\bin the (style|vein) of\b"#,
         #"\bakin to\b"#,
@@ -181,12 +329,51 @@ enum DJRequestPhrases {
         #"\b(don'?t|do not) (want|play|like)\b"#,
     ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
-    static func isSimilarityOrNegation(_ prompt: String) -> Bool {
-        let normalized = prompt
+    static func isSimilarityOrNegation(_ prompt: String, card: DJCard? = nil) -> Bool {
+        let collapsed = prompt
             .replacingOccurrences(of: "\u{2019}", with: "'")
             .replacingOccurrences(of: "\u{2018}", with: "'")
-        let range = NSRange(normalized.startIndex..., in: normalized)
-        return patterns.contains { $0.firstMatch(in: normalized, range: range) != nil }
+            .split(whereSeparator: \.isWhitespace)
+            .joined(separator: " ")
+        let range = NSRange(collapsed.startIndex..., in: collapsed)
+        if patterns.contains(where: { $0.firstMatch(in: collapsed, range: range) != nil }) {
+            return true
+        }
+        // Contextual negation (`", not ..."`, `", no ..."`, `"and not ..."`): refuse
+        // unless the text starting at `"not"`/`"no"` is a complete validated artist
+        // name on the card (e.g. `"Radiohead, No Doubt and Portishead"`, `"Bonobo and Not Waving"`).
+        let matches = contextualNegationPattern.matches(in: collapsed, range: range)
+        guard !matches.isEmpty else { return false }
+        let namedArtists: [String]
+        switch card?.kind {
+        case .artistMix:      namedArtists = card?.artist.map { [$0.lowercased()] } ?? []
+        case .multiArtistMix: namedArtists = card?.artists.map { $0.lowercased() } ?? []
+        default:              namedArtists = []
+        }
+        for m in matches {
+            guard let swiftRange = Range(m.range, in: collapsed) else { return true }
+            let matchedPrefix = collapsed[swiftRange].lowercased()
+            let restStart: String.Index
+            if matchedPrefix.hasPrefix(",") {
+                restStart = collapsed.index(after: swiftRange.lowerBound)
+            } else {
+                // `"and not"` -> advance past `"and"` to start at `"not"`
+                restStart = collapsed.index(swiftRange.lowerBound, offsetBy: 3)
+            }
+            let candidateTail = collapsed[restStart...]
+                .trimmingCharacters(in: .whitespaces)
+                .lowercased()
+            let matchesArtist = namedArtists.contains { name in
+                guard candidateTail.hasPrefix(name) else { return false }
+                let tail = candidateTail.dropFirst(name.count)
+                return tail.isEmpty
+                    || tail.hasPrefix(",")
+                    || tail.hasPrefix(" and ")
+                    || tail.hasPrefix(" & ")
+            }
+            if !matchesArtist { return true }
+        }
+        return false
     }
 }
 
