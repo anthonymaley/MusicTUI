@@ -495,12 +495,18 @@ func runShell() {
     // Must run before poller.start() — after this line only the poller
     // touches queueStore, so there's no concurrent access and no lock needed.
     restoreQueueOnLaunch(queueStore: queueStore, appQueue: appQueue, backend: backend)
+    // Opt-in Last.fm scrobbling & Discord Rich Presence (off by default:
+    // zero threads, sockets, or HTTP unless configured in scrobble.json).
+    let integrations = PlaybackIntegrations.live()
     // The end watcher, the album proof collector and the album cleaner ride
     // the poller's tick; none runs a script while it has nothing to do.
     poller.onTick = {
         discoverPlay.watcher.tick()
         discoverPlay.collector.tick()
         discoverPlay.cleaner.tick()
+    }
+    poller.onPoll = { outcome in
+        integrations.observe(outcome)
     }
     poller.start()
     // Records Bridge's finished library plays in Music.app, on a thread of its
@@ -536,6 +542,7 @@ func runShell() {
         // had begun is settled by the next pass.
         playSync.stop()
         poller.stop()
+        integrations.stop()
         // D2: closing leaves the current song to finish and advances nothing (the
         // poller has stopped). The route's player waits out a transition already
         // running, so a correction is not cut off with its pause held, and

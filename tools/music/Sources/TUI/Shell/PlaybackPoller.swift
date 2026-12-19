@@ -227,6 +227,12 @@ final class PlaybackPoller {
         self.intervalMs = intervalMs
     }
 
+    /// Optional per-poll playback observer invoked on the poller thread for every
+    /// real poll tick (Music.app, Companion/Bridge, or blocked/stopped), delivering
+    /// the raw `PollOutcome` directly without depending on `NowPlayingStore`
+    /// render-generation changes.
+    var onPoll: ((PollOutcome) -> Void)? = nil
+
     /// Now, read from Bridge.
     ///
     /// Deliberately none of the Music.app machinery below: no artwork ladder, no
@@ -282,16 +288,20 @@ final class PlaybackPoller {
         if case .failure = result, !bridgeLink.inGrace { lastBridgeSurrounding = []; lastBridgeQueueToken = nil; lastBridgeQueueIsCatalogue = false }
 
         let outcome: PollOutcome
+        let pollObserverOutcome: PollOutcome
         switch result {
         case .success(let status):
             outcome = bridgeOutcome(status, album: album)
+            pollObserverOutcome = outcome
         case .failure:
             // One miss is absorbed: the screen keeps what it showed, exactly as
             // the Music.app path keeps its snapshot on `.unavailable`. A second
             // consecutive miss is reported as the stop it probably is.
             outcome = bridgeLink.inGrace ? lastBridgeOutcome : .stopped
+            pollObserverOutcome = bridgeLink.inGrace ? .unavailable : .stopped
         }
         lastBridgeOutcome = outcome
+        onPoll?(pollObserverOutcome)
 
         // Built fresh rather than from `snapshot(outcome:)`: context, Up Next,
         // artwork and the queue-ended menu all describe Music.app, and carrying
@@ -562,6 +572,7 @@ final class PlaybackPoller {
             case .stopped:
                 // A blocked output (C-REPAIR), or open data over a SpanDAC
                 // output, which is never committed and fails closed the same.
+                onPoll?(.stopped)
                 store.write(NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: []))
                 return
             case .musicApp:
@@ -570,6 +581,7 @@ final class PlaybackPoller {
         }
         defer { syncQueuePersistence() }
         let polled = pollNowPlaying(backend: backend)
+        onPoll?(polled)
         // On the Mac DAC route, a change of state or song is reported to SpanDAC's
         // Mac screen (S11). Off the route this is one nil check.
         appQueue.macRoute?.observePlayback(polled)

@@ -24,8 +24,9 @@ struct Music: ParsableCommand {
             Speaker.self,
             Vol.self,
             EQ.self,
-            // Auth
+            // Auth & Integrations
             Auth.self,
+            Scrobble.self,
             // Catalog
             Search.self,
             Add.self,
