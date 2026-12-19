@@ -5,6 +5,7 @@ import Foundation
 enum GlobalAction: Equatable {
     case playPause, volumeUp, volumeDown, next, prev, shuffle
     case switchScene(Int)   // 1-based index into the visible scene tabs
+    case cycleTheme
     case help
     case quit
 }
@@ -20,6 +21,7 @@ func resolveGlobalKey(_ key: KeyPress) -> GlobalAction? {
     case .char(">"), .char("."), .f9: return .next
     case .char("<"), .char(","), .f7: return .prev
     case .char("z"): return .shuffle               // 'r' reclaimed for repeat in Now Playing
+    case .char("T"): return .cycleTheme
     case .char("?"): return .help
     case .char("q"): return .quit
     case .char(let c) where c.isNumber:

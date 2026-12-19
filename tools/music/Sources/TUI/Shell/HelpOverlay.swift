@@ -216,6 +216,7 @@ func helpSections(for scene: SceneID, mode: PlaybackMode) -> [HelpSection] {
         globalEntries.append(HelpEntry(key: "z", action: "Shuffle-play current context"))
         globalEntries.append(HelpEntry(key: "+ / -", action: "Master volume \u{00B1}5"))
     }
+    globalEntries.append(HelpEntry(key: "T", action: "Cycle color theme (saved to theme.json)"))
     globalEntries.append(HelpEntry(key: "?", action: "Toggle this keybindings help"))
     globalEntries.append(HelpEntry(key: "q", action: "Quit (outside text input)"))
     globalEntries.append(HelpEntry(key: "Ctrl-C", action: "Quit cleanly from anywhere"))

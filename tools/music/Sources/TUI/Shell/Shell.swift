@@ -293,6 +293,12 @@ func runShell() {
     // Computed once (env-based, no stdin response parsing — design doc sharp
     // edge #5) and threaded into every art-rendering scene.
     let kittyEnabled = kittyGraphicsSupported(env: ProcessInfo.processInfo.environment)
+    let trueColorEnabled = supportsTrueColor(env: ProcessInfo.processInfo.environment)
+    let themeStore = ThemeStore.live
+    var themeConfig = themeStore.loadResult().config
+    let artworkAccentCache = ArtworkAccentCache()
+    ActiveThemePalette.shared.set(resolveThemePalette(config: themeConfig, artworkAccent: nil,
+                                                      trueColor: trueColorEnabled))
 
     // `MUSICTUI_SOURCE_APP` IS GONE FROM THE CODE (step 3, 2026-09-18). It was a
     // session-scoped dogfood option routing two things through the source app:
@@ -557,6 +563,7 @@ func runShell() {
             print(kittyDeleteAllEscape(), terminator: "")
             fflush(stdout)
         }
+        ActiveThemePalette.shared.reset()
         terminal.exitRawMode()
     }
 
@@ -629,6 +636,13 @@ func runShell() {
 
         if needsRender {
             needsRender = false
+            if themeConfig.preset == .auto && trueColorEnabled && themeConfig.overrides.accent == nil {
+                let artPath = (scenes[.nowPlaying] as? NowPlayingScene)?.activeArtworkPath(for: snap)
+                let artAccent = artworkAccentCache.accent(forPath: artPath)
+                ActiveThemePalette.shared.set(resolveThemePalette(config: themeConfig,
+                                                                  artworkAccent: artAccent,
+                                                                  trueColor: trueColorEnabled))
+            }
             var out = renderShellChrome(frame: frame)
             out += renderTabStrip(active: router.active, tabs: tabs, frame: frame)
             let footerW = max(1, frame.width - 4)
@@ -751,6 +765,19 @@ func runShell() {
                 }
             case .switchScene(let n):
                 if n >= 1 && n <= tabs.count { switchOrExplain(tabs[n - 1].id) }
+            case .cycleTheme:
+                let cycled = cycleThemeConfig(current: themeConfig,
+                                              diskLoad: { themeStore.loadResult() },
+                                              trueColor: trueColorEnabled,
+                                              save: { themeStore.save($0) })
+                themeConfig = cycled.next
+                let artPath = (themeConfig.preset == .auto && trueColorEnabled && themeConfig.overrides.accent == nil)
+                    ? (scenes[.nowPlaying] as? NowPlayingScene)?.activeArtworkPath(for: snap) : nil
+                let artAccent = artworkAccentCache.accent(forPath: artPath)
+                ActiveThemePalette.shared.set(resolveThemePalette(config: themeConfig,
+                                                                  artworkAccent: artAccent,
+                                                                  trueColor: trueColorEnabled))
+                status.post(cycled.toast, error: cycled.isError, ttl: 4)
             case .help:
                 break // handled ahead of globals by stepHelpOverlay
             case .quit:       return

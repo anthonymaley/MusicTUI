@@ -912,6 +912,34 @@ final class NowPlayingScene: Scene {
     /// extracted from the library by persistent ID, once tick's extraction
     /// has landed. `rest`: the library album cover resolved earlier for this
     /// album, kept as a fallback for a primary that is pending, cooling down
+    /// Path to the currently playing track's cached artwork file (Music.app
+    /// embedded art, Companion library/remote cover, or REST fallback), or nil
+    /// when playback is stopped/unavailable or no cover file is on disk yet.
+    func activeArtworkPath(for snapshot: NowPlayingSnapshot) -> String? {
+        guard case .active = snapshot.outcome else { return nil }
+        if let path = snapshot.artPath, FileManager.default.fileExists(atPath: path) {
+            return path
+        }
+        if let bridge = snapshot.bridge {
+            switch bridgeCoverSource(artworkURL: bridge.artworkURL, persistentID: bridge.persistentID) {
+            case .library(let pid):
+                artLock.lock(); let path = bridgeCoverPaths[pid]; artLock.unlock()
+                if let path, FileManager.default.fileExists(atPath: path) { return path }
+            case .remote(let url):
+                if let path = bridgeArtwork.cachedFilePath(forKey: bridgeRemoteCoverKey(url)) {
+                    return path
+                }
+            case .none:
+                break
+            }
+        }
+        let candidates = coverCandidates(snapshot)
+        if let rest = candidates.rest, let path = restArtwork.cachedFilePath(forKey: rest.key) {
+            return path
+        }
+        return nil
+    }
+
     /// or unusable.
     func coverCandidates(_ snapshot: NowPlayingSnapshot) -> (bridge: CoverCandidate?, rest: CoverCandidate?) {
         guard !menuActive(snapshot), case .active(let np) = snapshot.outcome else { return (nil, nil) }
@@ -939,7 +967,7 @@ final class NowPlayingScene: Scene {
     }
 
     /// Keyed on a hash of the URL so the on-disk cache name stays short and stable.
-    private func bridgeRemoteCoverKey(_ url: String) -> String {
+    func bridgeRemoteCoverKey(_ url: String) -> String {
         "spandac-\(String(format: "%08x", kittyImageID(forKey: url)))"
     }
 

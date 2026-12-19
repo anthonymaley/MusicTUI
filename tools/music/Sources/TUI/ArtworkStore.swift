@@ -444,6 +444,19 @@ final class ArtworkStore {
         case mismatch
     }
 
+    /// Returns the on-disk cached file path for `rawKey` (normalized via
+    /// `Self.cacheKey` to match the disk writer) if present and confined
+    /// inside `cacheDir`, or nil if not cached yet. Read-only, never triggers a fetch.
+    func cachedFilePath(forKey rawKey: String) -> String? {
+        guard !rawKey.isEmpty else { return nil }
+        let key = Self.cacheKey(rawKey)
+        let base = URL(fileURLWithPath: cacheDir).standardizedFileURL
+        let candidate = base.appendingPathComponent(key).standardizedFileURL
+        guard candidate.deletingLastPathComponent().path == base.path,
+              FileManager.default.fileExists(atPath: candidate.path) else { return nil }
+        return candidate.path
+    }
+
     /// Nil when `key`/`url` is not an installed library cover read in place.
     private func readLibraryCover(key: String, url: String) -> LibraryCoverRead? {
         guard key.hasPrefix("sd_"), let file = URL(string: url), file.isFileURL,
