@@ -416,7 +416,7 @@ func renderTimelineRows(
     func rowContent(_ row: TimelineRow) -> String {
         let indexText = row.index.map { String(format: "%02d", $0) } ?? "  "
         let marker = row.isCurrent ? "\u{25B6} " : "  "
-        let label = truncText(row.label, to: max(1, width - 6))
+        let label = truncText(DJBoxModel.clean(row.label), to: max(1, width - 6))
         return "\(marker)\(indexText)  \(label)"
     }
     var maxLen = 0

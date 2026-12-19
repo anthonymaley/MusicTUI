@@ -32,6 +32,8 @@ struct DJBoxModel {
         var resolvedArtists: [CatalogueHit] = []
         /// Remaining artist names to resolve after this picker in a `multiArtistMix`.
         var remainingArtists: [String] = []
+        /// Requested album titles carried through artist disambiguation for an `albumMix`.
+        var pendingAlbums: [String] = []
     }
 
     enum Stage: Equatable {
@@ -51,6 +53,7 @@ struct DJBoxModel {
         case ask(prompt: String, requestID: Int)
         case choose(CatalogueHit, requestID: Int)
         case chooseMulti(resolved: [CatalogueHit], remaining: [String], requestID: Int)
+        case chooseAlbumMix(artist: CatalogueHit, albums: [String], requestID: Int)
     }
 
     /// What an answer did to the box.
@@ -151,13 +154,19 @@ struct DJBoxModel {
             guard picker.hits.indices.contains(picker.cursor) else { return Outcome() }
             let hit = picker.hits[picker.cursor]
             requestID += 1
+            if !picker.pendingAlbums.isEmpty {
+                stage = .working(Self.clean(djAlbumMixTitle(artist: hit.title, albums: picker.pendingAlbums)))
+                return Outcome(changed: true, emission: .chooseAlbumMix(artist: hit,
+                                                                        albums: picker.pendingAlbums,
+                                                                        requestID: requestID))
+            }
             if picker.resolvedArtists.isEmpty && picker.remainingArtists.isEmpty {
-                stage = .working(hit.title)
+                stage = .working(Self.clean(hit.title))
                 return Outcome(changed: true, emission: .choose(hit, requestID: requestID))
             }
             let resolved = picker.resolvedArtists + [hit]
             let label = picker.remainingArtists.first ?? djJoinArtistNames(resolved.map(\.title))
-            stage = .working(label)
+            stage = .working(Self.clean(label))
             return Outcome(changed: true, emission: .chooseMulti(resolved: resolved,
                                                                  remaining: picker.remainingArtists,
                                                                  requestID: requestID))
@@ -187,10 +196,11 @@ struct DJBoxModel {
             stage = .working(cleaned)
         case .message(let words):
             stage = .message(Self.clean(words))
-        case .pick(let artist, let hits, let resolvedArtists, let remainingArtists):
+        case .pick(let artist, let hits, let resolvedArtists, let remainingArtists, let pendingAlbums):
             guard !hits.isEmpty else { return .ignored }
             stage = .pick(Picker(artist: Self.clean(artist), hits: hits,
-                                 resolvedArtists: resolvedArtists, remainingArtists: remainingArtists))
+                                 resolvedArtists: resolvedArtists, remainingArtists: remainingArtists,
+                                 pendingAlbums: pendingAlbums))
         case .plan(let plan):
             // Played straight away: the box empties for the next request.
             stage = .playing(Self.clean(plan.line))

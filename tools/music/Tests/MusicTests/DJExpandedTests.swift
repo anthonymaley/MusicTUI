@@ -117,7 +117,7 @@ final class DJExpandedTests: XCTestCase {
         if #available(macOS 26, *) {
             _ = try DJModelSchema.make()
             XCTAssertEqual(DJModelSchema.kinds,
-                           ["artistMix", "multiArtistMix", "genreUnheard", "eraMix", "moodMix", "unsupported"])
+                           ["artistMix", "multiArtistMix", "albumMix", "genreMix", "genreUnheard", "eraMix", "moodMix", "unsupported"])
             XCTAssertEqual(DJModelSchema.moods.count, DJMood.allCases.count)
 
             // Verify real GeneratedContent property extraction for optional String?, [String]?, Int? (I9).

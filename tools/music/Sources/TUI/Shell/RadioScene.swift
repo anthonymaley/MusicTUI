@@ -84,7 +84,27 @@ final class RadioScene: Scene {
     private var addText = ""
     // Internal, not private, so a test can read the refusal a person sees.
     var message: String?
+    /// Sub-view-scoped browse errors so a Live or Personal API failure (e.g.
+    /// Personal 403 on an expired user token) NEVER contaminates the local
+    /// Favorites list screen.
+    private(set) var liveFailure: String?
+    private(set) var personalFailure: String?
     private var searchInFlight = false
+    /// Monotonic generation for `/` searches so switching sub-views or pressing
+    /// Esc cancels an in-flight search and prevents a late response from
+    /// replacing the newly selected list.
+    private var searchGen = 0
+
+    /// The status line actually rendered for the active sub-view / search state.
+    var displayedMessage: String? {
+        if searching || adding { return message }
+        if !searchHits.isEmpty || searchInFlight { return message }
+        switch nav.subView {
+        case .favorites: return message
+        case .live:      return message ?? liveFailure
+        case .personal:  return message ?? personalFailure
+        }
+    }
 
     // Off-thread catalog fetches — mirrors LibraryScene's `Thread.detachNewThread`
     // + inbox-under-lock + tick()-drain discipline. RadioCatalog blocks up to 20s
@@ -109,7 +129,7 @@ final class RadioScene: Scene {
     // never duplicate it.
     private var resolveInbox: (stamp: Stamp, station: Station)? = nil
     // commitSearch's search path.
-    private var searchInbox: (stamp: Stamp, spandacData: Bool, term: String, hits: [Station], failure: String?)? = nil
+    private var searchInbox: (stamp: Stamp, gen: Int, spandacData: Bool, term: String, hits: [Station], failure: String?)? = nil
     /// How many posts each inbox has been OFFERED ("live", "personal",
     /// "lookup", "search"), accepted or not. Under `inboxLock`. Nothing reads
     /// it but tests: it is how a test knows a background post has been written
@@ -267,13 +287,17 @@ store: StationStore, catalog: RadioCatalog?,
         let key = vimAlias(key, listScene: true)
 
         // Esc here (NOT the `searching`/`adding` branches above, which handle
-        // their own Esc) clears an active search back to the current sub-view.
-        // With no search active there's nothing to clear, so it's a no-op —
-        // this must NOT eat Esc for anything else.
+        // their own Esc) clears an active/in-flight search or dismisses a
+        // transient confirmation/error message back to the active sub-view.
+        // When nothing is active it's a no-op so Esc is never eaten globally.
         if key == .escape {
-            guard !searchHits.isEmpty else { return .none }
-            searchHits = []
-            nav.cursor = 0
+            guard !searchHits.isEmpty || searchInFlight || message != nil else { return .none }
+            if !searchHits.isEmpty || searchInFlight {
+                searchGen += 1
+                searchInFlight = false
+                searchHits = []
+                nav.cursor = 0
+            }
             message = nil
             return .redraw
         }
@@ -282,21 +306,26 @@ store: StationStore, catalog: RadioCatalog?,
         switch key {
         case .up:    rKey = .up
         case .down:  rKey = .down
-        case .enter, .right: rKey = .enter
+        case .enter: rKey = .enter
         case .char("["):
-            // Switching sub-views while search results are showing would
-            // otherwise leave `rows` still pinned to `searchHits` (see the
-            // `rows` computed property) — the view would appear not to
-            // switch at all. Clear the search along with the message that
-            // describes it.
+            // Switching sub-views clears any displayed or in-flight search so a
+            // late same-stamp response can never overwrite the newly chosen tab.
+            if !searchHits.isEmpty || searchInFlight { searchGen += 1 }
+            searchInFlight = false
             searchHits = []; message = nil
             rKey = .switchPrev
         case .char("]"):
+            if !searchHits.isEmpty || searchInFlight { searchGen += 1 }
+            searchInFlight = false
             searchHits = []; message = nil
             rKey = .switchNext
         case .char("f"): rKey = .toggleFav
-        case .char("/"): searching = true; searchText = ""; message = nil; return .redraw
-        case .char("a"): adding = true; addText = ""; message = nil; return .redraw
+        case .char("/"):
+            if searchInFlight { searchGen += 1; searchInFlight = false }
+            searching = true; searchText = ""; message = nil; return .redraw
+        case .char("a"):
+            if searchInFlight { searchGen += 1; searchInFlight = false }
+            adding = true; addText = ""; message = nil; return .redraw
         default: return .none
         }
 
@@ -457,6 +486,8 @@ store: StationStore, catalog: RadioCatalog?,
             message = "✗ Search needs auth (music auth setup)"
             return
         }
+        searchGen += 1
+        let gen = searchGen
         searchInFlight = true
         message = "Searching \u{201C}\(input)\u{201D}\u{2026}"
         let term = input
@@ -482,8 +513,18 @@ store: StationStore, catalog: RadioCatalog?,
             guard let self else { return }
             self.inboxLock.lock()
             self.offered["search", default: 0] += 1
-            if Self.mayReplace(self.searchInbox?.stamp, with: stamp) {
-                self.searchInbox = (stamp, spandacData, term, hits, failure)
+            let shouldWrite: Bool
+            if let existing = self.searchInbox {
+                if existing.stamp == stamp {
+                    shouldWrite = gen >= existing.gen
+                } else {
+                    shouldWrite = Self.mayReplace(existing.stamp, with: stamp)
+                }
+            } else {
+                shouldWrite = true
+            }
+            if shouldWrite {
+                self.searchInbox = (stamp, gen, spandacData, term, hits, failure)
             }
             self.inboxLock.unlock()
         }
@@ -593,7 +634,13 @@ store: StationStore, catalog: RadioCatalog?,
         if stamp != browseStamp {
             browseStamp = stamp
             live = []; personal = []
+            if !searchHits.isEmpty {
+                searchHits = []; searchRead = nil
+                nav.cursor = 0; railScroll = 0
+                message = nil
+            }
             liveRead = nil; personalRead = nil
+            liveFailure = nil; personalFailure = nil
             liveLoaded = false; personalLoaded = false
             liveFetchStarted = false; personalFetchStarted = false
             changed = true
@@ -644,7 +691,7 @@ store: StationStore, catalog: RadioCatalog?,
             else {
                 live = freshLive.stations; liveLoaded = true; changed = true
                 liveRead = ListRead(stamp: freshLive.stamp, spandacData: freshLive.spandacData)
-                if let failure = freshLive.failure { message = "✗ " + failure }
+                liveFailure = freshLive.failure.map { "✗ " + $0 }
             }
         }
         if let freshPersonal {
@@ -652,7 +699,7 @@ store: StationStore, catalog: RadioCatalog?,
             else {
                 personal = freshPersonal.stations; personalLoaded = true; changed = true
                 personalRead = ListRead(stamp: freshPersonal.stamp, spandacData: freshPersonal.spandacData)
-                if let failure = freshPersonal.failure { message = "✗ " + failure }
+                personalFailure = freshPersonal.failure.map { "✗ " + $0 }
             }
         }
         if let freshResolve {
@@ -667,21 +714,25 @@ store: StationStore, catalog: RadioCatalog?,
                 changed = true
             }
         }
-        if let freshSearch, freshSearch.stamp != stamp {
-            staleDrops.append("search")
-            searchInFlight = false
-            searchHits = []
-            message = Self.staleSearchMessage
-            changed = true
-        } else if let freshSearch {
-            searchInFlight = false
-            searchHits = freshSearch.hits
-            searchRead = ListRead(stamp: freshSearch.stamp, spandacData: freshSearch.spandacData)
-            message = freshSearch.failure.map { "✗ \($0)" }
-                ?? (freshSearch.hits.isEmpty
-                    ? "No stations for \u{201C}\(freshSearch.term)\u{201D} — try pasting the station URL"
-                    : "Search \u{201C}\(freshSearch.term)\u{201D} — \(freshSearch.hits.count) result(s) \u{00B7} f favorite \u{00B7} Esc clear")
-            changed = true
+        if let freshSearch {
+            if freshSearch.gen != searchGen {
+                // Cancelled by a tab switch, Esc, or a newer search.
+            } else if freshSearch.stamp != stamp {
+                staleDrops.append("search")
+                searchInFlight = false
+                searchHits = []
+                message = Self.staleSearchMessage
+                changed = true
+            } else {
+                searchInFlight = false
+                searchHits = freshSearch.hits
+                searchRead = ListRead(stamp: freshSearch.stamp, spandacData: freshSearch.spandacData)
+                message = freshSearch.failure.map { "✗ \($0)" }
+                    ?? (freshSearch.hits.isEmpty
+                        ? "No stations for \u{201C}\(freshSearch.term)\u{201D} — try pasting the station URL"
+                        : "Search \u{201C}\(freshSearch.term)\u{201D} — \(freshSearch.hits.count) result(s) \u{00B7} f favorite \u{00B7} Esc clear")
+                changed = true
+            }
         }
         if pageArtLanded { pageArtRepaints += 1 }
         if artLanded || pageArtLanded { changed = true }
@@ -733,9 +784,8 @@ store: StationStore, catalog: RadioCatalog?,
         }
 
         // Row bodyTop+2: the scene's own status line — search-result counts,
-        // add confirmations, favorite errors. Distinct from the shell's global
-        // toast (footer); this is Radio's own transient message state.
-        if let m = message {
+        // add confirmations, favorite errors, and sub-view-scoped browse errors.
+        if let m = displayedMessage {
             out += ANSICode.moveTo(row: bodyTop + 2, col: z.railX)
             out += "\(ANSICode.dim)\(truncText(m, to: max(1, frame.width - z.railX)))\(ANSICode.reset)"
         }

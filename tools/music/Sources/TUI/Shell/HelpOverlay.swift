@@ -325,7 +325,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
         return [
             HelpEntry(key: "[ / ]", action: "Switch Favorites \u{00B7} Live \u{00B7} Personal"),
             HelpEntry(key: "\u{2191} / \u{2193}, j / k", action: "Move selection"),
-            HelpEntry(key: "Enter / \u{2192}", action: "Play selected station"),
+            HelpEntry(key: "Enter", action: "Play selected station"),
             HelpEntry(key: "f", action: "Favorite / unfavorite station"),
             HelpEntry(key: "/", action: "Search catalog stations"),
             HelpEntry(key: "a", action: "Add station by Apple Music share URL"),

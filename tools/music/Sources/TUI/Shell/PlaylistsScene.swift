@@ -281,6 +281,27 @@ final class PlaylistsScene: Scene {
     private var artMap: [String: (id: String, url: String)] = [:]
     private var artMapInbox: [String: (id: String, url: String)]? = nil
     private var artMapStarted = false
+    /// Local Music.app embedded cover fallback state keyed by lowercased trimmed playlist name.
+    /// Runs on its own dedicated serial queue (`localCoverQueue`), coalescing rapid navigation
+    /// to only the latest selected playlist so decorative artwork never starves previews or tracks.
+    private enum LocalCoverState {
+        case found(id: String, url: String)
+        case missing
+        case retryAfter(Date, attempts: Int)
+    }
+    private static let localCoverMaxRetries = 2
+    private static let localCoverRetryBackoff: TimeInterval = 5.0
+    private let localCoverQueue = DispatchQueue(label: "music.playlists.localCover")
+    private var localCoverState: [String: LocalCoverState] = [:]
+    private var localCoverInFlight: Set<String> = []
+    /// Pending latest-selection job carries its own epoch-bound `load` closure so a
+    /// surviving worker after a provenance switch never invokes a previous epoch's
+    /// closure or deleted temporary directory.
+    private var localCoverPending: (epoch: Int, key: String, name: String, load: (String) -> PlaylistCoverResult)? = nil // guarded by inboxLock
+    private var localCoverWorkerRunning = false                                     // guarded by inboxLock
+    private var localCoverCurrentEpoch = 0                                          // guarded by inboxLock
+    private var localCoverRESTKeys: Set<String> = []                                // guarded by inboxLock
+    private var localCoverInbox: [(epoch: Int, key: String, result: PlaylistCoverResult)] = [] // guarded by inboxLock
     private var artDirty = false
     private let kittyEnabled: Bool
     // Placement-dedup (render-thread-only, per design doc Feature 2 §3): the
@@ -789,6 +810,14 @@ final class PlaylistsScene: Scene {
         bridgePlaylistsGeneration = nil
         bridgePlaylistsInstance = nil
         playlistsReread.reset()
+        inboxLock.lock()
+        localCoverCurrentEpoch = railEpoch
+        localCoverPending = nil
+        localCoverInbox.removeAll()
+        localCoverRESTKeys.removeAll()
+        inboxLock.unlock()
+        localCoverState.removeAll()
+        localCoverInFlight.removeAll()
         libraryCovers?.cancelAll()
         bridgeDone = false
         bridgeTotal = nil
@@ -1000,9 +1029,30 @@ final class PlaylistsScene: Scene {
         let fresh = drainMeta()
         inboxLock.lock()
         let landedMap = artMapInbox; artMapInbox = nil
+        let landedLocalCovers = localCoverInbox; localCoverInbox = []
         let artLanded = artDirty; artDirty = false
         let landedNames = musicAppNamesPending; musicAppNamesPending = nil
         inboxLock.unlock()
+        for item in landedLocalCovers where item.epoch == railEpoch {
+            localCoverInFlight.remove(item.key)
+            switch item.result {
+            case .found(let id, let url):
+                localCoverState[item.key] = .found(id: id, url: url)
+                changed = true
+            case .missing:
+                localCoverState[item.key] = .missing
+            case .transientFailure:
+                let prevAttempts: Int
+                if case .retryAfter(_, let n) = localCoverState[item.key] { prevAttempts = n } else { prevAttempts = 0 }
+                let nextAttempts = prevAttempts + 1
+                if nextAttempts <= Self.localCoverMaxRetries {
+                    localCoverState[item.key] = .retryAfter(now().addingTimeInterval(Self.localCoverRetryBackoff),
+                                                            attempts: nextAttempts)
+                } else {
+                    localCoverState[item.key] = .missing
+                }
+            }
+        }
         for (idx, entry) in fresh where entry.epoch == railEpoch && idx >= 0 && idx < meta.count {
             let v = entry.meta
             meta[idx].trackCount = v.0
@@ -1013,8 +1063,78 @@ final class PlaylistsScene: Scene {
             loaded.insert(idx)
             changed = true
         }
-        if let m = landedMap { artMap = m; changed = true }
+        if let m = landedMap {
+            artMap = m
+            inboxLock.lock()
+            localCoverRESTKeys = Set(m.keys)
+            inboxLock.unlock()
+            changed = true
+        }
         if artLanded { changed = true }
+        // Local embedded-artwork fallback for Music.app playlists whenever REST
+        // artwork has no entry for the currently selected playlist (e.g. token-less
+        // user or 403/expired user token). Coalesces rapid navigation to only the
+        // latest selection on a dedicated worker queue; cancels obsolete pending
+        // work whenever selection moves to a cached, REST-covered, negative-cached,
+        // or already-running playlist; rechecks epoch and REST coverage before
+        // invoking Music.app. Never runs in Bridge mode.
+        if railSource == .musicApp,
+           plCursor >= 0, plCursor < meta.count,
+           let loadCover = sources.onPlaylistCover {
+            let plName = meta[plCursor].name
+            let normKey = plName.lowercased().trimmingCharacters(in: .whitespaces)
+            let shouldFetch: Bool
+            if normKey.isEmpty || artMap[normKey] != nil || localCoverInFlight.contains(normKey) {
+                shouldFetch = false
+            } else {
+                switch localCoverState[normKey] {
+                case nil:
+                    shouldFetch = true
+                case .found, .missing:
+                    shouldFetch = false
+                case .retryAfter(let due, _):
+                    shouldFetch = now() >= due
+                }
+            }
+            if shouldFetch {
+                localCoverInFlight.insert(normKey)
+                let epoch = railEpoch
+                var startWorker = false
+                inboxLock.lock()
+                if let replaced = localCoverPending, replaced.key != normKey {
+                    // Replaced before it started — allow that skipped row to be fetched if revisited.
+                    localCoverInFlight.remove(replaced.key)
+                }
+                localCoverPending = (epoch, normKey, plName, loadCover)
+                if !localCoverWorkerRunning {
+                    localCoverWorkerRunning = true
+                    startWorker = true
+                }
+                inboxLock.unlock()
+                if startWorker {
+                    localCoverQueue.async { [weak self] in
+                        self?.drainLocalCoverQueue()
+                    }
+                }
+            } else {
+                // Current selection does not need a queued extraction (already cached,
+                // REST-covered, missing, in-flight, or in backoff): cancel any stale
+                // pending job for a DIFFERENT playlist so it never runs obsolete work.
+                inboxLock.lock()
+                if let obsolete = localCoverPending, obsolete.key != normKey {
+                    localCoverPending = nil
+                    localCoverInFlight.remove(obsolete.key)
+                }
+                inboxLock.unlock()
+            }
+        } else {
+            inboxLock.lock()
+            if let obsolete = localCoverPending {
+                localCoverPending = nil
+                localCoverInFlight.remove(obsolete.key)
+            }
+            inboxLock.unlock()
+        }
         // C2 item 2/4: the Music.app async reload's landing — only the
         // POST-SWITCH path posts here (construction's own seed is
         // synchronous), and only if the epoch and the rail's source still
@@ -1307,6 +1427,19 @@ final class PlaylistsScene: Scene {
     /// instance. Temp `__album__` containers are never rows (filtered at drain).
     private func bridgeCoverTarget() -> LibraryCoverFetcher.Target? {
         guard railSource == .bridge, focus == .playlists, let row = currentBridgeRow(),
+              let generation = bridgePlaylistsGeneration, let instance = bridgePlaylistsInstance
+        else { return nil }
+        return LibraryCoverFetcher.Target(owner: .playlists, kind: .playlist, id: row.id,
+                                          generation: generation, libraryInstance: instance,
+                                          dataEpoch: routing.dataEpoch)
+    }
+
+    /// Already-installed cover lookup for the Bridge hero — includes `.tracks`
+    /// so drilling into a playlist keeps its already-fetched cover on screen
+    /// instead of dropping back to a gradient (without starting new fetches).
+    private func bridgeHeroCoverTarget() -> LibraryCoverFetcher.Target? {
+        guard railSource == .bridge, (focus == .playlists || focus == .tracks),
+              let row = currentBridgeRow(),
               let generation = bridgePlaylistsGeneration, let instance = bridgePlaylistsInstance
         else { return nil }
         return LibraryCoverFetcher.Target(owner: .playlists, kind: .playlist, id: row.id,
@@ -2216,7 +2349,7 @@ final class PlaylistsScene: Scene {
     private func wantedHeroCoverKey() -> String? {
         switch railSource {
         case .bridge?:
-            return bridgeCoverTarget().flatMap { libraryCovers?.cover(for: $0) }?.key
+            return bridgeHeroCoverTarget().flatMap { libraryCovers?.cover(for: $0) }?.key
         case .musicApp?:
             guard !playlists.isEmpty, plCursor >= 0, plCursor < meta.count else { return nil }
             return musicAppArtEntry(title: meta[plCursor].name)?.id
@@ -2225,8 +2358,42 @@ final class PlaylistsScene: Scene {
         }
     }
 
+    private func drainLocalCoverQueue() {
+        while true {
+            inboxLock.lock()
+            guard let job = localCoverPending else {
+                localCoverWorkerRunning = false
+                inboxLock.unlock()
+                return
+            }
+            localCoverPending = nil
+            let epochMatch = (job.epoch == localCoverCurrentEpoch)
+            let restCovered = localCoverRESTKeys.contains(job.key)
+            inboxLock.unlock()
+            guard epochMatch, !restCovered else {
+                // Epoch changed or REST artwork landed before this extraction started:
+                // skip Music.app completely (and clear in-flight if same epoch).
+                if epochMatch {
+                    inboxLock.lock()
+                    localCoverInbox.append((job.epoch, job.key, .missing))
+                    inboxLock.unlock()
+                }
+                continue
+            }
+            let result = job.load(job.name)
+            inboxLock.lock()
+            if job.epoch == localCoverCurrentEpoch {
+                localCoverInbox.append((job.epoch, job.key, result))
+            }
+            inboxLock.unlock()
+        }
+    }
+
     private func musicAppArtEntry(title: String) -> (id: String, url: String)? {
-        artMap[title.lowercased().trimmingCharacters(in: .whitespaces)]
+        let key = title.lowercased().trimmingCharacters(in: .whitespaces)
+        if let rest = artMap[key] { return rest }
+        if case .found(let id, let url) = localCoverState[key] { return (id, url) }
+        return nil
     }
 
     private func renderHero(_ z: PlaylistZones, into out: inout String, bodyTop: Int, bodyBottom: Int,
@@ -2521,7 +2688,7 @@ final class PlaylistsScene: Scene {
         // Music.app's hero uses). No artMap lookup: that is Music.app's.
         artwork.dropDemand()   // the ask below, if this view has a store cover, re-sets it
         var artBlock: ArtBlock? = nil
-        if let target = bridgeCoverTarget(), let cover = libraryCovers?.cover(for: target) {
+        if let target = bridgeHeroCoverTarget(), let cover = libraryCovers?.cover(for: target) {
             artBlock = artwork.block(key: cover.key, url: cover.url, width: gw, height: gh,
                                      kitty: kittyEnabled && gw > 0 && gh > 0) { [weak self] in
                 guard let self else { return }

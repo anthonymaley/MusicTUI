@@ -39,14 +39,15 @@ enum DJOutcome: Equatable {
     /// The DJ understood and is looking things up (the artist, era, mood, or genre).
     case working(String)
     case pick(artist: String, hits: [CatalogueHit],
-              resolvedArtists: [CatalogueHit] = [], remainingArtists: [String] = [])
+              resolvedArtists: [CatalogueHit] = [], remainingArtists: [String] = [],
+              pendingAlbums: [String] = [])
     case plan(DJPlan)
 }
 
 // MARK: - The words
 
 let djUnsupportedRequest =
-    "The DJ can do artist or multi-artist mixes, genres you haven't heard lately, decades/eras, and moods for now."
+    "The DJ can do artist, album, or multi-artist mixes, genres, unheard genres, eras, and moods."
 
 /// A reader call that has not answered by then is abandoned.
 let djReaderTimeoutSeconds: TimeInterval = 20
@@ -69,6 +70,31 @@ func djNoArtistFound(_ name: String) -> String { "No artist found for \(name)." 
 func djNoGenreSongs(genre: String, days: Int) -> String {
     "No \(genre) songs you haven't played in \(days) days."
 }
+
+func djNoPlainGenreSongs(genre: String) -> String {
+    "No \(genre) songs found in your library."
+}
+
+func djNoAlbumFound(album: String, artist: String?) -> String {
+    let cleanAlbum = DJBoxModel.clean(album)
+    if let artist {
+        let cleanArtist = DJBoxModel.clean(artist)
+        if !cleanArtist.isEmpty {
+            return "No album matching '\(cleanAlbum)' by \(cleanArtist) found."
+        }
+    }
+    return "No album matching '\(cleanAlbum)' found."
+}
+
+func djAmbiguousAlbum(album: String) -> String {
+    "Multiple artists have an album called '\(DJBoxModel.clean(album))' — include the artist name."
+}
+
+let djGenreMixNeedsOpenData =
+    "Genre mixes use genre tags from your local Music library (not exposed by \(companionName) yet). Switch data to MusicTUI on the Output tab."
+
+let djAlbumMixSpanDACOnly =
+    "The DJ plays \(companionName) catalogue album mixes on an iPhone or iPad \(companionName) only. Pick one on the Output tab, or switch data to MusicTUI for your local library."
 
 func djNoEraSongs(startYear: Int, endYear: Int, genre: String?) -> String {
     "No \(djEraTitle(startYear: startYear, endYear: endYear, genre: genre)) songs found in your library."

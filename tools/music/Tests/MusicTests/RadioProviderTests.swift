@@ -263,7 +263,13 @@ final class RadioProviderTests: XCTestCase {
 
         XCTAssertEqual(r.scene.live, [])
         XCTAssertEqual(r.scene.personal, [])
-        XCTAssertNotNil(r.scene.message, "a REST failure was silently swallowed again")
+        XCTAssertNil(r.scene.displayedMessage, "a Live/Personal REST failure must not bleed onto Favorites")
+        XCTAssertNotNil(r.scene.liveFailure, "a Live REST failure was silently swallowed again")
+        XCTAssertNotNil(r.scene.personalFailure, "a Personal REST failure was silently swallowed again")
+        _ = r.scene.handle(.char("]")) // Live
+        XCTAssertEqual(r.scene.displayedMessage, r.scene.liveFailure)
+        _ = r.scene.handle(.char("]")) // Personal
+        XCTAssertEqual(r.scene.displayedMessage, r.scene.personalFailure)
     }
 
     /// The defect itself, live-gated 2026-09-25: a developer-token-only
@@ -279,7 +285,12 @@ final class RadioProviderTests: XCTestCase {
 
         XCTAssertEqual(r.scene.personal, [])
         XCTAssertEqual(r.scene.live.map(\.name), ["REST Live"], "Live must be unaffected by the Personal 403")
-        XCTAssertEqual(r.scene.message, "✗ Personal stations need a Music User Token. Run: music auth")
+        XCTAssertNil(r.scene.displayedMessage, "Personal 403 must not appear above Favorites")
+        XCTAssertEqual(r.scene.personalFailure, "✗ Personal stations need a Music User Token. Run: music auth")
+        _ = r.scene.handle(.char("]")) // Live
+        XCTAssertNil(r.scene.displayedMessage, "Personal 403 must not appear on Live")
+        _ = r.scene.handle(.char("]")) // Personal
+        XCTAssertEqual(r.scene.displayedMessage, "✗ Personal stations need a Music User Token. Run: music auth")
     }
 
     /// Same 403, but a Music-User-Token IS on hand (expired/invalid rather
@@ -293,7 +304,11 @@ final class RadioProviderTests: XCTestCase {
         loadBoth(r)
 
         XCTAssertEqual(r.scene.personal, [])
-        XCTAssertEqual(r.scene.message, "✗ Forbidden (status 403).")
+        XCTAssertNil(r.scene.displayedMessage, "Personal 403 must not appear above Favorites")
+        XCTAssertEqual(r.scene.personalFailure, "✗ Forbidden (status 403).")
+        _ = r.scene.handle(.char("]")) // Live
+        _ = r.scene.handle(.char("]")) // Personal
+        XCTAssertEqual(r.scene.displayedMessage, "✗ Forbidden (status 403).")
     }
 
     /// A 401 is a developer-token problem (Apple's docs), which `music auth`
@@ -307,7 +322,11 @@ final class RadioProviderTests: XCTestCase {
         loadBoth(r)
 
         XCTAssertEqual(r.scene.personal, [])
-        XCTAssertEqual(r.scene.message, "✗ Unauthorized (status 401).")
+        XCTAssertNil(r.scene.displayedMessage, "Personal 401 must not appear above Favorites")
+        XCTAssertEqual(r.scene.personalFailure, "✗ Unauthorized (status 401).")
+        _ = r.scene.handle(.char("]")) // Live
+        _ = r.scene.handle(.char("]")) // Personal
+        XCTAssertEqual(r.scene.displayedMessage, "✗ Unauthorized (status 401).")
     }
 
     func testMusicAppWithoutCatalogFetchesNothingFavouritesRenderAndSearchRefusesAsShipped() throws {
@@ -371,7 +390,10 @@ final class RadioProviderTests: XCTestCase {
         loadBoth(r)
 
         XCTAssertEqual(r.scene.live, [])
-        XCTAssertEqual(r.scene.message, "✗ This \(companionName) build can't list live stations — update \(companionName)")
+        XCTAssertNil(r.scene.displayedMessage, "Live failure must not appear above Favorites")
+        XCTAssertEqual(r.scene.liveFailure, "✗ This \(companionName) build can't list live stations — update \(companionName)")
+        _ = r.scene.handle(.char("]")) // Live
+        XCTAssertEqual(r.scene.displayedMessage, "✗ This \(companionName) build can't list live stations — update \(companionName)")
         XCTAssertEqual(r.scene.personal.map(\.name), ["SpanDAC Personal"])
         XCTAssertTrue(r.rest.urls.isEmpty, "a SpanDAC failure fell back to REST")
     }

@@ -26,12 +26,15 @@ protocol Opener {
     func open(_ url: String) throws
 }
 
-/// Hands the URL to macOS via /usr/bin/open. The only impure part of this file.
+/// Hands the URL to macOS via `/usr/bin/open -g` (background: do not bring
+/// Apple Music to the foreground over the terminal). The only impure part of this file.
 struct SystemOpener: Opener {
+    static func openArguments(for url: String) -> [String] { ["-g", url] }
+
     func open(_ url: String) throws {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        p.arguments = [url]
+        p.arguments = Self.openArguments(for: url)
         try p.run()
         p.waitUntilExit()
     }

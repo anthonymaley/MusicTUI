@@ -1,4 +1,45 @@
+import CryptoKit
 import Foundation
+
+/// Outcome of local Music.app embedded-artwork extraction for a single playlist.
+/// Distinguishes confirmed absence from transient AppleScript/timeout errors so
+/// transient failures can retry with bounded backoff while confirmed absence is
+/// cached for the rail epoch.
+enum PlaylistCoverResult: Equatable {
+    case found(id: String, url: String)
+    case missing
+    case transientFailure
+}
+
+/// Private per-session temporary directory (`0o700`) for extracted local playlist
+/// covers. Owned by the session (never shared across concurrent processes, never
+/// predictable `/tmp` paths) and swept on deinit.
+final class PlaylistArtworkSessionDir {
+    let path: String
+
+    init?() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("music-pl-art-\(ProcessInfo.processInfo.processIdentifier)-\(UUID().uuidString)")
+        do {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            self.path = dir.path
+        } catch {
+            return nil
+        }
+    }
+
+    func freshFilePath() -> String {
+        URL(fileURLWithPath: path).appendingPathComponent("\(UUID().uuidString).dat").path
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(atPath: path)
+    }
+}
 
 /// The three AppleScript-backed closures the playlist browser/scene needs,
 /// plus shared caches captured inside them. Built once per browse session.
@@ -12,6 +53,10 @@ struct PlaylistDataSources {
     /// Name matching is heuristic (same class as albumArtistSet); built-in smart
     /// playlists aren't API-visible and simply never match.
     let onArtworkMap: (() -> [String: (id: String, url: String)])?
+    /// Local Music.app embedded-artwork fallback for a single playlist name
+    /// (first track with artwork, extracted off-main to a private session temp file).
+    /// Nil in Bridge mode and tests that do not exercise local extraction.
+    var onPlaylistCover: ((String) -> PlaylistCoverResult)? = nil
 
     /// C2: what a Bridge-mode `PlaylistsScene` is built with — there are no
     /// Music.app names to drive these closures, and Bridge mode never calls
@@ -617,6 +662,91 @@ func makePlaylistDataSources(backend: AppleScriptBackend, names: [String], artwo
                 }
                 return map
             }
-        }
+        },
+        onPlaylistCover: {
+            let sessionDir = PlaylistArtworkSessionDir()
+            return { playlistName in
+                guard let sessionDir else { return .transientFailure }
+                let path = sessionDir.freshFilePath()
+                return extractPlaylistArtwork(backend: backend, playlistName: playlistName, to: path)
+            }
+        }()
     )
+}
+
+/// AppleScript that extracts the first available embedded artwork from the
+/// first 5 tracks of a Music.app playlist into `path`, returning `"OK"` on
+/// success, `"NONE"` on confirmed absence (empty playlist or checked tracks
+/// with zero artworks and zero inspection/IO errors), or `"ERR"` if playlist
+/// lookup, artwork inspection, or file I/O failed so callers can retry rather
+/// than permanently negative-caching transient errors.
+func playlistArtworkScript(playlistName: String, path: String) -> String {
+    let escName = escapeAppleScriptString(playlistName)
+    let escPath = escapeAppleScriptString(path)
+    return """
+    try
+        set p to playlist "\(escName)"
+        set n to count of tracks of p
+    on error
+        return "ERR"
+    end try
+    if n > 5 then set n to 5
+    set hadErr to false
+    repeat with i from 1 to n
+        try
+            set t to track i of p
+            set artworks_ to artworks of t
+            if (count of artworks_) > 0 then
+                set artData to raw data of item 1 of artworks_
+                set fileRef to open for access POSIX file "\(escPath)" with write permission
+                try
+                    set eof of fileRef to 0
+                    write artData to fileRef
+                    close access fileRef
+                    return "OK"
+                on error
+                    set hadErr to true
+                    try
+                        close access fileRef
+                    end try
+                end try
+            end if
+        on error
+            set hadErr to true
+        end try
+    end repeat
+    if hadErr then return "ERR"
+    return "NONE"
+    """
+}
+
+/// Local embedded-artwork extraction for a Music.app playlist. Uses a short
+/// decorative timeout (5 s) and derives the `ArtworkStore` cache key from the
+/// extracted image bytes (SHA-256 prefix) so updated playlist artwork never
+/// serves stale cached bytes.
+func extractPlaylistArtwork(backend: AppleScriptBackend, playlistName: String, to path: String,
+                            timeout: TimeInterval = 5.0) -> PlaylistCoverResult {
+    guard !playlistName.isEmpty else { return .missing }
+    let raw: String
+    do {
+        raw = try backend.runMusicBlocking(playlistArtworkScript(playlistName: playlistName, path: path),
+                                           timeout: timeout)
+    } catch {
+        try? FileManager.default.removeItem(atPath: path)
+        return .transientFailure
+    }
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed == "NONE" {
+        try? FileManager.default.removeItem(atPath: path)
+        return .missing
+    }
+    guard trimmed == "OK",
+          let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
+          !bytes.isEmpty else {
+        try? FileManager.default.removeItem(atPath: path)
+        return .transientFailure
+    }
+    let digest = SHA256.hash(data: bytes).prefix(8).map { String(format: "%02x", $0) }.joined()
+    let coverKey = libraryEmbeddedCoverKey(albumID: "pl-\(digest)")
+    return .found(id: coverKey, url: URL(fileURLWithPath: path).absoluteString)
 }

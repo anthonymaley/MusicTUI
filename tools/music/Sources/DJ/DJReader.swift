@@ -64,16 +64,20 @@ struct DJCard: Equatable, Sendable {
     enum Kind: String, Equatable, Sendable {
         case artistMix
         case multiArtistMix
+        case albumMix
+        case genreMix
         case genreUnheard
         case eraMix
         case moodMix
         case unsupported
     }
 
-    /// The longest artist or genre the DJ will carry, after trimming.
+    /// The longest artist, album, or genre the DJ will carry, after trimming.
     static let maxFieldLength = 100
     /// Maximum distinct artists in a `multiArtistMix`.
     static let maxArtists = 5
+    /// Maximum distinct albums in an `albumMix`.
+    static let maxAlbums = 5
     /// Earliest release year accepted in an `eraMix`.
     static let minYear = 1900
     /// Maximum year span (`endYear - startYear`) accepted in an `eraMix`.
@@ -82,17 +86,19 @@ struct DJCard: Equatable, Sendable {
     let kind: Kind
     let artist: String?
     let artists: [String]
+    let albums: [String]
     let genre: String?
     let startYear: Int?
     let endYear: Int?
     let mood: DJMood?
 
     init(kind: Kind, artist: String? = nil, artists: [String] = [],
-         genre: String? = nil, startYear: Int? = nil, endYear: Int? = nil,
-         mood: DJMood? = nil) {
+         albums: [String] = [], genre: String? = nil, startYear: Int? = nil,
+         endYear: Int? = nil, mood: DJMood? = nil) {
         self.kind = kind
         self.artist = artist
         self.artists = artists
+        self.albums = albums
         self.genre = genre
         self.startYear = startYear
         self.endYear = endYear
@@ -131,6 +137,31 @@ struct DJCard: Equatable, Sendable {
             }
             return DJCard(kind: .multiArtistMix, artists: unique)
 
+        case Kind.albumMix.rawValue:
+            guard let rawAlbums = raw.albums,
+                  !rawAlbums.isEmpty, rawAlbums.count <= maxAlbums else { return .unsupported }
+            let artist = tryOptionalField(raw.artist)
+            guard artist.valid else { return .unsupported }
+            var unique: [String] = []
+            var seen = Set<String>()
+            for entry in rawAlbums {
+                guard let cleaned = cleanField(entry) else { return .unsupported }
+                // Deduplicate by literal normalized title so "King of Limbs" and
+                // "The King of Limbs" collapse while "In Rainbows" and
+                // "In Rainbows (Deluxe Edition)" remain distinct when both are requested.
+                let norm = djNormalizeAlbumTitleLiteral(cleaned)
+                guard !norm.isEmpty else { return .unsupported }
+                if seen.insert(norm).inserted {
+                    unique.append(cleaned)
+                }
+            }
+            guard !unique.isEmpty else { return .unsupported }
+            return DJCard(kind: .albumMix, artist: artist.value, albums: unique)
+
+        case Kind.genreMix.rawValue:
+            guard let genre = cleanField(raw.genre) else { return .unsupported }
+            return DJCard(kind: .genreMix, genre: genre)
+
         case Kind.genreUnheard.rawValue:
             guard let genre = cleanField(raw.genre) else { return .unsupported }
             return DJCard(kind: .genreUnheard, genre: genre)
@@ -142,13 +173,13 @@ struct DJCard: Equatable, Sendable {
                   end <= currentYear + 1,
                   (end - start) <= maxYearSpan
             else { return .unsupported }
-            let genre = tryOptionalGenre(raw.genre)
+            let genre = tryOptionalField(raw.genre)
             guard genre.valid else { return .unsupported }
             return DJCard(kind: .eraMix, genre: genre.value, startYear: start, endYear: end)
 
         case Kind.moodMix.rawValue:
             guard let mood = DJMood.parse(raw.mood) else { return .unsupported }
-            let genre = tryOptionalGenre(raw.genre)
+            let genre = tryOptionalField(raw.genre)
             guard genre.valid else { return .unsupported }
             return DJCard(kind: .moodMix, genre: genre.value, mood: mood)
 
@@ -157,9 +188,9 @@ struct DJCard: Equatable, Sendable {
         }
     }
 
-    /// Optional genre field: `nil` or blank is absent (valid); non-blank must pass `cleanField`
+    /// Optional text field: `nil` or blank is absent (valid); non-blank must pass `cleanField`
     /// so control characters or overlong strings fail closed instead of silently vanishing.
-    private static func tryOptionalGenre(_ raw: String?) -> (valid: Bool, value: String?) {
+    private static func tryOptionalField(_ raw: String?) -> (valid: Bool, value: String?) {
         guard let raw else { return (true, nil) }
         if raw.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
             return (false, nil)
@@ -172,7 +203,7 @@ struct DJCard: Equatable, Sendable {
 
     /// Trimmed, nonempty, bounded, and free of control characters (an escape
     /// sequence or newline in a field must never reach the screen or a script).
-    private static func cleanField(_ value: String?) -> String? {
+    static func cleanField(_ value: String?) -> String? {
         guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
               !trimmed.isEmpty,
               trimmed.count <= maxFieldLength,
@@ -187,17 +218,19 @@ struct DJRawCard: Equatable, Sendable {
     var kind: String
     var artist: String?
     var artists: [String]?
+    var albums: [String]?
     var genre: String?
     var startYear: Int?
     var endYear: Int?
     var mood: String?
 
     init(kind: String, artist: String? = nil, artists: [String]? = nil,
-         genre: String? = nil, startYear: Int? = nil, endYear: Int? = nil,
-         mood: String? = nil) {
+         albums: [String]? = nil, genre: String? = nil, startYear: Int? = nil,
+         endYear: Int? = nil, mood: String? = nil) {
         self.kind = kind
         self.artist = artist
         self.artists = artists
+        self.albums = albums
         self.genre = genre
         self.startYear = startYear
         self.endYear = endYear
@@ -295,16 +328,135 @@ struct DJBackedReader: DJReader {
             return .failed(error.localizedDescription)
         }
 
-        let card = DJCard.validated(raw)
-        // Defence in depth: the model is told to refuse these, but a returned
-        // card for a "like X" or "not X" request is exactly the misread this DJ
-        // cannot honour, so code refuses it too (while preserving comma-separated
-        // artist lists containing real artist names like "No Doubt" / "Not Waving").
+        var card = DJCard.validated(raw)
+        // Defence in depth: check similarity and negation BEFORE residual genre
+        // recovery so prompts like "90s no rock" or "90s music, not rock" fail
+        // closed immediately instead of having "no rock" treated as a genre.
         if card.kind != .unsupported, DJRequestPhrases.isSimilarityOrNegation(trimmed, card: card) {
             return .card(.unsupported)
         }
+        // Defence in depth for small on-device models dropping optional `genre` on
+        // era requests like "90s trip hop": recover residual genre words from the
+        // prompt so an era+genre request never silently degrades to a generic decade mix,
+        // and fail closed if an overly long complex qualifier cannot be resolved.
+        if card.kind == .eraMix, card.genre == nil {
+            switch djAnalyzeResidualEraGenre(from: trimmed) {
+            case .pureEra:
+                break
+            case .genre(let recovered):
+                card = DJCard(kind: .eraMix, genre: recovered,
+                              startYear: card.startYear, endYear: card.endYear)
+            case .tooComplex:
+                return .card(.unsupported)
+            }
+        }
         return .card(card)
     }
+}
+
+/// Outcome of analyzing residual non-era words on an `eraMix` card whose model
+/// output left `genre == nil`.
+enum DJResidualEraAnalysis: Equatable {
+    case pureEra
+    case genre(String)
+    case tooComplex
+}
+
+/// Convenience wrapper returning the recovered residual genre string (or `nil`
+/// for pure era / unrecoverable prompts).
+func djExtractResidualEraGenre(from prompt: String) -> String? {
+    if case .genre(let g) = djAnalyzeResidualEraGenre(from: prompt) { return g }
+    return nil
+}
+
+/// Analyze non-era words left in an `eraMix` prompt when the on-device model
+/// returns `genre: nil`:
+/// - `.pureEra` for ordinary/conversational decade prompts (`"80s music"`,
+///   `"play something from the 90s"`, `"give me a random 80s mix"`,
+///   `"90s greatest hits"`, `"90s music I grew up with"`).
+/// - `.genre(String)` for concise dropped genre qualifiers (`"90s trip hop"`,
+///   `"70s jazz fusion"`, `"'90s drum & bass"`, `"90s classic rock"`).
+/// - `.tooComplex` when >5 non-filler words remain so an unparsed qualifier
+///   fails closed instead of silently playing unrestricted decade music.
+func djAnalyzeResidualEraGenre(from prompt: String) -> DJResidualEraAnalysis {
+    let eraPatterns: [NSRegularExpression] = [
+        // "early 90s", "mid-90s", "late 1980s", "late nineties"
+        try! NSRegularExpression(
+            pattern: #"\b(?:early|mid|late)[-\s]+(?:'?\d{2}'?s|(?:19|20)\d{2}'?s|twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|noughties|aughts)\b"#,
+            options: [.caseInsensitive]
+        ),
+        // "90s", "'90s", "90's"
+        try! NSRegularExpression(
+            pattern: #"(?<![a-zA-Z0-9])'?\d{2}'?s\b"#,
+            options: [.caseInsensitive]
+        ),
+        // "1990s", "1990's", "1994", "2000s"
+        try! NSRegularExpression(
+            pattern: #"\b(?:19|20)\d{2}'?s?\b"#,
+            options: [.caseInsensitive]
+        ),
+        // Spelled-out decades
+        try! NSRegularExpression(
+            pattern: #"\b(?:twenties|thirties|forties|fifties|sixties|seventies|eighties|nineties|noughties|aughts)\b"#,
+            options: [.caseInsensitive]
+        ),
+    ]
+    let fillerWords: Set<String> = [
+        // Request framing & generic qualifiers
+        "play", "playing", "put", "on", "give", "me", "make", "build", "create",
+        "spin", "queue", "start", "please", "pls", "just", "some", "any",
+        "something", "anything", "everything", "random", "all", "only", "pure",
+        "good", "great", "greatest", "best", "top", "favorite", "favourite",
+        "throwback", "throwbacks", "nostalgia", "nostalgic", "oldies",
+        // Pronouns, prepositions & conversational filler
+        "i", "you", "we", "us", "my", "our", "your", "that", "this", "those", "these",
+        "the", "a", "an", "of", "from", "in", "during", "around", "between",
+        "to", "through", "thru", "for", "at", "by", "as", "about", "into", "out",
+        "back", "then", "when", "up",
+        "grew", "used", "listen", "listening", "listened", "loved", "love",
+        "heard", "hear", "want", "need", "feel", "feeling",
+        "is", "are", "was", "were", "be", "been", "have", "has", "had",
+        "do", "does", "did", "can", "could", "would", "should", "will",
+        // Generic music nouns
+        "music", "songs", "song", "tracks", "track", "tunes", "tune", "records", "albums",
+        "mix", "playlist", "stuff", "things", "hits", "classics", "era", "decade",
+        "years", "year", "vibes", "vibe", "jams", "library",
+    ]
+    let edgeConnectors: Set<String> = ["and", "&", "+", "or", "with"]
+    let outerPunct = CharacterSet(charactersIn: ".,!?;:\"'()[]-–—")
+
+    var working = prompt
+        .replacingOccurrences(of: "\u{2018}", with: "'")
+        .replacingOccurrences(of: "\u{2019}", with: "'")
+        .replacingOccurrences(of: "\u{2013}", with: "-")
+        .replacingOccurrences(of: "\u{2014}", with: "-")
+    for regex in eraPatterns {
+        let range = NSRange(working.startIndex..., in: working)
+        working = regex.stringByReplacingMatches(in: working, range: range, withTemplate: " ")
+    }
+
+    var tokens: [String] = []
+    for rawTok in working.split(whereSeparator: \.isWhitespace) {
+        let tok = String(rawTok).trimmingCharacters(in: outerPunct)
+        guard !tok.isEmpty else { continue }
+        let lower = tok.lowercased()
+        if fillerWords.contains(lower) { continue }
+        let hasAlnum = tok.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) })
+        if hasAlnum || tok == "&" || tok == "+" {
+            tokens.append(tok)
+        }
+    }
+    while let first = tokens.first, edgeConnectors.contains(first.lowercased()) {
+        tokens.removeFirst()
+    }
+    while let last = tokens.last, edgeConnectors.contains(last.lowercased()) {
+        tokens.removeLast()
+    }
+    if tokens.isEmpty { return .pureEra }
+    guard tokens.count <= 5 else { return .tooComplex }
+    let joined = tokens.joined(separator: " ")
+    guard let cleaned = DJCard.cleanField(joined) else { return .tooComplex }
+    return .genre(cleaned)
 }
 
 /// Phrases that mean "similar to" or "not": things the DJ has no data for.
@@ -313,6 +465,12 @@ struct DJBackedReader: DJReader {
 enum DJRequestPhrases {
     private static let contextualNegationPattern: NSRegularExpression =
         try! NSRegularExpression(pattern: #"(?:,\s*(not|no)|\band\s+not)\b"#, options: [.caseInsensitive])
+    /// Bare `no <word>` or `not <word>` on era/genre/mood cards (which never name
+    /// artists like `"No Doubt"`): catches `"90s no rock"`, `"90s not pop"`, etc.,
+    /// while preserving the real genre `"no wave"` and unheard-genre phrasing
+    /// `"have not heard/played/listened"`.
+    private static let bareGenreEraNegationPattern: NSRegularExpression =
+        try! NSRegularExpression(pattern: #"\b(no|not)\s+([a-zA-Z0-9]+)\b"#, options: [.caseInsensitive])
 
     private static let patterns: [NSRegularExpression] = [
         // similarity
@@ -339,6 +497,23 @@ enum DJRequestPhrases {
         if patterns.contains(where: { $0.firstMatch(in: collapsed, range: range) != nil }) {
             return true
         }
+        // Bare `no <X>` / `not <X>` on non-artist/non-album cards (e.g. `"90s no rock"`,
+        // `"90s not pop"`): allow only the real genre `"no wave"` and `genreUnheard`
+        // phrasing (`"not heard"`, `"not played"`, `"not listened"`, `"not spun"`).
+        if let kind = card?.kind,
+           kind == .eraMix || kind == .genreMix || kind == .genreUnheard || kind == .moodMix {
+            let bareMatches = bareGenreEraNegationPattern.matches(in: collapsed, range: range)
+            for m in bareMatches {
+                guard let kwRange = Range(m.range(at: 1), in: collapsed),
+                      let nextRange = Range(m.range(at: 2), in: collapsed) else { return true }
+                let kw = collapsed[kwRange].lowercased()
+                let next = collapsed[nextRange].lowercased()
+                if kw == "no" && next == "wave" { continue }
+                if kind == .genreUnheard, kw == "not",
+                   ["heard", "played", "listened", "spun"].contains(next) { continue }
+                return true
+            }
+        }
         // Contextual negation (`", not ..."`, `", no ..."`, `"and not ..."`): refuse
         // unless the text starting at `"not"`/`"no"` is a complete validated artist
         // name on the card (e.g. `"Radiohead, No Doubt and Portishead"`, `"Bonobo and Not Waving"`).
@@ -348,6 +523,7 @@ enum DJRequestPhrases {
         switch card?.kind {
         case .artistMix:      namedArtists = card?.artist.map { [$0.lowercased()] } ?? []
         case .multiArtistMix: namedArtists = card?.artists.map { $0.lowercased() } ?? []
+        case .albumMix:       namedArtists = card?.albums.map { $0.lowercased() } ?? []
         default:              namedArtists = []
         }
         for m in matches {

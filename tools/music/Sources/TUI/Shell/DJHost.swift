@@ -68,6 +68,9 @@ final class DJHost {
     /// Called after each answer is written to the slot (kept, not refused),
     /// with "dj". A test's hook to know a background job is done; nil in production.
     var inboxWritten: ((String) -> Void)?
+    /// Called on the background thread when a `startRequest` job exits (even when
+    /// it dropped itself as stale). Test-only synchronization hook; nil in production.
+    var backgroundJobFinished: (() -> Void)?
 
     /// The box. Readable so the scene can draw it and a test can see it.
     private(set) var model = DJBoxModel()
@@ -175,6 +178,18 @@ final class DJHost {
                                            seams: seams, stamp: stamp, report: report, live: live)
             }
             return true
+        case .chooseAlbumMix(let artist, let albums, let requestID)?:
+            guard let asked = askedStamp, asked == currentStamp() else {
+                drop(saying: djChangedLine)
+                return true
+            }
+            let seams = self.seams
+            seams.beforePickerContinuation()
+            startRequest(requestID: requestID, stamp: asked) { live, stamp, report in
+                self.albumMixOutcome(artistName: artist.title, chosenArtist: artist, albums: albums,
+                                     seams: seams, stamp: stamp, report: report, live: live)
+            }
+            return true
         case nil:
             return out.changed
         }
@@ -224,7 +239,9 @@ final class DJHost {
         let stamp = fixedStamp ?? currentStamp()
         askedStamp = stamp
         lock.lock(); live = (session, requestID); inbox = nil; lock.unlock()
+        let onFinished = self.backgroundJobFinished
         DispatchQueue.global().async { [weak self] in
+            defer { onFinished?() }
             guard let self else { return }
             let live: () -> Bool = { self.isLive(session, requestID, stamp) }
             // Everything this job delivers, progress included, goes out under the
@@ -347,6 +364,14 @@ final class DJHost {
                 guard card.artists.count >= 2 else { return .message(djUnsupportedRequest) }
                 return multiArtistMixOutcome(resolved: [], remaining: card.artists,
                                              seams: seams, stamp: stamp, report: report, live: live)
+            case .albumMix:
+                guard !card.albums.isEmpty else { return .message(djUnsupportedRequest) }
+                return albumMixOutcome(artistName: card.artist, chosenArtist: nil, albums: card.albums,
+                                       seams: seams, stamp: stamp, report: report, live: live)
+            case .genreMix:
+                guard let genre = card.genre else { return .message(djUnsupportedRequest) }
+                return plainGenreOutcome(genre: genre, seams: seams, stamp: stamp,
+                                         report: report, live: live)
             case .genreUnheard:
                 guard let genre = card.genre else { return .message(djUnsupportedRequest) }
                 return genreOutcome(genre: genre, seams: seams, stamp: stamp, live: live)
@@ -452,6 +477,150 @@ final class DJHost {
                                                 shuffler: seams.shuffler, isCurrent: live)
             return .plan(DJPlan(payload: .artistMix(mix), line: mix.line, stamp: stamp))
         } catch let error as DJArtistMixError {
+            return error == .cancelled ? nil : .message(error.message)
+        } catch {
+            return .message(djErrorText(error))
+        }
+    }
+
+    /// Plain genre mix over MusicTUI's local Music.app library (without an unheard-days window).
+    private func plainGenreOutcome(genre: String, seams: DJSeams, stamp: DJStamp,
+                                   report: @escaping (DJOutcome) -> Void,
+                                   live: @escaping () -> Bool) -> DJOutcome? {
+        guard live() else { return nil }
+        do {
+            switch routing.selection {
+            case .consistent(.open, .musicApp):
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                guard live() else { return nil }
+                report(.working(genre))
+                let read = try djReadLibraryForCatalog(run: seams.runScript)
+                guard live() else { return nil }
+                let pick = djPickPlainGenre(read.songs, genre: genre,
+                                            limit: djGenreSongLimit, shuffler: seams.shuffler)
+                guard !pick.picked.isEmpty else {
+                    if read.songs.isEmpty, read.skippedBadIDs > 0 {
+                        return .message(djLibraryMisaligned)
+                    }
+                    return .message(djNoPlainGenreSongs(genre: genre))
+                }
+                guard let queue = djOpenCatalogQueue(pick.picked, title: genre) else {
+                    return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
+                }
+                return .plan(DJPlan(payload: .genreOpen(queue), line: pick.line(genre: genre), stamp: stamp))
+            case .consistent(.spandacMac, _):
+                return .message(djGenreMixNeedsOpenData)
+            default:
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                return .message(djChangedLine)
+            }
+        } catch let error as DJLibraryReadError {
+            return .message(error.message)
+        } catch {
+            return .message(djErrorText(error))
+        }
+    }
+
+    /// Specific album mix ("mix radiohead in rainbows and king of limbs and play"):
+    /// runs over the local Music.app library in MusicTUI mode, or over Apple's
+    /// catalogue on an iPhone/iPad Companion output.
+    private func albumMixOutcome(artistName: String?, chosenArtist: CatalogueHit?, albums: [String],
+                                 seams: DJSeams, stamp: DJStamp,
+                                 report: @escaping (DJOutcome) -> Void,
+                                 live: @escaping () -> Bool) -> DJOutcome? {
+        guard live() else { return nil }
+        let initialTitle = djAlbumMixTitle(artist: chosenArtist?.title ?? artistName, albums: albums)
+        do {
+            // A Companion artist-picker continuation (`chosenArtist != nil`) must
+            // NEVER fall back into a local Music.app AppleScript read if data
+            // switched away from Companion while the continuation was starting.
+            if chosenArtist != nil {
+                switch routing.selection {
+                case .consistent(.spandacMac, .musicApp):
+                    return .message(djAlbumMixSpanDACOnly)
+                case .consistent(.spandacMac, _):
+                    break
+                default:
+                    return live() ? .message(djChangedLine) : nil
+                }
+            }
+            switch routing.selection {
+            case .consistent(.open, .musicApp):
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                guard live() else { return nil }
+                report(.working(initialTitle))
+                let read = try djReadLibraryForCatalog(run: seams.runScript)
+                guard live() else { return nil }
+                switch djPickAlbumMix(read.songs, artist: artistName, albums: albums,
+                                      limit: djGenreSongLimit, shuffler: seams.shuffler) {
+                case .missingAlbum(let missing, let artist):
+                    if read.songs.isEmpty, read.skippedBadIDs > 0 {
+                        return .message(djLibraryMisaligned)
+                    }
+                    return .message(djNoAlbumFound(album: missing, artist: artist))
+                case .ambiguousAlbum(let album):
+                    return .message(djAmbiguousAlbum(album: album))
+                case .picked(let songs, let matchedAlbums):
+                    guard !songs.isEmpty else {
+                        return .message(djNoAlbumFound(album: albums.first ?? "", artist: artistName))
+                    }
+                    let title = djAlbumMixTitle(artist: artistName, albums: matchedAlbums)
+                    guard let queue = djOpenCatalogQueue(songs, title: title) else {
+                        return .message("Some of those songs have no identity MusicTUI can play by, so nothing played.")
+                    }
+                    return .plan(DJPlan(payload: .genreOpen(queue),
+                                        line: djAlbumMixLine(artist: artistName, albums: matchedAlbums,
+                                                             songs: songs.count),
+                                        stamp: stamp))
+                }
+
+            case .consistent(.spandacMac, .musicApp):
+                return .message(djAlbumMixSpanDACOnly)
+
+            case .consistent(.spandacMac, _):
+                guard live() else { return nil }
+                seams.beforeProgress()
+                guard live() else { return nil }
+                report(.working(initialTitle))
+                let choice: ProviderChoice<DJCatalogue?> = try routing.choose(.catalogSearch,
+                    musicApp: { nil },
+                    source: { BridgeMusicProvider(control: $0.control) })
+                guard live() else { return nil }
+                guard choice.stamp == stamp.routing, let catalogue = choice.provider else {
+                    return .message(djChangedLine)
+                }
+                let resolvedArtist: CatalogueHit?
+                if let chosenArtist {
+                    resolvedArtist = chosenArtist
+                } else if let artistName {
+                    let results = try catalogue.browseCatalogue(term: artistName, limit: Self.searchLimit)
+                    guard live() else { return nil }
+                    guard results.artistsServed else {
+                        return .message(results.artistsNote ?? CatalogueSearchResults.artistsNeedNewerSpanDAC)
+                    }
+                    switch djResolveArtist(named: artistName, in: results.artists) {
+                    case .none:
+                        return .message(djNoArtistFound(artistName))
+                    case .pick(let hits):
+                        return .pick(artist: artistName, hits: hits, pendingAlbums: albums)
+                    case .chosen(let hit):
+                        resolvedArtist = hit
+                    }
+                } else {
+                    resolvedArtist = nil
+                }
+                let mix = try djBuildCatalogueAlbumMix(artist: resolvedArtist, albums: albums,
+                                                       catalogue: catalogue, shuffler: seams.shuffler,
+                                                       isCurrent: live)
+                return .plan(DJPlan(payload: .artistMix(mix), line: mix.line, stamp: stamp))
+
+            default:
+                try refuseOpenDataPlayBeforeReading(.libraryPlay, routing: routing, spanDACData: false)
+                return .message(djChangedLine)
+            }
+        } catch let error as DJLibraryReadError {
+            return .message(error.message)
+        } catch let error as DJAlbumMixError {
             return error == .cancelled ? nil : .message(error.message)
         } catch {
             return .message(djErrorText(error))
@@ -681,7 +850,8 @@ final class DJHost {
                 // cannot queue without saying which, so a play that lost any keeps
                 // them unordered (no Up Next after the playing song).
                 routing.recordSpanDACPlay(mix.rows, token: played.queueToken, sentOrderUnreliable: skipped > 0, catalogue: true)
-                let base = "Playing \(mix.artistName) mix on \(companionShortName) \u{2014} \(djCount(mix.ids.count, "song"))."
+                let cleanName = DJBoxModel.clean(mix.artistName)
+                let base = "Playing \(cleanName) mix on \(companionShortName) \u{2014} \(djCount(mix.ids.count, "song"))."
                 status.post(skipped > 0 ? base + " " + bridgeUnavailableSongsNotice(skipped) : base,
                             untilStateChange: skipped > 0)
             },

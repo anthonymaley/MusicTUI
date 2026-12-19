@@ -26,11 +26,15 @@ func djNormalizeCuratedGenre(_ raw: String) -> String {
     return out.trimmingCharacters(in: .whitespaces)
 }
 
-/// Shared normalized token-boundary genre comparison used by both Era and Mood pickers.
+/// Shared directional normalized token-boundary genre comparison used by
+/// Plain Genre, Era, and Mood pickers.
+/// Matches whole normalized words inside the track's own genre (`paddedSong.contains(paddedWanted)`),
+/// so `"jazz fusion"` matches `"Jazz Fusion"` (not generic `"Jazz"`), `"trip hop"` matches
+/// `"Trip Hop"` / `"Trip-Hop"`, and `"jazz"` still matches `"Jazz"` and `"Vocal Jazz"`.
 func djTokenGenreMatchesNormalized(normalizedSong: String, paddedWanted: String) -> Bool {
     guard !normalizedSong.isEmpty else { return false }
     let paddedSong = " \(normalizedSong) "
-    return paddedSong.contains(paddedWanted) || paddedWanted.contains(paddedSong)
+    return paddedSong.contains(paddedWanted)
 }
 
 /// Token-boundary genre match for era and mood requests: normalizes punctuation
