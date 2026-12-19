@@ -423,6 +423,15 @@ final class RoutingCoordinator {
         return (_epoch, _dataEpoch)
     }
 
+    /// Atomic snapshot of `(selection, playOut, stamp)` under `state` lock so
+    /// `PlaybackPoller` never pairs one output's poll target with a later
+    /// output's routing stamp across an output switch.
+    func pollState() -> (selection: EffectiveSelection, playOut: PlaybackMode?, stamp: (epoch: Int, dataEpoch: Int)) {
+        state.lock(); defer { state.unlock() }
+        let sel = composedSelection()
+        return (sel, playOut, (_epoch, _dataEpoch))
+    }
+
     /// Design section 7, mid-song: the SpanDAC output still playing the queue
     /// it had when serving ended, or nil. While set, `.playPause`, `.next`,
     /// `.previous`, `.seek`, `.stop`, `.quiet` and `.nowStatus` reach this output's

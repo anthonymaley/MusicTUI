@@ -13,7 +13,7 @@ func runVolumeMixer(
     onVolumeChange: (String, Int) -> Void
 ) {
     let terminal = TerminalState.shared
-    terminal.enterRawMode()
+    guard terminal.enterRawMode() else { return }
     defer { terminal.exitRawMode() }
 
     var cursor = 0

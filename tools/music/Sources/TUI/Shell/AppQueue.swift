@@ -59,6 +59,10 @@ final class AppQueueStore {
     private var _confirmer: PlayConfirmer?
     private var _macRoute: MacRoutePlayer?
     private var _generation = 0
+    /// Monotonic identity bumped ONLY when a queue is set or cleared (not on
+    /// `step`/`jump`), so conditional jumps can distinguish the same queue from
+    /// a newly replaced queue that happens to share track metadata.
+    private var _queueID = 0
 
     /// The Mac route's player (`MacRoutePlayer.swift`), when the shell composed
     /// one: queue-entry plays ask it whether they are on the Mac DAC route and,
@@ -85,10 +89,26 @@ final class AppQueueStore {
         set { lock.lock(); _confirmer = newValue; lock.unlock() }
     }
 
-    func set(_ value: AppQueue?) { lock.lock(); queue = value; _generation += 1; lock.unlock() }
+    func set(_ value: AppQueue?) { lock.lock(); queue = value; _generation += 1; _queueID += 1; lock.unlock() }
     func clear() { set(nil) }
     func read() -> AppQueue? { lock.lock(); defer { lock.unlock() }; return queue }
     var isActive: Bool { read() != nil }
+
+    /// Atomic read of the active queue alongside its unique `_queueID` and
+    /// mutation `_generation`, so the poller never pairs old queue contents
+    /// with a newer generation from a concurrent `step`/`jump`/`set`.
+    func readWithProvenance() -> (queue: AppQueue?, queueID: Int, generation: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (queue, _queueID, _generation)
+    }
+
+    /// Atomic snapshot of whether an app-owned queue is active, its unique
+    /// queue identity (changes on every `set` or `clear`), and its mutation
+    /// generation (changes on every `set`, `clear`, `step`, or `jump`).
+    func snapshotProvenance() -> (active: Bool, queueID: Int, generation: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (queue != nil, _queueID, _generation)
+    }
 
     /// Move the play-order position by `delta`, clamped to the queue. Returns the
     /// (playlist, sourcePosition) to play, or nil if there's no queue or the step
@@ -110,6 +130,23 @@ final class AppQueueStore {
         lock.lock(); defer { lock.unlock() }
         guard var q = queue else { return nil }
         guard playOrderPosition >= 1, playOrderPosition <= q.tracks.count else { return nil }
+        q.currentIndex = playOrderPosition
+        queue = q
+        _generation += 1
+        return (q.playlistName, q.currentSourcePosition)
+    }
+
+    /// Atomically validate queue identity and slot track identity before jumping
+    /// under a single lock acquisition. Returns nil without mutating the queue if
+    /// the queue was cleared, replaced (even with identical track metadata), or
+    /// the slot no longer holds `expectedTrackKey`.
+    func jumpIfMatching(queueID: Int, to playOrderPosition: Int,
+                        expectedTrackKey: String) -> (playlist: String, position: Int)? {
+        lock.lock(); defer { lock.unlock() }
+        guard _queueID == queueID, var q = queue else { return nil }
+        guard playOrderPosition >= 1, playOrderPosition <= q.tracks.count else { return nil }
+        let slot = q.tracks[playOrderPosition - 1]
+        guard trackKey(title: slot.name, artist: slot.artist) == expectedTrackKey else { return nil }
         q.currentIndex = playOrderPosition
         queue = q
         _generation += 1

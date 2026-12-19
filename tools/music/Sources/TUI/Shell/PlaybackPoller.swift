@@ -83,6 +83,9 @@ final class PlaybackPoller {
     private var refusalHold: AdvanceRefusalHold?
     private var history: [(track: String, artist: String)] = []
     private var surrounding: [TrackListEntry] = []
+    private var surroundingQueueProvenance: SnapshotQueueProvenance = .native
+    private var surroundingQueueGeneration: Int = -1
+    private var lastPollRoutingStamp: (epoch: Int, dataEpoch: Int)? = nil
     private var contextName = ""
     private var artLines: [String] = []
     // Raw temp-file path backing `artLines` (extractArtwork()'s fixed path),
@@ -249,7 +252,22 @@ final class PlaybackPoller {
     /// it does not, a zero duration is the honest reading and the screen shows
     /// no progress. Queue phase and counts, position and readiness travel in
     /// `snapshot.bridge` for the Now tab to draw.
-    private func tickFromBridge(_ mode: PlaybackMode) {
+    private func tickFromBridge(_ mode: PlaybackMode, pollStamp: (epoch: Int, dataEpoch: Int)?) {
+        // Scope the failure-grace cache to its originating Bridge output and
+        // routing stamp so a failed first poll after switching between outputs
+        // can never relabel the previous output's cached playback under the new
+        // route.
+        let routeChanged = (lastBridgeMode != nil && lastBridgeMode != mode)
+            || (lastBridgeStamp != nil && pollStamp != nil && lastBridgeStamp! != pollStamp!)
+        if routeChanged {
+            bridgeLink = BridgeLinkTracker()
+            lastBridgeOutcome = .stopped
+            lastBridgeSurrounding = []
+            lastBridgeQueueIsCatalogue = false
+            lastBridgeQueueToken = nil
+            lastBridgeStamp = nil
+        }
+        lastBridgeMode = mode
         // The Mac's own SpanDAC through the injected factory when there is one,
         // else the coordinator's (its licence cache hears every reply); a
         // SpanDAC on the network through the coordinator's.
@@ -274,6 +292,7 @@ final class PlaybackPoller {
                                             catalogue: played?.catalogue ?? false, status: status)
             if status.persistentID == nil, let alias = window.current?.alias, !alias.isEmpty {
                 status.persistentID = alias
+                status.persistentIDWasEnriched = true
             }
             result = .success(status)
             lastBridgeSurrounding = window.entries
@@ -282,6 +301,9 @@ final class PlaybackPoller {
             // The album is the sent row's, vouched for by the same title check
             // that gates the list; absent that, it stays empty.
             album = window.current?.album ?? ""
+        }
+        if case .success = result {
+            lastBridgeStamp = pollStamp
         }
         let bridge = bridgeLink.record(result)
         // A second consecutive miss reports a stop; the list goes with it.
@@ -307,10 +329,19 @@ final class PlaybackPoller {
         // artwork and the queue-ended menu all describe Music.app, and carrying
         // them here would put the paused player's state beside Bridge's. Up
         // Next is SpanDAC's own, in the same rows the Music.app path draws.
+        let effectiveStamp: (epoch: Int, dataEpoch: Int)?
+        switch result {
+        case .success:
+            effectiveStamp = pollStamp
+        case .failure:
+            effectiveStamp = bridgeLink.inGrace ? (lastBridgeStamp ?? pollStamp) : pollStamp
+        }
         var snap = NowPlayingSnapshot(outcome: outcome, history: [], surrounding: lastBridgeSurrounding)
         snap.bridge = bridge
         snap.spanDACQueueToken = lastBridgeQueueToken
         snap.spanDACQueueIsCatalogue = lastBridgeQueueIsCatalogue
+        snap.routingStampEpoch = effectiveStamp?.epoch
+        snap.routingStampDataEpoch = effectiveStamp?.dataEpoch
         store.write(snap)
     }
 
@@ -320,6 +351,8 @@ final class PlaybackPoller {
     private var lastBridgeSurrounding: [TrackListEntry] = []
     private var lastBridgeQueueIsCatalogue = false
     private var lastBridgeQueueToken: String?
+    private var lastBridgeMode: PlaybackMode? = nil
+    private var lastBridgeStamp: (epoch: Int, dataEpoch: Int)? = nil
 
     /// Safe finite-seconds conversion (rejects negative, NaN/Inf, or > Int32.max).
     private static func safeWholeSeconds(_ value: Double?) -> Int? {
@@ -424,7 +457,37 @@ final class PlaybackPoller {
             outcome: outcome, history: history, surrounding: surrounding,
             contextName: contextName, artLines: artLines, artPath: artPath,
             queueEnded: qEnded, endedSource: endedSource,
-            endedTrack: endedTrack, endedArtist: endedArtist, endedArtLines: endedArtLines)
+            endedTrack: endedTrack, endedArtist: endedArtist, endedArtLines: endedArtLines,
+            appQueueProvenance: surroundingQueueProvenance,
+            routingStampEpoch: lastPollRoutingStamp?.epoch,
+            routingStampDataEpoch: lastPollRoutingStamp?.dataEpoch)
+    }
+
+    /// Refresh Music.app Up Next rows (`surrounding`) and their provenance from
+    /// either the active `appQueue` or Music.app's native context.
+    private func refreshMusicAppSurrounding(for np: NowPlayingState) {
+        let (aq, aqID, aqGen) = appQueue.readWithProvenance()
+        surroundingQueueGeneration = aqGen
+        if let aq {
+            let w = appQueueWindow(aq)
+            surrounding = w.tracks
+            surroundingQueueProvenance = .appQueue(aqID)
+            contextName = w.name
+            lastContext = nil
+        } else {
+            let ctx = pollContextQueue(np: np, backend: backend)
+            if ctx.tracks.isEmpty {
+                surrounding = pollAlbumTracks(for: np, backend: backend)
+                surroundingQueueProvenance = .native
+                contextName = np.album
+                lastContext = nil
+            } else {
+                surrounding = ctx.tracks
+                surroundingQueueProvenance = .native
+                contextName = ctx.name
+                lastContext = ctx
+            }
+        }
     }
 
     /// Queue-resume SAVE, the one choke point:
@@ -562,12 +625,18 @@ final class PlaybackPoller {
         // never SpanDAC. A blocked output (C-REPAIR) builds no SpanDAC client
         // and asks no player: the stored SpanDAC may still be what the person
         // hears, so neither answer would be honest, and Now says why instead.
+        var capturedStamp: (epoch: Int, dataEpoch: Int)? = nil
         if let routing {
             // A queue still playing out after SpanDAC stopped serving is read
             // from SpanDAC whatever the selection now says (design section 7).
-            switch pollTarget(selection: routing.selection, playOut: routing.playOutMode) {
+            // Selection, playOut, and routing stamp are captured atomically under
+            // the coordinator's state lock so a switch between SpanDAC outputs
+            // can never pair the outgoing client's reply with the incoming epoch.
+            let state = routing.pollState()
+            capturedStamp = state.stamp
+            switch pollTarget(selection: state.selection, playOut: state.playOut) {
             case .bridge(let output):
-                tickFromBridge(output)
+                tickFromBridge(output, pollStamp: state.stamp)
                 return
             case .stopped:
                 // A blocked output (C-REPAIR), or open data over a SpanDAC
@@ -580,6 +649,7 @@ final class PlaybackPoller {
             }
         }
         defer { syncQueuePersistence() }
+        lastPollRoutingStamp = capturedStamp
         let polled = pollNowPlaying(backend: backend)
         onPoll?(polled)
         // On the Mac DAC route, a change of state or song is reported to SpanDAC's
@@ -676,23 +746,7 @@ final class PlaybackPoller {
                 // Up Next window comes from OUR list — Music's `current playlist`
                 // is unreliable after the 26.x regression. Otherwise prefer Music's
                 // real context (current playlist), falling back to album tracks.
-                if let aq = appQueue.read() {
-                    let w = appQueueWindow(aq)
-                    surrounding = w.tracks
-                    contextName = w.name
-                    lastContext = nil
-                } else {
-                    let ctx = pollContextQueue(np: np, backend: backend)
-                    if ctx.tracks.isEmpty {
-                        surrounding = pollAlbumTracks(for: np, backend: backend)
-                        contextName = np.album
-                        lastContext = nil
-                    } else {
-                        surrounding = ctx.tracks
-                        contextName = ctx.name
-                        lastContext = ctx
-                    }
-                }
+                refreshMusicAppSurrounding(for: np)
                 if cachedLines == nil {
                     resolveArt(artKey: artKey, sizedKey: sizedKey, cols: size.cols, rows: size.rows)
                 }
@@ -716,6 +770,14 @@ final class PlaybackPoller {
                     qEnded = false
                 }
             } else {
+                // Mid-track: if the app-owned queue was replaced, cleared, or stepped
+                // while playing a track with the same title, refresh `surrounding` and
+                // its queue provenance immediately rather than waiting for a title change.
+                let liveProv = appQueue.snapshotProvenance()
+                let expectedProv: SnapshotQueueProvenance = liveProv.active ? .appQueue(liveProv.queueID) : .native
+                if expectedProv != surroundingQueueProvenance || liveProv.generation != surroundingQueueGeneration {
+                    refreshMusicAppSurrounding(for: np)
+                }
                 // Mid-track: a resize can change the published size even
                 // though the album hasn't (track-change above only resolves
                 // once, at whatever size was published then). `artLinesKey`

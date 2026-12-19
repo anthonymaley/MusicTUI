@@ -779,6 +779,12 @@ final class LibraryScene: Scene {
     /// SpanDAC's covers for the top-level Albums hero (the shell's one fetcher).
     let libraryCovers: LibraryCoverFetcher?
 
+    // Last rendered mouse hit geometry (cleared on render start and resignedActive).
+    private var lastRenderedFrame: ShellFrame? = nil
+    private var lastSubViewHits: [SubViewHitRange] = []
+    private var lastRailHit: ListHitRegion? = nil
+    private var lastTracksHit: ListHitRegion? = nil
+
     /// The rows marked with `m` to play together, shared with the Playlists
     /// tab (one store, built by the shell), so marks survive a tab switch.
     let marks: MarkedSetStore
@@ -1778,6 +1784,10 @@ final class LibraryScene: Scene {
     func resignedActive() {
         pendingJump = nil
         pendingJumpNeedsCheck = false
+        lastRenderedFrame = nil
+        lastSubViewHits = []
+        lastRailHit = nil
+        lastTracksHit = nil
     }
 
     // MARK: cross-tab quick jump (Phase 2.1)
@@ -2684,13 +2694,26 @@ final class LibraryScene: Scene {
         let z = playlistZones(width: frame.width)
         let bodyTop = frame.bodyY
         let bodyBottom = frame.bodyY + frame.bodyHeight - 1
+        lastRenderedFrame = frame
+        lastSubViewHits = []
+        lastRailHit = nil
+        lastTracksHit = nil
 
-        // Sub-view header: Albums · Artists · Songs (active = cyan/bold). When
-        // drilled into an artist, a breadcrumb (▸ <artistName>) trails the active
-        // Artists tab, reading left-to-right as "Artists ▸ <name>".
-        out += ANSICode.moveTo(row: bodyTop, col: z.railX) + subViewHeader()
+        // Sub-view header: Artists · Albums · Songs (active = cyan/bold). Uses
+        // the shared width-budgeted header layout so rendering and mouse hit-testing
+        // stay in lockstep and never wrap on narrow terminals. When drilled into an
+        // artist, a clipped breadcrumb (▸ <artistName>) trails the header if room permits.
+        let headerSegments = layoutLibrarySubViewHeader(row: bodyTop, startCol: z.railX, maxCol: frame.width)
+        lastSubViewHits = headerSegments.map {
+            SubViewHitRange(subView: $0.subView, row: $0.row, startCol: $0.startCol, endCol: $0.endCol)
+        }
+        out += ANSICode.moveTo(row: bodyTop, col: z.railX) + subViewHeader(segments: headerSegments)
         if let artistName = breadcrumbArtistName() ?? (inUploadedDrill ? "Uploaded" : nil) {
-            out += "  \(ANSICode.dim)\u{25B8}\(ANSICode.reset) \(ANSICode.brightWhite)\(artistName)\(ANSICode.reset)"
+            let headerEnd = headerSegments.last?.endCol ?? (z.railX - 1)
+            let remaining = frame.width - (headerEnd + 4)
+            if remaining >= 1 {
+                out += "  \(ANSICode.dim)\u{25B8}\(ANSICode.reset) \(ANSICode.brightWhite)\(clipToDisplayColumns(artistName, maxColumns: remaining))\(ANSICode.reset)"
+            }
         }
 
         var contentTop = bodyTop + 2
@@ -2745,6 +2768,96 @@ final class LibraryScene: Scene {
             pendingJumpNeedsCheck = false
         }
         return action
+    }
+
+    func handleMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction {
+        let action = handleLibraryMouse(event, frame: frame)
+        // Share exact pending-jump cancellation semantics with keyboard `handle(_:)`:
+        // cancel only on meaningful actions (never on no-ops).
+        if action != .none {
+            pendingJump = nil
+            pendingJumpNeedsCheck = false
+        }
+        return action
+    }
+
+    private func handleLibraryMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction {
+        guard !capturesAllInput, lastRenderedFrame == frame else { return .none }
+        switch event.kind {
+        case .scrollUp, .scrollDown:
+            // Only scroll when the pointer is over a visibly rendered list pane
+            // so scrolling the header/footer/hero or an unrendered narrow tracks
+            // pane never mutates hidden state.
+            let activeHit = isTracksLevel ? lastTracksHit : lastRailHit
+            guard let hit = activeHit, hit.contains(col: event.col, row: event.row) else { return .none }
+            let count = currentRowCount()
+            guard count > 0 else { return .none }
+            if event.kind == .scrollUp {
+                guard nav.cursor > 0 else { return .none }
+                nav.cursor -= 1
+                return .redraw
+            } else {
+                guard nav.cursor < count - 1 else { return .none }
+                nav.cursor += 1
+                return .redraw
+            }
+        case .leftClick:
+            if let sub = hitTestSubView(col: event.col, row: event.row, ranges: lastSubViewHits) {
+                if nav.subView == sub && nav.stack.count == 1 { return .none }
+                nav = LibraryNav(subView: sub, stack: [LibraryNav.root(for: sub)], cursor: 0)
+                drillReturns = []
+                filter = ""
+                railScroll = 0
+                trackScroll = 0
+                return .redraw
+            }
+            if isTracksLevel {
+                if let hit = lastTracksHit,
+                   let index = hit.hitIndex(col: event.col, row: event.row),
+                   index < currentRowCount() {
+                    if nav.cursor == index {
+                        return handleLibraryKey(.enter)
+                    }
+                    nav.cursor = index
+                    return .redraw
+                }
+                // Clicking the visible album rail while drilled into tracks pops
+                // back through the normal Back path (preserving drill-return
+                // restoration) and resolves the clicked album by ID — handling
+                // both album rails and Uploaded drills from Artists cleanly.
+                if let railHit = lastRailHit,
+                   let railPos = railHit.hitIndex(col: event.col, row: event.row) {
+                    let wasUploadedDrill = inUploadedDrill
+                    let visBefore = visibleAlbumIndices()
+                    let clickedID = railPos < visBefore.count ? currentAlbums[visBefore[railPos]].id : nil
+                    let backed = handleLibraryKey(.left)
+                    if let clickedID {
+                        if wasUploadedDrill {
+                            if let pos = artistRowPosition(.uploadedAlbum(clickedID)) {
+                                nav.cursor = pos
+                            }
+                        } else if isAlbumRail {
+                            let visAfter = visibleAlbumIndices()
+                            if let matchedPos = visAfter.firstIndex(where: { currentAlbums[$0].id == clickedID }) {
+                                nav.cursor = matchedPos
+                            }
+                        }
+                    }
+                    return backed == .none ? .redraw : backed
+                }
+                return .none
+            }
+            if let hit = lastRailHit,
+               let index = hit.hitIndex(col: event.col, row: event.row),
+               index < currentRowCount() {
+                if nav.cursor == index {
+                    return handleLibraryKey(.enter)
+                }
+                nav.cursor = index
+                return .redraw
+            }
+            return .none
+        }
     }
 
     private func handleLibraryKey(_ key: KeyPress) -> SceneAction {
@@ -4131,11 +4244,7 @@ final class LibraryScene: Scene {
     // MARK: render helpers
 
     private func subViewName(_ sv: LibrarySubView) -> String {
-        switch sv {
-        case .albums: return "Albums"
-        case .artists: return "Artists"
-        case .songs: return "Songs"
-        }
+        librarySubViewLabel(sv)
     }
 
     /// True while this tab is showing MORE THAN ONE library: some list here is
@@ -4196,13 +4305,19 @@ final class LibraryScene: Scene {
         return "\(list) \u{2014} \(library) (\(groupedCount(count)))"
     }
 
-    private func subViewHeader() -> String {
-        LibrarySubView.allCases.map { sv -> String in
-            let name = subViewName(sv)
-            return sv == nav.subView
-                ? "\(ANSICode.bold)\(ANSICode.cyan)\(name)\(ANSICode.reset)"
-                : "\(ANSICode.dim)\(name)\(ANSICode.reset)"
-        }.joined(separator: "\(ANSICode.dim)  \u{00B7}  \(ANSICode.reset)")
+    private func subViewHeader(segments: [SubViewHeaderSegment]) -> String {
+        var out = ""
+        for seg in segments {
+            if seg.subView == nav.subView {
+                out += "\(ANSICode.bold)\(ANSICode.cyan)\(seg.text)\(ANSICode.reset)"
+            } else {
+                out += "\(ANSICode.dim)\(seg.text)\(ANSICode.reset)"
+            }
+            if !seg.trailingSeparator.isEmpty {
+                out += "\(ANSICode.dim)\(seg.trailingSeparator)\(ANSICode.reset)"
+            }
+        }
+        return out
     }
 
     private func renderRail(_ z: PlaylistZones, into out: inout String, contentTop: Int, bodyBottom: Int) {
@@ -4260,6 +4375,16 @@ final class LibraryScene: Scene {
         // Marks show only on a list from the source they were made on.
         let marked = marks.snapshot
         let showMarks = marked.source != nil && marked.source == currentAlbumSource
+        if end > railScroll {
+            let maxCol = lastRenderedFrame?.width ?? (z.railX + z.railWidth - 1)
+            let colEnd = min(maxCol, z.railX + z.railWidth - 1)
+            let rowEnd = min(bodyBottom, listY + (end - railScroll) - 1)
+            if listY <= rowEnd && z.railX <= colEnd {
+                lastRailHit = ListHitRegion(rowStart: listY, rowEnd: rowEnd,
+                                            colStart: z.railX, colEnd: colEnd,
+                                            scrollOffset: railScroll, itemCount: vis.count)
+            }
+        }
         for p in railScroll..<end {
             let i = vis[p]
             let row = listY + (p - railScroll)
@@ -4320,6 +4445,16 @@ final class LibraryScene: Scene {
         if cursorPos >= railScroll + maxVisible { railScroll = cursorPos - maxVisible + 1 }
         let end = min(vis.count, railScroll + maxVisible)
         let nameWidth = max(1, z.railWidth - 2)
+        if end > railScroll {
+            let maxCol = lastRenderedFrame?.width ?? (z.railX + z.railWidth - 1)
+            let colEnd = min(maxCol, z.railX + z.railWidth - 1)
+            let rowEnd = min(bodyBottom, listY + (end - railScroll) - 1)
+            if listY <= rowEnd && z.railX <= colEnd {
+                lastRailHit = ListHitRegion(rowStart: listY, rowEnd: rowEnd,
+                                            colStart: z.railX, colEnd: colEnd,
+                                            scrollOffset: railScroll, itemCount: vis.count)
+            }
+        }
         for p in railScroll..<end {
             let i = vis[p]
             let row = listY + (p - railScroll)
@@ -4387,6 +4522,16 @@ final class LibraryScene: Scene {
         if cursorPos >= railScroll + maxVisible { railScroll = cursorPos - maxVisible + 1 }
         let end = min(vis.count, railScroll + maxVisible)
         let nameWidth = max(1, z.railWidth - 2)
+        if end > railScroll {
+            let maxCol = lastRenderedFrame?.width ?? (z.railX + z.railWidth - 1)
+            let colEnd = min(maxCol, z.railX + z.railWidth - 1)
+            let rowEnd = min(bodyBottom, listY + (end - railScroll) - 1)
+            if listY <= rowEnd && z.railX <= colEnd {
+                lastRailHit = ListHitRegion(rowStart: listY, rowEnd: rowEnd,
+                                            colStart: z.railX, colEnd: colEnd,
+                                            scrollOffset: railScroll, itemCount: vis.count)
+            }
+        }
         for p in railScroll..<end {
             let row = listY + (p - railScroll)
             out += ANSICode.moveTo(row: row, col: z.railX)
@@ -4564,6 +4709,16 @@ final class LibraryScene: Scene {
             trackScroll = 0
         }
         let end = min(lines.count, trackScroll + maxVis)
+        if atTracks && end > trackScroll {
+            let maxCol = lastRenderedFrame?.width ?? (rx + z.rightWidth - 1)
+            let colEnd = min(maxCol, rx + z.rightWidth - 1)
+            let rowEnd = min(bodyBottom, y + (end - trackScroll) - 1)
+            if y <= rowEnd && rx <= colEnd {
+                lastTracksHit = ListHitRegion(rowStart: y, rowEnd: rowEnd,
+                                              colStart: rx, colEnd: colEnd,
+                                              scrollOffset: trackScroll, itemCount: lines.count)
+            }
+        }
         for i in trackScroll..<end {
             out += ANSICode.moveTo(row: y, col: rx)
             let idx = String(format: "%02d", i + 1)

@@ -673,6 +673,10 @@ struct SourceStatus: Equatable {
     /// the wire. The Now tab uses it to pull the cover out of the library when
     /// there is no fetchable `artworkURL`.
     var persistentID: String? = nil
+    /// True when `PlaybackPoller` filled a missing wire `persistent_id` from a
+    /// sent-row alias for artwork lookup; lets `BridgeNow` keep raw wire identity
+    /// separate from artwork enrichment.
+    var persistentIDWasEnriched: Bool = false
     /// Which of the rows the client sent in its current play request is
     /// playing (`row`, 0-based), and the rows after it in play order
     /// (`next_rows`, the upcoming rows SpanDAC sends, following shuffle when its

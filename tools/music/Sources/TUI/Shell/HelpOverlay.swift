@@ -75,6 +75,19 @@ struct HelpOverlayState: Equatable {
             guard scrollOffset != limit else { return .none }
             scrollOffset = limit
             return .redraw
+        case .mouse(let event):
+            switch event.kind {
+            case .scrollUp:
+                guard scrollOffset > 0 else { return .none }
+                scrollOffset -= 1
+                return .redraw
+            case .scrollDown:
+                guard scrollOffset < limit else { return .none }
+                scrollOffset += 1
+                return .redraw
+            case .leftClick:
+                return .none
+            }
         default:
             return .none
         }
@@ -217,6 +230,7 @@ func helpSections(for scene: SceneID, mode: PlaybackMode) -> [HelpSection] {
         globalEntries.append(HelpEntry(key: "+ / -", action: "Master volume \u{00B1}5"))
     }
     globalEntries.append(HelpEntry(key: "T", action: "Cycle color theme (saved to theme.json)"))
+    globalEntries.append(HelpEntry(key: "Mouse", action: "Click tabs/rows/progress, scroll lists (--no-mouse to disable)"))
     globalEntries.append(HelpEntry(key: "?", action: "Toggle this keybindings help"))
     globalEntries.append(HelpEntry(key: "q", action: "Quit (outside text input)"))
     globalEntries.append(HelpEntry(key: "Ctrl-C", action: "Quit cleanly from anywhere"))

@@ -36,6 +36,11 @@ protocol Scene: AnyObject {
     /// Handle a scene-local key (globals were already resolved by the shell).
     func handle(_ key: KeyPress) -> SceneAction
 
+    /// Handle a parsed SGR 1006 mouse event when the scene is not capturing raw
+    /// text input. Default implementation maps wheel scroll to `.up`/`.down`
+    /// and ignores clicks.
+    func handleMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction
+
     /// Short scene-specific key hints for the shell footer (the shell appends the
     /// global playback keys). Empty by default.
     var footerHint: String { get }
@@ -65,6 +70,19 @@ extension Scene {
     func artPlacementsInvalidated() {}
     func becameActive() {}
     func resignedActive() {}
+
+    func handleMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction {
+        guard !capturesAllInput else { return .none }
+        let body = ScreenRect(rowStart: frame.bodyY,
+                              rowEnd: frame.bodyY + frame.bodyHeight - 1,
+                              colStart: 1, colEnd: frame.width)
+        guard body.contains(col: event.col, row: event.row) else { return .none }
+        switch event.kind {
+        case .scrollUp:   return handle(.up)
+        case .scrollDown: return handle(.down)
+        case .leftClick:  return .none
+        }
+    }
 }
 
 /// Pure decision: should the shell resolve global/navigation keys for the

@@ -37,6 +37,12 @@ struct BridgeNow: Equatable {
     /// sent row the status's `row` names (`spanDACQueueWindow`), so the cover
     /// takes the same rung either way.
     var persistentID: String? = nil
+    /// Raw wire `persistent_id` from `slice.status` BEFORE artwork-alias enrichment,
+    /// compared against live `client.control.status().persistentID` for click-to-seek.
+    var rawPersistentID: String? = nil
+    /// Raw wire `queue_token` from `slice.status`, retained even when no Up Next
+    /// rows are reconstructed.
+    var rawQueueToken: String? = nil
     /// SpanDAC's shuffle and repeat state, and which of the two it offers
     /// control of (its `capabilities` named the op). Defaults read as an older
     /// build: no state, nothing offered.
@@ -78,6 +84,8 @@ func bridgeNow(from status: SourceStatus) -> BridgeNow {
                      title: status.title ?? "", artist: status.artist ?? "",
                      queue: queue, index: status.queueIndex, artworkURL: status.artworkURL,
                      persistentID: status.persistentID,
+                     rawPersistentID: status.persistentIDWasEnriched ? nil : status.persistentID,
+                     rawQueueToken: status.queueToken,
                      shuffle: status.shuffle, repeatMode: status.repeatMode,
                      offersShuffle: status.offersShuffle, offersRepeat: status.offersRepeat)
 }

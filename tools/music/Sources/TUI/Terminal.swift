@@ -1,5 +1,6 @@
 // Sources/TUI/Terminal.swift
 import Foundation
+import CTerminalSignal
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -11,6 +12,10 @@ struct ANSICode {
     static let showCursor = "\u{1B}[?25h"
     static let altScreenOn = "\u{1B}[?1049h"
     static let altScreenOff = "\u{1B}[?1049l"
+    /// Enable X10 button/wheel reporting (1000) with SGR 1006 extended coordinates (1006).
+    /// Deliberately omits 1002/1003 motion tracking so pointer hover never generates traffic.
+    static let mouseTrackingOn = "\u{1B}[?1000h\u{1B}[?1006h"
+    static let mouseTrackingOff = "\u{1B}[?1006l\u{1B}[?1000l"
     static let clearLine = "\u{1B}[2K"
     static let bold = "\u{1B}[1m"
     static let dim = "\u{1B}[2m"
@@ -43,6 +48,7 @@ enum KeyPress: Equatable {
     /// `enterRawMode`) and is unchanged by this.
     case ctrlC
     case char(Character)
+    case mouse(MouseEvent)
 
     /// How long to wait for a follow-up byte after a bare ESC (0x1B) before
     /// concluding it WAS a standalone Escape keypress rather than the start of
@@ -87,6 +93,45 @@ enum KeyPress: Equatable {
     /// at a time, from one thread) — so this needs no lock.
     private static var pushback: UInt8?
 
+    /// Cross-read recovery state for malformed, oversized, or timed-out SGR 1006
+    /// mouse sequences. Keeps per-read work strictly bounded (<=32 bytes) so a
+    /// slow malformed stream cannot stall the UI loop, while draining oversized
+    /// or delayed CSI suffixes across subsequent reads without leaking digits or
+    /// terminators into keyboard or text-capture handlers.
+    private enum SGRRecoveryState {
+        case none
+        /// Actively draining parameter/intermediate bytes (`0x20...0x3F`) from
+        /// an oversized or malformed `ESC [ < ...` sequence until its CSI final
+        /// byte (`0x40...0x7E`) or an interrupting control/UTF-8 byte.
+        case drainingMalformed
+        /// Previous `ESC [ < ...` read timed out before receiving a final byte.
+        /// If the next byte is a CSI parameter (`0x20...0x3F`) or `M`/`m`, it
+        /// belongs to the delayed suffix and is discarded; otherwise (e.g. a
+        /// normal key like `q` or `Ctrl-C`), recovery ends and the key delivers.
+        case afterTimeout
+    }
+    private static var sgrRecovery: SGRRecoveryState = .none
+    /// Monotonic deadline (nanoseconds) after which `sgrRecovery` expires so
+    /// a lone truncated/malformed prefix followed by idle inactivity can never
+    /// swallow unrelated keys indefinitely.
+    private static var sgrRecoveryDeadlineNs: UInt64 = 0
+    static let sgrRecoveryLifetimeNs: UInt64 = 250_000_000 // 250 ms
+    /// Injectable monotonic clock (nanoseconds) for deterministic expiry tests.
+    static var monotonicNowNs: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
+
+    private static func armSGRRecovery(_ state: SGRRecoveryState) {
+        sgrRecovery = state
+        sgrRecoveryDeadlineNs = monotonicNowNs() &+ sgrRecoveryLifetimeNs
+    }
+
+    private static func expireSGRRecoveryIfStale() {
+        guard sgrRecovery != .none else { return }
+        if monotonicNowNs() >= sgrRecoveryDeadlineNs {
+            sgrRecovery = .none
+            sgrRecoveryDeadlineNs = 0
+        }
+    }
+
     /// Next byte, blocking indefinitely. Drains `pushback` first if set.
     private static func nextByte() -> UInt8? {
         if let b = pushback { pushback = nil; return b }
@@ -100,12 +145,15 @@ enum KeyPress: Equatable {
         return input.nextWithin(ms)
     }
 
-    /// Test hook: reset the byte-source seam and any pending pushback byte.
+    /// Test hook: reset the byte-source seam and any pending parser state.
     /// Not `private` so `@testable import` tests can call it from
     /// setUp/tearDown; production code never calls this.
     static func resetInputForTesting() {
         input = .stdin
         pushback = nil
+        sgrRecovery = .none
+        sgrRecoveryDeadlineNs = 0
+        monotonicNowNs = { DispatchTime.now().uptimeNanoseconds }
     }
 
     /// Parse a single keypress given its already-read first byte.
@@ -128,6 +176,7 @@ enum KeyPress: Equatable {
                 case 0x48: return .home      // ESC [ H
                 case 0x46: return .end       // ESC [ F
                 case 0x5A: return .shiftTab  // ESC [ Z
+                case 0x3C: return parseSGRMouse() // ESC [ < ... M/m (SGR 1006 mouse)
                 case 0x31...0x39:
                     var sequence = String(UnicodeScalar(seq2))
                     var bytesRead = 0
@@ -177,6 +226,132 @@ enum KeyPress: Equatable {
         }
     }
 
+    /// Parse an SGR 1006 mouse sequence after `ESC [ <` has been consumed.
+    ///
+    /// Strictly bounded to 32 bytes per call (preserving UI loop responsiveness).
+    /// - Valid sequences (`<digits>;<digits>;<digits>M/m`) parse through
+    ///   `parseSGRMousePayload`.
+    /// - Control bytes (`< 0x20`, e.g. `Ctrl-C` `0x03`, fresh `ESC` `0x1B`) and
+    ///   non-ASCII bytes (`>= 0x7F`) are always pushed back intact.
+    /// - An immediate non-`M`/`m` printable byte interrupting an incomplete
+    ///   (<2 semicolons) valid-so-far sequence (e.g. `ESC[<0;q`) is pushed back
+    ///   so interrupting keys are not swallowed; a final byte after a complete
+    ///   3-field payload (e.g. `ESC[<0;1;2X`) or malformed payload (`ESC[<-1;2;3M`)
+    ///   is consumed as the CSI terminator.
+    /// - Oversized (>32 bytes) or timed-out sequences transition `sgrRecovery` so
+    ///   subsequent reads drain the remainder in bounded 32-byte slices with zero
+    ///   keyboard residue.
+    private static func parseSGRMouse() -> KeyPress? {
+        var payload = ""
+        payload.reserveCapacity(16)
+        var semicolons = 0
+        var malformed = false
+        var bytesRead = 0
+        let perReadBudget = 32
+
+        while bytesRead < perReadBudget {
+            guard let next = nextByte(within: escDisambiguationMs) else {
+                armSGRRecovery(malformed ? .drainingMalformed : .afterTimeout)
+                return nil
+            }
+            bytesRead += 1
+            if next < 0x20 || next >= 0x7F {
+                pushback = next
+                return nil
+            }
+            if next >= 0x40 && next <= 0x7E {
+                if !malformed {
+                    if next == 0x4D || next == 0x6D {
+                        payload.append(Character(UnicodeScalar(next)))
+                        guard let event = parseSGRMousePayload(payload) else { return nil }
+                        return .mouse(event)
+                    }
+                    // Incomplete prefix interrupted immediately by a printable key
+                    // (e.g. `ESC[<0;q`): preserve the interrupting key.
+                    if semicolons < 2 {
+                        pushback = next
+                    }
+                    return nil
+                }
+                // Malformed CSI ended at its final byte.
+                return nil
+            }
+            // Parameter / intermediate byte (0x20...0x3F).
+            if !malformed, ((next >= 0x30 && next <= 0x39) || next == 0x3B) {
+                if next == 0x3B { semicolons += 1 }
+                payload.append(Character(UnicodeScalar(next)))
+            } else {
+                malformed = true
+            }
+        }
+        // Hit the 32-byte per-read budget without seeing a terminator: continue
+        // draining on subsequent reads in bounded slices.
+        armSGRRecovery(.drainingMalformed)
+        return nil
+    }
+
+    /// Continue bounded cross-read recovery for a malformed/oversized/timed-out
+    /// SGR mouse sequence given the newly read `firstByte`.
+    private static func continueSGRRecovery(firstByte: UInt8) -> KeyPress? {
+        expireSGRRecoveryIfStale()
+        let state = sgrRecovery
+        // Control bytes (Ctrl-C, fresh ESC, Enter) or DEL/UTF-8 always exit recovery.
+        if firstByte < 0x20 || firstByte >= 0x7F {
+            sgrRecovery = .none
+            return parseKey(firstByte: firstByte)
+        }
+        switch state {
+        case .none:
+            return parseKey(firstByte: firstByte)
+        case .afterTimeout:
+            if firstByte == 0x4D || firstByte == 0x6D { // delayed bare 'M' / 'm'
+                sgrRecovery = .none
+                return nil
+            }
+            guard firstByte >= 0x20 && firstByte <= 0x3F else {
+                // Normal printable key typed after timeout (e.g. 'q'): deliver intact.
+                sgrRecovery = .none
+                return parseKey(firstByte: firstByte)
+            }
+            // Delayed CSI parameter suffix (e.g. `12;5M` after `ESC[<0;` timeout):
+            // upgrade to malformed drain and consume up to 31 more bytes this read.
+            armSGRRecovery(.drainingMalformed)
+            return drainMalformedSGR(remainingBudget: 31)
+        case .drainingMalformed:
+            if firstByte >= 0x40 && firstByte <= 0x7E {
+                sgrRecovery = .none
+                return nil
+            }
+            armSGRRecovery(.drainingMalformed)
+            return drainMalformedSGR(remainingBudget: 31)
+        }
+    }
+
+    private static func drainMalformedSGR(remainingBudget: Int) -> KeyPress? {
+        var remaining = remainingBudget
+        var consumedAny = false
+        while remaining > 0, let next = nextByte(within: escDisambiguationMs) {
+            remaining -= 1
+            if next < 0x20 || next >= 0x7F {
+                sgrRecovery = .none
+                pushback = next
+                return nil
+            }
+            if next >= 0x40 && next <= 0x7E {
+                sgrRecovery = .none
+                return nil
+            }
+            consumedAny = true
+        }
+        // Refresh the idle deadline from the LAST byte consumed (including when
+        // a batch exhausts its 31-byte budget) so a continuous slow malformed
+        // stream never expires mid-sequence.
+        if consumedAny {
+            armSGRRecovery(.drainingMalformed)
+        }
+        return nil
+    }
+
     /// Decode one multibyte UTF-8 character whose lead byte is already read.
     /// Continuation bytes use the same short timeout as escape sequences, so
     /// a character split across reads still joins. Malformed input (a lone
@@ -210,116 +385,88 @@ enum KeyPress: Equatable {
 
     /// Blocking read — waits indefinitely for a keypress.
     static func read() -> KeyPress? {
-        guard let byte = nextByte() else { return nil }
+        guard let byte = nextByte() else {
+            expireSGRRecoveryIfStale()
+            return nil
+        }
+        expireSGRRecoveryIfStale()
+        if sgrRecovery != .none { return continueSGRRecovery(firstByte: byte) }
         return parseKey(firstByte: byte)
     }
 
     /// Read with timeout in seconds. Returns nil if no key pressed within timeout.
     static func read(timeout: Double) -> KeyPress? {
         let ms = Int32(timeout * 1000)
-        guard let byte = nextByte(within: ms) else { return nil }
+        guard let byte = nextByte(within: ms) else {
+            expireSGRRecoveryIfStale()
+            return nil
+        }
+        expireSGRRecoveryIfStale()
+        if sgrRecovery != .none { return continueSGRRecovery(firstByte: byte) }
         return parseKey(firstByte: byte)
     }
 }
 
-/// Global flag set by SIGWINCH handler — check and reset in render loops.
-var terminalResized = false
+/// Global flag backed by C `volatile sig_atomic_t` set by the async-signal-safe
+/// SIGWINCH handler — check and reset in render loops.
+var terminalResized: Bool {
+    get { music_terminal_is_resized() != 0 }
+    set { music_terminal_set_resized(newValue ? 1 : 0) }
+}
 
-// MARK: - What a signal handler is allowed to touch
+// MARK: - Async-signal-safe terminal restoration (backed by CTerminalSignal)
 //
-// **Raw storage, allocated once, never freed** (Codex, 2026-09-22). A handler
-// may only use async-signal-safe calls, and a Swift `Optional<termios>` global
-// or an `Array` is not that: reading one can involve the runtime, and clearing
-// it from `exitRawMode` would race the handler. These three are a C pointer, a
-// byte buffer and an integer flag — plain loads and stores, nothing retained,
-// nothing deallocated, so a handler that fires mid-teardown still reads memory
-// that is valid. They are deliberately never freed: the process is ending.
-//
-// `enterRawMode` touches all three BEFORE installing any handler, which forces
-// their lazy initialisation off the signal path.
+// The fatal-signal handler (SIGINT/SIGTERM/SIGHUP), SIGWINCH handler, saved
+// `termios`, and `volatile sig_atomic_t` armed flags live in plain C
+// (`CTerminalSignal/TerminalSignalC.c`) so the signal path never invokes Swift
+// runtime exclusivity hooks (`_swift_beginAccess` / `_swift_endAccess`) or
+// allocates. These accessors expose the exact static C buffers and flags for
+// inspection and testing.
 
-/// The terminal settings a handler puts back.
-let terminalRestoreTermios = UnsafeMutablePointer<termios>.allocate(capacity: 1)
-
-/// Show the cursor, leave the alternate screen: the bytes a dying process
-/// writes to hand the screen back.
-let terminalRestoreBytes: (base: UnsafeMutableRawPointer, count: Int) = {
-    let bytes = Array((ANSICode.showCursor + ANSICode.altScreenOff).utf8)
-    let buffer = UnsafeMutableRawPointer.allocate(byteCount: bytes.count, alignment: 1)
-    bytes.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress!, byteCount: bytes.count) }
-    return (buffer, bytes.count)
+/// Show the cursor, leave the alternate screen: the static C bytes a dying
+/// process writes to hand the screen back.
+let terminalRestoreBytes: (base: UnsafeRawPointer, count: Int) = {
+    var count = 0
+    let base = music_terminal_restore_bytes(&count)!
+    return (base, count)
 }()
 
-/// 1 while `terminalRestoreTermios` holds settings worth restoring. `sig_atomic_t`
-/// is the one type a handler and its interrupted code may share by definition.
-var terminalRestoreArmed: sig_atomic_t = 0
+/// 1 while raw-mode terminal restoration is armed for fatal signals.
+var terminalRestoreArmed: sig_atomic_t {
+    sig_atomic_t(music_terminal_restore_is_armed())
+}
+
+/// Disable SGR 1006 mouse tracking: the static C bytes written ahead of
+/// `terminalRestoreBytes` on fatal signals when raw mode enabled mouse reporting.
+let terminalMouseOffBytes: (base: UnsafeRawPointer, count: Int) = {
+    var count = 0
+    let base = music_terminal_mouse_off_bytes(&count)!
+    return (base, count)
+}()
+
+/// 1 while mouse tracking is enabled in raw mode and must be turned off by
+/// a fatal signal handler.
+var terminalMouseArmed: sig_atomic_t {
+    sig_atomic_t(music_terminal_mouse_is_armed())
+}
 
 class TerminalState {
-    private var originalTermios: termios?
     private var isRaw = false
 
     static let shared = TerminalState()
 
-    func enterRawMode() {
-        guard !isRaw else { return }
-        var raw = termios()
-        tcgetattr(STDIN_FILENO, &raw)
-        originalTermios = raw
-        raw.c_lflag &= ~UInt(ECHO | ICANON | ISIG)
-        withUnsafeMutablePointer(to: &raw.c_cc) { ptr in
-            let base = UnsafeMutableRawPointer(ptr).assumingMemoryBound(to: cc_t.self)
-            base[Int(VMIN)] = 1
-            base[Int(VTIME)] = 0
-        }
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &raw)
+    @discardableResult
+    func enterRawMode(mouse: Bool = false) -> Bool {
+        guard !isRaw else { return true }
+        guard music_terminal_enter_raw_mode(mouse ? 1 : 0) != 0 else { return false }
         isRaw = true
-        print(ANSICode.altScreenOn + ANSICode.hideCursor, terminator: "")
-        fflush(stdout)
-
-        // Fill the handler's storage and force its lazy initialisation here,
-        // never from the handler itself.
-        if let saved = originalTermios { terminalRestoreTermios.pointee = saved }
-        _ = terminalRestoreBytes.count
-        terminalRestoreArmed = 1
-        // SIGINT keeps its existing meaning. SIGTERM and SIGHUP took the
-        // DEFAULT disposition until 2026-09-22, so `kill` and — the common
-        // case — CLOSING THE TERMINAL WINDOW killed the process with the
-        // terminal still in raw mode and the alternate screen still up: no
-        // echo, no cursor, in whatever shell survived. A closing terminal
-        // sends SIGHUP to the foreground process group, not SIGINT, which is
-        // why the SIGINT handler never covered it.
-        //
-        // **Restoring only.** These handlers do not sweep containers or art
-        // files; that remainder is deliberately deferred (Anthony, 2026-09-07,
-        // "do not set the exit-sweep timeout by intuition") and needs the
-        // self-pipe design, not a handler. A handler that cannot sweep can
-        // still hand the terminal back.
-        for sig in [SIGINT, SIGTERM, SIGHUP] {
-            signal(sig) { received in
-                // Async-signal-safe only: `tcsetattr`, `write`, `_exit`. No
-                // Swift object method, no `print`, no allocation. The termios
-                // lives in a plain global for exactly this reason.
-                if terminalRestoreArmed != 0 {
-                    tcsetattr(STDIN_FILENO, TCSAFLUSH, terminalRestoreTermios)
-                    _ = write(STDOUT_FILENO, terminalRestoreBytes.base, terminalRestoreBytes.count)
-                }
-                _exit(128 + received)
-            }
-        }
-        signal(SIGWINCH) { _ in
-            terminalResized = true
-        }
+        return true
     }
 
     func exitRawMode() {
-        guard isRaw, var original = originalTermios else { return }
+        guard isRaw else { return }
         isRaw = false
-        tcsetattr(STDIN_FILENO, TCSAFLUSH, &original)
-        print(ANSICode.showCursor + ANSICode.altScreenOff, terminator: "")
-        fflush(stdout)
-        for sig in [SIGINT, SIGTERM, SIGHUP, SIGWINCH] { signal(sig, SIG_DFL) }
-        // Disarm rather than free: a handler may already be running.
-        terminalRestoreArmed = 0
+        music_terminal_exit_raw_mode()
     }
 }
 

@@ -291,6 +291,11 @@ final class PlaylistsScene: Scene {
 
     private let metaCol = 6
 
+    // Last rendered mouse hit geometry (cleared on render start and resignedActive).
+    private var lastRenderedFrame: ShellFrame? = nil
+    private var lastRailHit: ListHitRegion? = nil
+    private var lastTracksHit: ListHitRegion? = nil
+
     // C2: Bridge's own playlist list, one feed — the same walk-and-inbox
     // discipline Part A's Albums/Artists lists share (BridgeListFeed.swift)
     // rather than a hand-rolled copy. `lazy` so the closure is built once, on
@@ -943,6 +948,12 @@ final class PlaylistsScene: Scene {
     /// once, on arrival, never while the person is browsing (2026-09-22).
     func becameActive() { snapToPlayingPending = true }
 
+    func resignedActive() {
+        lastRenderedFrame = nil
+        lastRailHit = nil
+        lastTracksHit = nil
+    }
+
     func tick(snapshot: NowPlayingSnapshot) -> Bool {
         var changed = false
         previewInboxLock.lock(); previewTickAt = now(); previewInboxLock.unlock()
@@ -1390,6 +1401,9 @@ final class PlaylistsScene: Scene {
     }
 
     func render(frame: ShellFrame, snapshot: NowPlayingSnapshot) -> String {
+        lastRenderedFrame = frame
+        lastRailHit = nil
+        lastTracksHit = nil
         var out = ""
         // Clear the body region first.
         for r in frame.bodyY..<(frame.bodyY + frame.bodyHeight) {
@@ -1639,6 +1653,69 @@ final class PlaylistsScene: Scene {
         case .char("m"):
             return toggleMarkUnderCursor()
         default:
+            return .none
+        }
+    }
+
+    func handleMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction {
+        guard !capturesAllInput, lastRenderedFrame == frame else { return .none }
+        let trackCount = railSource == .bridge ? bridgeTracksRows.count : (fullCache[plCursor]?.tracks.count ?? 0)
+        switch event.kind {
+        case .scrollUp, .scrollDown:
+            if focus == .tracks {
+                guard let hit = lastTracksHit, hit.contains(col: event.col, row: event.row),
+                      trackCount > 0 else { return .none }
+                if event.kind == .scrollUp {
+                    guard trCursor > 0 else { return .none }
+                    trCursor -= 1
+                    return .redraw
+                } else {
+                    guard trCursor < trackCount - 1 else { return .none }
+                    trCursor += 1
+                    return .redraw
+                }
+            } else {
+                guard let hit = lastRailHit, hit.contains(col: event.col, row: event.row) else { return .none }
+                let vis = currentVisibleIndices()
+                guard let pos = vis.firstIndex(of: plCursor) else { return .none }
+                if event.kind == .scrollUp {
+                    guard pos > 0 else { return .none }
+                    plCursor = vis[pos - 1]
+                    return .redraw
+                } else {
+                    guard pos < vis.count - 1 else { return .none }
+                    plCursor = vis[pos + 1]
+                    return .redraw
+                }
+            }
+        case .leftClick:
+            if focus == .tracks,
+               let hit = lastTracksHit,
+               let index = hit.hitIndex(col: event.col, row: event.row),
+               index < trackCount {
+                if trCursor == index {
+                    return handle(.enter)
+                }
+                trCursor = index
+                return .redraw
+            }
+            if let hit = lastRailHit,
+               let pos = hit.hitIndex(col: event.col, row: event.row) {
+                let vis = currentVisibleIndices()
+                guard pos < vis.count else { return .none }
+                let realIndex = vis[pos]
+                if focus == .tracks {
+                    if railSource == .bridge { bridgeTracksFeed?.reset(); bridgeTracksFeed = nil }
+                    focus = .playlists
+                    plCursor = realIndex
+                    return .redraw
+                }
+                if plCursor == realIndex {
+                    return handle(.enter)
+                }
+                plCursor = realIndex
+                return .redraw
+            }
             return .none
         }
     }
@@ -2087,6 +2164,16 @@ final class PlaylistsScene: Scene {
         if pos < plScroll { plScroll = pos }
         if pos >= plScroll + maxVisible { plScroll = pos - maxVisible + 1 }
         let end = min(vis.count, plScroll + maxVisible)
+        if end > plScroll {
+            let maxCol = lastRenderedFrame?.width ?? (z.railX + z.railWidth - 1)
+            let colEnd = min(maxCol, z.railX + z.railWidth - 1)
+            let rowEnd = min(bodyBottom, listY + (end - plScroll) - 1)
+            if listY <= rowEnd && z.railX <= colEnd {
+                lastRailHit = ListHitRegion(rowStart: listY, rowEnd: rowEnd,
+                                            colStart: z.railX, colEnd: colEnd,
+                                            scrollOffset: plScroll, itemCount: vis.count)
+            }
+        }
         let nameWidth = z.railWidth - 2 - metaCol - 1
         let marked = marks.snapshot
         for p in plScroll..<end {
@@ -2277,6 +2364,16 @@ final class PlaylistsScene: Scene {
         if trCursor < trScroll { trScroll = trCursor }
         if trCursor >= trScroll + maxVis { trScroll = trCursor - maxVis + 1 }
         let end = min(tracks.count, trScroll + maxVis)
+        if end > trScroll {
+            let maxCol = lastRenderedFrame?.width ?? (rx + z.rightWidth - 1)
+            let colEnd = min(maxCol, rx + z.rightWidth - 1)
+            let rowEnd = min(bodyBottom, y + (end - trScroll) - 1)
+            if y <= rowEnd && rx <= colEnd {
+                lastTracksHit = ListHitRegion(rowStart: y, rowEnd: rowEnd,
+                                              colStart: rx, colEnd: colEnd,
+                                              scrollOffset: trScroll, itemCount: tracks.count)
+            }
+        }
         for i in trScroll..<end {
             out += ANSICode.moveTo(row: y, col: rx)
             let idx = String(format: "%02d", i + 1)
@@ -2343,6 +2440,16 @@ final class PlaylistsScene: Scene {
             if pos < plScroll { plScroll = pos }
             if pos >= plScroll + maxVisible { plScroll = pos - maxVisible + 1 }
             let end = min(vis.count, plScroll + maxVisible)
+            if end > plScroll {
+                let maxCol = lastRenderedFrame?.width ?? (z.railX + z.railWidth - 1)
+                let colEnd = min(maxCol, z.railX + z.railWidth - 1)
+                let rowEnd = min(listBottom, listY + (end - plScroll) - 1)
+                if listY <= rowEnd && z.railX <= colEnd {
+                    lastRailHit = ListHitRegion(rowStart: listY, rowEnd: rowEnd,
+                                                colStart: z.railX, colEnd: colEnd,
+                                                scrollOffset: plScroll, itemCount: vis.count)
+                }
+            }
             let nameWidth = z.railWidth - 2 - metaCol - 1
             let marked = marks.snapshot
             for p in plScroll..<end {
@@ -2492,6 +2599,16 @@ final class PlaylistsScene: Scene {
         if trCursor < trScroll { trScroll = trCursor }
         if trCursor >= trScroll + maxVis { trScroll = trCursor - maxVis + 1 }
         let end = min(bridgeTracksRows.count, trScroll + maxVis)
+        if end > trScroll {
+            let maxCol = lastRenderedFrame?.width ?? (rx + z.rightWidth - 1)
+            let colEnd = min(maxCol, rx + z.rightWidth - 1)
+            let rowEnd = min(bodyBottom, y + (end - trScroll) - 1)
+            if y <= rowEnd && rx <= colEnd {
+                lastTracksHit = ListHitRegion(rowStart: y, rowEnd: rowEnd,
+                                              colStart: rx, colEnd: colEnd,
+                                              scrollOffset: trScroll, itemCount: bridgeTracksRows.count)
+            }
+        }
         for i in trScroll..<end {
             out += ANSICode.moveTo(row: y, col: rx)
             let idx = String(format: "%02d", i + 1)

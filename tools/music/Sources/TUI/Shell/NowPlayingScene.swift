@@ -147,9 +147,11 @@ final class NowPlayingScene: Scene {
     /// The displayed rows are a catalogue queue (a DJ mix or a Discover play on SpanDAC): shown, not jumpable.
     private var displayedQueueIsCatalogue = false
     /// A queue jump's reply, drawn at the next tick instead of waiting a poll for
-    /// SpanDAC's status to say the same: the entries it describes and its token.
-    /// Written from the action queue, taken on the tick, under `jumpLock`.
-    private var jumpInbox: (entries: [TrackListEntry], token: String)? = nil
+    /// SpanDAC's status to say the same: the entries it describes, its token, and
+    /// its originating routing stamp so a delayed reply can never populate a
+    /// different output's (e.g. Music.app's) rows. Written from the action queue,
+    /// taken on the tick, under `jumpLock`.
+    private var jumpInbox: (entries: [TrackListEntry], token: String, stamp: (epoch: Int, dataEpoch: Int))? = nil
     private let jumpLock = NSLock()
 
     // Shuffle/repeat state, fetched on a background inbox (the poller is left
@@ -263,6 +265,26 @@ final class NowPlayingScene: Scene {
     private var lastActiveLyricsKey: LyricsKey? = nil
     /// Memoized wrapped lyric rows so 1-second position ticks don't re-wrap on every frame.
     private var lyricsWrapCache: (key: LyricsKey, content: LyricsContent, width: Int, rows: [WrappedLyricRow])? = nil
+
+    private struct PaintedUpNextRow: Equatable {
+        let index: Int
+        let name: String
+        let artist: String
+    }
+
+    // Last rendered mouse hit geometry (cleared on render start and resignedActive).
+    private var lastRenderedFrame: ShellFrame? = nil
+    private var lastProgressBarHit: ProgressBarHit? = nil
+    private var lastUpNextHit: ListHitRegion? = nil
+    private var lastLyricsRect: ScreenRect? = nil
+    private var lastPaintedUpNextRows: [PaintedUpNextRow] = []
+    private var lastPaintedUpNextToken: String? = nil
+    private var lastPaintedUpNextStamp: (epoch: Int, dataEpoch: Int)? = nil
+    private var displayedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
+    private var lastPaintedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
+    private var displayedSnapshotIsBridge: Bool = false
+    private var lastPaintedSnapshotIsBridge: Bool = false
+    private var displayedSnapshotRoutingStamp: (epoch: Int, dataEpoch: Int)? = nil
 
     /// Blocks until queued lyrics fetches finish. Tests only.
     func waitForLyrics() { lyricsLoader.waitUntilIdle() }
@@ -408,6 +430,18 @@ final class NowPlayingScene: Scene {
     /// is abandoned on the way back (`becameActive`).
     func resignedActive() {
         djHost.revokePendingPlay()
+        jumpLock.lock()
+        jumpInbox = nil
+        jumpLock.unlock()
+        lastRenderedFrame = nil
+        lastProgressBarHit = nil
+        lastUpNextHit = nil
+        lastLyricsRect = nil
+        lastPaintedUpNextRows = []
+        lastPaintedUpNextToken = nil
+        lastPaintedUpNextStamp = nil
+        lastPaintedAppQueueProvenance = .unspecified
+        lastPaintedSnapshotIsBridge = false
     }
 
     func artPlacementsInvalidated() { lastPlaced = nil }
@@ -483,6 +517,9 @@ final class NowPlayingScene: Scene {
         rows = snapshot.surrounding
         displayedQueueToken = snapshot.spanDACQueueToken
         displayedQueueIsCatalogue = snapshot.spanDACQueueIsCatalogue
+        displayedAppQueueProvenance = snapshot.appQueueProvenance
+        displayedSnapshotIsBridge = snapshot.bridge != nil
+        displayedSnapshotRoutingStamp = snapshot.routingStamp
         contextNameNow = cleanContextName(snapshot.contextName)
         // Snap the cursor to the current track when the track changes; leave it
         // alone otherwise so the user can browse Up Next. Consume the change
@@ -556,15 +593,67 @@ final class NowPlayingScene: Scene {
         if lyricsLoader.consumeChanged() { changed = true }
 
         // A jump's reply: the queue SpanDAC says it is in now, current row first.
-        // The next poll says the same and replaces it.
+        // The next poll says the same and replaces it. Only accept when the
+        // consuming snapshot is Bridge-derived, its routing stamp matches both
+        // the live route and the jump's originating stamp, and the live SpanDAC
+        // queue assignment still holds the same token.
         jumpLock.lock()
         let jumped = jumpInbox; jumpInbox = nil
         jumpLock.unlock()
-        if let jumped {
+        if let jumped,
+           snapshot.bridge != nil,
+           snapshotMatchesLiveRoute(isBridge: true, snapshotStamp: snapshot.routingStamp),
+           jumped.stamp == routing.stamp,
+           (snapshot.routingStamp.map { $0 == jumped.stamp } ?? true),
+           routing.spanDACPlay()?.token == jumped.token {
             rows = jumped.entries
             displayedQueueToken = jumped.token
             cursor = 0
             changed = true
+        }
+        // Invalidate stale mouse hit geometry whenever the live Up Next rows,
+        // queue token, routing stamp, or active track diverge from what was last
+        // painted — and request a repaint if painted Up Next rows diverged
+        // (e.g. a jump reply followed by an unchanged poller snapshot).
+        if lastUpNextHit != nil {
+            let livePainted = rows.map { PaintedUpNextRow(index: $0.index, name: $0.name, artist: $0.artist) }
+            let liveStamp = routing.stamp
+            let stampChanged = lastPaintedUpNextStamp.map { $0 != liveStamp } ?? true
+            let contentChanged = livePainted != lastPaintedUpNextRows
+                || displayedQueueToken != lastPaintedUpNextToken
+                || displayedAppQueueProvenance != lastPaintedAppQueueProvenance
+                || displayedSnapshotIsBridge != lastPaintedSnapshotIsBridge
+            let liveRouteStale = stampChanged
+                || !liveAppQueueMatches(provenance: lastPaintedAppQueueProvenance)
+                || !snapshotMatchesLiveRoute(isBridge: lastPaintedSnapshotIsBridge,
+                                             snapshotStamp: displayedSnapshotRoutingStamp)
+            if contentChanged || liveRouteStale {
+                lastUpNextHit = nil
+                lastPaintedUpNextRows = []
+                lastPaintedUpNextToken = nil
+                lastPaintedUpNextStamp = nil
+                lastPaintedAppQueueProvenance = .unspecified
+                lastPaintedSnapshotIsBridge = false
+                // Only request a repaint when displayed content itself diverged;
+                // waiting for the poller to catch up on a live queue/route change
+                // simply keeps hit regions disarmed without spinning repaints.
+                if contentChanged { changed = true }
+            }
+        }
+        if let hit = lastProgressBarHit {
+            let liveRawToken = lastBridge?.rawQueueToken ?? displayedQueueToken
+            if !snapshotMatchesLiveRoute(isBridge: displayedSnapshotIsBridge,
+                                         snapshotStamp: displayedSnapshotRoutingStamp)
+                || routing.stamp != hit.stamp
+                || activeTrackForJump?.track != hit.track
+                || activeTrackForJump?.artist != hit.artist
+                || activeTrackForJump?.album != hit.album
+                || activeTrackForJump?.duration != hit.duration
+                || lastBridge?.rawPersistentID != hit.bridgePersistentID
+                || liveRawToken != hit.bridgeQueueToken
+                || lastBridge?.index != hit.bridgeQueueIndex {
+                lastProgressBarHit = nil
+            }
         }
 
         // REST artwork fallback: reached only when the poller found NO embedded
@@ -670,6 +759,7 @@ final class NowPlayingScene: Scene {
     }
 
     func render(frame: ShellFrame, snapshot: NowPlayingSnapshot) -> String {
+        lastRenderedFrame = frame
         // The DJ box sits under everything else, full width; the rest of the
         // tab draws into what is above it.
         let reserved = djBoxRows(frame: frame, menu: menuActive(snapshot))
@@ -752,6 +842,14 @@ final class NowPlayingScene: Scene {
     }
 
     private func renderNow(frame: ShellFrame, snapshot: NowPlayingSnapshot) -> String {
+        lastProgressBarHit = nil
+        lastUpNextHit = nil
+        lastLyricsRect = nil
+        lastPaintedUpNextRows = []
+        lastPaintedUpNextToken = nil
+        lastPaintedUpNextStamp = nil
+        lastPaintedAppQueueProvenance = .unspecified
+        lastPaintedSnapshotIsBridge = false
         var out = ""
         for r in frame.bodyY..<(frame.bodyY + frame.bodyHeight) {
             out += ANSICode.moveTo(row: r, col: 1) + ANSICode.clearLine
@@ -918,6 +1016,19 @@ final class NowPlayingScene: Scene {
             var bar = ""
             for i in 0..<pbW { bar += i == knob ? "\(ANSICode.bold)\u{25CF}\(ANSICode.reset)" : "\(ANSICode.dim)\u{2500}\(ANSICode.reset)" }
             out += ANSICode.moveTo(row: my, col: leftX) + "\(elapsed) \(bar) \(total)"
+            let barStartCol = leftX + elapsed.count + 1
+            let barEndCol = min(frame.width, barStartCol + pbW - 1)
+            if my >= frame.bodyY, my <= listBottom, barStartCol <= barEndCol,
+               snapshotMatchesLiveRoute(isBridge: snapshot.bridge != nil, snapshotStamp: snapshot.routingStamp) {
+                let s = snapshot.routingStamp ?? routing.stamp
+                lastProgressBarHit = ProgressBarHit(row: my, startCol: barStartCol,
+                                                    endCol: barEndCol, duration: np.duration,
+                                                    stampEpoch: s.epoch, stampDataEpoch: s.dataEpoch,
+                                                    track: np.track, artist: np.artist, album: np.album,
+                                                    bridgePersistentID: snapshot.bridge?.rawPersistentID,
+                                                    bridgeQueueToken: snapshot.bridge?.rawQueueToken ?? snapshot.spanDACQueueToken,
+                                                    bridgeQueueIndex: snapshot.bridge?.index)
+            }
         }
         my += 2
         if geniusActive {
@@ -997,6 +1108,11 @@ final class NowPlayingScene: Scene {
                 if let manual = lyricsManualScroll, manual > rendered.maxScroll {
                     lyricsManualScroll = rendered.maxScroll
                 }
+                let lyricsColEnd = min(frame.width, listX + listW - 1)
+                if listY <= listBottom, listX <= lyricsColEnd {
+                    lastLyricsRect = ScreenRect(rowStart: listY, rowEnd: listBottom,
+                                                colStart: listX, colEnd: lyricsColEnd)
+                }
             } else {
                 lyricsLoader.clear()
                 lyricsMaxScroll = 0
@@ -1043,6 +1159,28 @@ final class NowPlayingScene: Scene {
                 cursorIndex: cursor,
                 scrollOffset: &scroll
             )
+            if !timeline.isEmpty {
+                let rowStart = listY + 3
+                let rowHeight = max(1, (listBottom - listY + 1) - 3)
+                let visibleCount = max(0, min(timeline.count, scroll + rowHeight) - scroll)
+                let rowEnd = min(listBottom, rowStart + visibleCount - 1)
+                let colEnd = min(frame.width, listX + listW - 1)
+                if visibleCount > 0, rowStart <= rowEnd, listX <= colEnd,
+                   snapshotMatchesLiveRoute(isBridge: snapshot.bridge != nil, snapshotStamp: snapshot.routingStamp),
+                   liveAppQueueMatches(provenance: snapshot.appQueueProvenance) {
+                    lastUpNextHit = ListHitRegion(rowStart: rowStart, rowEnd: rowEnd,
+                                                  colStart: listX, colEnd: colEnd,
+                                                  scrollOffset: scroll, itemCount: timeline.count)
+                    lastPaintedUpNextRows = rows.map { PaintedUpNextRow(index: $0.index, name: $0.name, artist: $0.artist) }
+                    lastPaintedUpNextToken = displayedQueueToken
+                    lastPaintedUpNextStamp = snapshot.routingStamp ?? routing.stamp
+                    // Carry the snapshot's own poller-captured provenance — NEVER resample
+                    // live `appQueue` here so a repaint of an unchanged snapshot cannot
+                    // legitimize stale rows against a newly replaced or cleared queue.
+                    lastPaintedAppQueueProvenance = snapshot.appQueueProvenance
+                    lastPaintedSnapshotIsBridge = snapshot.bridge != nil
+                }
+            }
         }
         return out
     }
@@ -1409,6 +1547,150 @@ final class NowPlayingScene: Scene {
         }
     }
 
+    /// Seek to an absolute timestamp in seconds (used by click-to-seek on the
+    /// progress bar). Fenced by the render-time routing stamp and painted
+    /// recording identity (title/artist/album/duration, plus Companion persistent
+    /// ID / queue token / queue index when reported).
+    ///
+    /// Note on Companion atomicity: Companion's `slice.seek` wire op does not
+    /// accept a server-side recording precondition token, so the Companion path
+    /// validates live `slice.status` immediately before `slice.seek` (reducing
+    /// the race window to one local socket round-trip rather than atomic server
+    /// enforcement).
+    private func seek(to targetSeconds: Double, hit: ProgressBarHit,
+                      snapshotIsBridge: Bool, snapshotIsStampedMusicApp: Bool) {
+        let clamped = max(0.0, targetSeconds)
+        let targetInt = Int(clamped.rounded())
+        let stamp = hit.stamp
+        actions.run("Seek") { [routing, backend] in
+            try routing.perform(.seek, expecting: stamp,
+                musicApp: {
+                    guard !snapshotIsBridge else { return }
+                    let script = absoluteSeekMusicAppScript(targetSeconds: targetInt,
+                                                            expectedTrack: hit.track,
+                                                            expectedArtist: hit.artist,
+                                                            expectedAlbum: hit.album,
+                                                            expectedDuration: hit.duration)
+                    _ = try backend.runMusicBlocking(script)
+                },
+                source: { client in
+                    guard !snapshotIsStampedMusicApp else { return }
+                    let live = try client.control.status()
+                    guard companionStatusMatchesSeekTarget(live, hit: hit) else { return }
+                    try client.control.seek(toSeconds: clamped)
+                },
+                unaffected: {})
+        }
+    }
+
+    /// True when the snapshot's originating output (Bridge vs Music.app) and
+    /// poller-recorded routing stamp still match the live coordinator route.
+    /// Prevents Bridge-derived rows or progress bars from ever activating against
+    /// Music.app (or vice versa) across an output switch before the next poll.
+    private func snapshotMatchesLiveRoute(isBridge: Bool, snapshotStamp: (epoch: Int, dataEpoch: Int)?) -> Bool {
+        if let snapshotStamp {
+            if snapshotStamp != routing.stamp { return false }
+            return isBridge == routing.effectiveOutput.usesSource
+        }
+        // Synthetic test snapshots carry no poller routingStamp: still forbid a
+        // Bridge snapshot from activating on Music.app, while allowing legacy
+        // unstamped synthetic snapshots in routing-refusal tests to reach
+        // `askMatrix` / `jumpSpanDACQueue`.
+        if isBridge && !routing.effectiveOutput.usesSource { return false }
+        return true
+    }
+
+    /// True when the live `appQueue` still matches the poller-recorded provenance
+    /// of the painted Up Next rows.
+    private func liveAppQueueMatches(provenance: SnapshotQueueProvenance) -> Bool {
+        let live = appQueue.snapshotProvenance()
+        switch provenance {
+        case .appQueue(let expectedID):
+            return live.active && live.queueID == expectedID
+        case .native:
+            return !live.active
+        case .unspecified:
+            return true
+        }
+    }
+
+    func handleMouse(_ event: MouseEvent, frame: ShellFrame) -> SceneAction {
+        guard !capturesAllInput, lastRenderedFrame == frame else { return .none }
+        switch event.kind {
+        case .scrollUp, .scrollDown:
+            if showLyrics {
+                guard let rect = lastLyricsRect, rect.contains(col: event.col, row: event.row) else { return .none }
+                let currentScroll = lyricsManualScroll ?? lyricsRenderedScroll
+                let nextScroll = event.kind == .scrollUp
+                    ? max(0, currentScroll - 1)
+                    : min(lyricsMaxScroll, currentScroll + 1)
+                let scrollChanged = lyricsMaxScroll > 0 && nextScroll != currentScroll
+                let focusChanged = gridFocused
+                guard scrollChanged || focusChanged else { return .none }
+                gridFocused = false
+                if scrollChanged { lyricsManualScroll = nextScroll }
+                return .redraw
+            }
+            guard let hit = lastUpNextHit,
+                  hit.contains(col: event.col, row: event.row),
+                  !rows.isEmpty else { return .none }
+            let nextCursor = event.kind == .scrollUp
+                ? max(0, cursor - 1)
+                : min(rows.count - 1, cursor + 1)
+            let cursorChanged = nextCursor != cursor
+            let focusChanged = gridFocused
+            guard cursorChanged || focusChanged else { return .none }
+            gridFocused = false
+            cursor = nextCursor
+            return .redraw
+        case .leftClick:
+            let liveRawToken = lastBridge?.rawQueueToken ?? displayedQueueToken
+            if let hit = lastProgressBarHit,
+               snapshotMatchesLiveRoute(isBridge: displayedSnapshotIsBridge, snapshotStamp: displayedSnapshotRoutingStamp),
+               routing.stamp == hit.stamp,
+               activeTrackForJump?.track == hit.track,
+               activeTrackForJump?.artist == hit.artist,
+               activeTrackForJump?.album == hit.album,
+               activeTrackForJump?.duration == hit.duration,
+               lastBridge?.rawPersistentID == hit.bridgePersistentID,
+               liveRawToken == hit.bridgeQueueToken,
+               lastBridge?.index == hit.bridgeQueueIndex,
+               let target = progressBarSeekTargetSeconds(col: event.col, row: event.row, hit: hit) {
+                seek(to: target, hit: hit,
+                     snapshotIsBridge: displayedSnapshotIsBridge,
+                     snapshotIsStampedMusicApp: !displayedSnapshotIsBridge && displayedSnapshotRoutingStamp != nil)
+                return .redraw
+            }
+            if !showLyrics,
+               let hit = lastUpNextHit,
+               snapshotMatchesLiveRoute(isBridge: lastPaintedSnapshotIsBridge, snapshotStamp: displayedSnapshotRoutingStamp),
+               let paintedStamp = lastPaintedUpNextStamp, paintedStamp == routing.stamp,
+               lastPaintedAppQueueProvenance == displayedAppQueueProvenance,
+               lastPaintedSnapshotIsBridge == displayedSnapshotIsBridge,
+               liveAppQueueMatches(provenance: lastPaintedAppQueueProvenance),
+               lastPaintedUpNextToken == displayedQueueToken,
+               let index = hit.hitIndex(col: event.col, row: event.row),
+               index < rows.count,
+               index < lastPaintedUpNextRows.count {
+                let liveRow = rows[index]
+                let paintedRow = lastPaintedUpNextRows[index]
+                guard paintedRow == PaintedUpNextRow(index: liveRow.index, name: liveRow.name, artist: liveRow.artist) else {
+                    return .none
+                }
+                if !gridFocused && cursor == index {
+                    return activateUpNextRow(at: index, expectedStamp: paintedStamp,
+                                             expectedQueueToken: lastPaintedUpNextToken,
+                                             expectedQueueProvenance: lastPaintedAppQueueProvenance,
+                                             snapshotIsBridge: lastPaintedSnapshotIsBridge)
+                }
+                gridFocused = false
+                cursor = index
+                return .redraw
+            }
+            return .none
+        }
+    }
+
     func handle(_ key: KeyPress) -> SceneAction {
         // The DJ box, while it has focus, takes every key raw: Space and every
         // letter type, and none of this tab's shortcuts fire.
@@ -1652,84 +1934,10 @@ final class NowPlayingScene: Scene {
             guard !rows.isEmpty else { return .none }
             cursor = rows.count - 1; return .redraw
         case .enter:
-            guard cursor < rows.count else { return .none }
-            // A catalogue queue exists only on a SpanDAC output; on any other the
-            // row means nothing to Apple's Music app, so say so and send nothing.
-            // On SpanDAC the source body decides (`queue.jump.catalogue`).
-            if displayedQueueIsCatalogue, routing.mode != .source {
-                status.post(catalogueQueueJumpUnavailable)
-                return .redraw
-            }
-            let catalogue = displayedQueueIsCatalogue
-            guard askMatrix(.queueJump) else { return .redraw }
-            // The play itself goes through the coordinator, which decides when
-            // the action RUNS: the one play-out gate refuses it while a
-            // SpanDAC queue plays out (Anthony, 2026-10-05 16:07; Codex review
-            // 104), before the app queue moves or any AppleScript runs.
-            let backend = self.backend
-            let row = rows[cursor]
-            let context = contextNameNow
-            let store = self.appQueue
-            let routing = self.routing
-            // Stamped at the keypress, with the queue the row was drawn for: a
-            // switch that commits before the action runs, or a play that
-            // replaces that queue, sends nothing.
-            let stamp = routing.stamp
-            let queueToken = displayedQueueToken
-            actions.run("Play") {
-                try routing.perform(.queueJump, expecting: stamp,
-                    musicApp: {
-                        // Jump within the app-owned queue by the row's play-order position.
-                        if let (pl, pos) = store.jump(to: row.index) {
-                            try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: pl,
-                                                                position: pos, title: row.name, command: .jump),
-                                        "Couldn't play that track.")
-                            return
-                        }
-                        // No app queue: a whole-playlist play (native queue) lands here. Playing
-                        // the row from the Library would collapse Music's context to the
-                        // alphabetical library (and `play track N of current playlist` is the
-                        // macOS 26.x-regressed verb) — so ADOPT the app-owned queue: fetch the
-                        // context playlist and take over from this row, same as the Playlists
-                        // tab does. Album/library contexts (the context name isn't a playlist,
-                        // or the row doesn't line up) fall back to the library lookup.
-                        if !context.isEmpty, !isLibraryContextName(context) {
-                            let tracks = fetchPlaylistTracks(backend: backend, playlist: context)
-                            if row.index >= 1, row.index <= tracks.count,
-                               trackKey(title: tracks[row.index - 1].name, artist: tracks[row.index - 1].artist)
-                                   == trackKey(title: row.name, artist: row.artist) {
-                                store.set(AppQueue(playlistName: context, tracks: tracks, currentIndex: row.index))
-                                try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: context,
-                                                                    position: row.index, title: row.name, command: .jump),
-                                            "Couldn't play that track.")
-                                return
-                            }
-                        }
-                        try require(playLibraryTrack(backend: backend, title: row.name, artist: row.artist), "'\(row.name)' not found in the library.")
-                    },
-                    // SpanDAC's own jump, by the displayed queue's token and the
-                    // row's place in the list the play sent. A SpanDAC that
-                    // cannot jump refuses visibly; the body above never runs.
-                    source: { client in
-                        let jumped: SpanDACQueueJumpResult
-                        do {
-                            jumped = try jumpSpanDACQueue(routing: routing, client: client,
-                                                          displayedToken: queueToken, entryIndex: row.index,
-                                                          catalogue: catalogue)
-                        } catch is CatalogueQueueJumpUnavailable {
-                            self.status.post(catalogueQueueJumpUnavailable)
-                            return
-                        }
-                        let entries = spanDACQueueJumpEntries(routing: routing, result: jumped)
-                        if !entries.isEmpty {
-                            self.jumpLock.lock()
-                            self.jumpInbox = (entries, jumped.queueToken)
-                            self.jumpLock.unlock()
-                        }
-                    },
-                    unaffected: {})
-            }
-            return .redraw
+            return activateUpNextRow(at: cursor, expectedStamp: displayedSnapshotRoutingStamp ?? routing.stamp,
+                                     expectedQueueToken: displayedQueueToken,
+                                     expectedQueueProvenance: displayedAppQueueProvenance,
+                                     snapshotIsBridge: displayedSnapshotIsBridge)
         case .char("l"):
             guard askMatrix(.loveTrack) else { return .redraw }
             // Toggle favorite on the current track (macOS 26: `favorited`, the
@@ -1766,6 +1974,100 @@ final class NowPlayingScene: Scene {
         default:
             return .none
         }
+    }
+
+    /// Jump to Up Next row `rowIndex`, binding the queued action directly to the
+    /// painted routing stamp, Companion queue token, and poller-carried app-queue
+    /// provenance (no resampling between click validation and enqueue).
+    private func activateUpNextRow(at rowIndex: Int,
+                                   expectedStamp stamp: (epoch: Int, dataEpoch: Int),
+                                   expectedQueueToken queueToken: String?,
+                                   expectedQueueProvenance: SnapshotQueueProvenance,
+                                   snapshotIsBridge: Bool) -> SceneAction {
+        guard rowIndex >= 0, rowIndex < rows.count else { return .none }
+        guard snapshotMatchesLiveRoute(isBridge: snapshotIsBridge, snapshotStamp: displayedSnapshotRoutingStamp) else {
+            return .none
+        }
+        if displayedQueueIsCatalogue, routing.mode != .source {
+            status.post(catalogueQueueJumpUnavailable)
+            return .redraw
+        }
+        let catalogue = displayedQueueIsCatalogue
+        guard askMatrix(.queueJump) else { return .redraw }
+        let backend = self.backend
+        let row = rows[rowIndex]
+        let context = contextNameNow
+        let store = self.appQueue
+        let routing = self.routing
+        let resolvedProvenance: SnapshotQueueProvenance
+        switch expectedQueueProvenance {
+        case .appQueue, .native:
+            resolvedProvenance = expectedQueueProvenance
+        case .unspecified:
+            let live = store.snapshotProvenance()
+            resolvedProvenance = live.active ? .appQueue(live.queueID) : .native
+        }
+        let expectedRowKey = trackKey(title: row.name, artist: row.artist)
+        let snapshotIsStampedMusicApp = !snapshotIsBridge && displayedSnapshotRoutingStamp != nil
+        actions.run("Play") {
+            try routing.perform(.queueJump, expecting: stamp,
+                musicApp: {
+                    // Bridge-derived rows must never enter Music.app playback fallback.
+                    guard !snapshotIsBridge else { return }
+                    switch resolvedProvenance {
+                    case .appQueue(let expectedQueueID):
+                        // Atomically verify app-owned queue identity and slot track
+                        // identity under a single lock before mutating. If the queue
+                        // was replaced (even with identical track metadata) or cleared
+                        // while queued, abort cleanly without falling through to
+                        // native-context playback.
+                        guard let (pl, pos) = store.jumpIfMatching(queueID: expectedQueueID,
+                                                                   to: row.index,
+                                                                   expectedTrackKey: expectedRowKey) else {
+                            return
+                        }
+                        try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: pl,
+                                                            position: pos, title: row.name, command: .jump),
+                                    "Couldn't play that track.")
+                        return
+                    case .native, .unspecified:
+                        guard !store.snapshotProvenance().active else { return }
+                    }
+                    if !context.isEmpty, !isLibraryContextName(context) {
+                        let tracks = fetchPlaylistTracks(backend: backend, playlist: context)
+                        if row.index >= 1, row.index <= tracks.count,
+                           trackKey(title: tracks[row.index - 1].name, artist: tracks[row.index - 1].artist)
+                               == trackKey(title: row.name, artist: row.artist) {
+                            store.set(AppQueue(playlistName: context, tracks: tracks, currentIndex: row.index))
+                            try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: context,
+                                                                position: row.index, title: row.name, command: .jump),
+                                        "Couldn't play that track.")
+                            return
+                        }
+                    }
+                    try require(playLibraryTrack(backend: backend, title: row.name, artist: row.artist), "'\(row.name)' not found in the library.")
+                },
+                source: { client in
+                    guard !snapshotIsStampedMusicApp else { return }
+                    let jumped: SpanDACQueueJumpResult
+                    do {
+                        jumped = try jumpSpanDACQueue(routing: routing, client: client,
+                                                      displayedToken: queueToken, entryIndex: row.index,
+                                                      catalogue: catalogue)
+                    } catch is CatalogueQueueJumpUnavailable {
+                        self.status.post(catalogueQueueJumpUnavailable)
+                        return
+                    }
+                    let entries = spanDACQueueJumpEntries(routing: routing, result: jumped)
+                    if !entries.isEmpty {
+                        self.jumpLock.lock()
+                        self.jumpInbox = (entries, jumped.queueToken, stamp)
+                        self.jumpLock.unlock()
+                    }
+                },
+                unaffected: {})
+        }
+        return .redraw
     }
 
     // MARK: SpanDAC's shuffle and repeat (the grid's two live rows, and `s` / `r`).

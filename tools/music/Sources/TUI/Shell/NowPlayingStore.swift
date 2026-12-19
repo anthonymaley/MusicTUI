@@ -1,6 +1,15 @@
 // tools/music/Sources/TUI/Shell/NowPlayingStore.swift
 import Foundation
 
+/// Provenance of a snapshot's Music.app Up Next rows (`surrounding`):
+/// carried from the poller's original queue read so `NowPlayingScene` never
+/// re-legitimizes stale rows against a newly replaced or cleared `AppQueueStore`.
+enum SnapshotQueueProvenance: Equatable {
+    case unspecified
+    case native
+    case appQueue(Int)
+}
+
 /// One frame's worth of playback truth, copied atomically between the poller
 /// thread and the main render loop. All fields are value types so a read under
 /// lock yields an independent, internally-consistent copy.
@@ -29,6 +38,18 @@ struct NowPlayingSnapshot {
     /// SpanDAC cannot jump within one (`unbound_row`), so Now shows the rows and
     /// Enter on one says so without sending.
     var spanDACQueueIsCatalogue: Bool = false
+    /// Queue provenance of `surrounding` as read by `PlaybackPoller` (`.appQueue(id)`
+    /// when built from `AppQueueStore`, `.native` when read from Music.app context).
+    var appQueueProvenance: SnapshotQueueProvenance = .unspecified
+    /// Routing stamp `(epoch, dataEpoch)` observed by `PlaybackPoller` when this
+    /// snapshot was produced (`nil` for legacy manually constructed snapshots).
+    var routingStampEpoch: Int? = nil
+    var routingStampDataEpoch: Int? = nil
+
+    var routingStamp: (epoch: Int, dataEpoch: Int)? {
+        guard let e = routingStampEpoch, let d = routingStampDataEpoch else { return nil }
+        return (e, d)
+    }
 }
 
 extension NowPlayingSnapshot: Equatable {
@@ -49,6 +70,9 @@ extension NowPlayingSnapshot: Equatable {
             && a.bridge == b.bridge
             && a.spanDACQueueToken == b.spanDACQueueToken
             && a.spanDACQueueIsCatalogue == b.spanDACQueueIsCatalogue
+            && a.appQueueProvenance == b.appQueueProvenance
+            && a.routingStampEpoch == b.routingStampEpoch
+            && a.routingStampDataEpoch == b.routingStampDataEpoch
     }
 }
 

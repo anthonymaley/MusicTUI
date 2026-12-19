@@ -1042,11 +1042,10 @@ func stopViaMusicApp() throws {
 struct Now: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Show what's currently playing.")
     @Flag(name: .long, help: "Output JSON") var json = false
+    @Flag(name: .long, help: "Disable terminal mouse support in the interactive TUI") var noMouse = false
     func run() throws {
-        let bareMusic = CommandLine.arguments.dropFirst().isEmpty   // `music` with no subcommand
-        let bareNow = isBareInvocation(command: "now")              // `music now` with no flags
-        if (bareMusic || bareNow) && isTTY() {
-            runShell()
+        if shouldLaunchTUI(json: json, isTTY: isTTY()) {
+            runShell(noMouse: noMouse)
             return
         }
         try runNow(json: json, env: .live())

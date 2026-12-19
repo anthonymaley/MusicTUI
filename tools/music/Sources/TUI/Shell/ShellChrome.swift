@@ -15,25 +15,30 @@ func renderShellChrome(frame: ShellFrame) -> String {
 }
 
 /// Horizontal scene tabs. `.full` shows names; `.digits` shows 1·2·3; `.hidden`
-/// renders nothing. The active tab is highlighted in cyan/bold.
+/// renders nothing. The active tab is highlighted in cyan/bold. Shares exact
+/// width-budgeted geometry with `tabHitRanges` so narrow terminals never wrap.
 func renderTabStrip(active: SceneID, tabs: [(id: SceneID, title: String)], frame: ShellFrame) -> String {
     guard frame.tabStyle != .hidden, frame.tabsY > 0 else { return "" }
     var out = ANSICode.moveTo(row: frame.tabsY, col: 3) + ANSICode.clearLine
-    out += "\(ANSICode.bold)\(ANSICode.cyan)\u{266B}\(ANSICode.reset)  "
-    for (i, tab) in tabs.enumerated() {
-        let isActive = tab.id == active
-        let label: String
-        switch frame.tabStyle {
-        case .full:   label = tab.title
-        case .digits: label = "\(i + 1)"
-        case .hidden: label = ""
-        }
-        if isActive {
-            out += "\(ANSICode.bold)\(ANSICode.cyan)\(label)\(ANSICode.reset)"
+    guard frame.width >= 3 else { return out }
+    if frame.width >= 5 {
+        out += "\(ANSICode.bold)\(ANSICode.cyan)\u{266B}\(ANSICode.reset)  "
+    } else {
+        out += "\(ANSICode.bold)\(ANSICode.cyan)\u{266B}\(ANSICode.reset)"
+    }
+    for seg in layoutTabStrip(tabs: tabs, frame: frame) {
+        if seg.id == active {
+            out += "\(ANSICode.bold)\(ANSICode.cyan)\(seg.text)\(ANSICode.reset)"
         } else {
-            out += "\(ANSICode.dim)\(label)\(ANSICode.reset)"
+            out += "\(ANSICode.dim)\(seg.text)\(ANSICode.reset)"
         }
-        if i < tabs.count - 1 { out += frame.tabStyle == .digits ? "\(ANSICode.dim)·\(ANSICode.reset)" : "   " }
+        if !seg.trailingSeparator.isEmpty {
+            if frame.tabStyle == .digits {
+                out += "\(ANSICode.dim)\(seg.trailingSeparator)\(ANSICode.reset)"
+            } else {
+                out += seg.trailingSeparator
+            }
+        }
     }
     return out
 }

@@ -24,7 +24,7 @@ func runMultiSelectList(
     onAdjust: ((Int, Int) -> String)? = nil  // (index, delta) -> new sublabel
 ) -> MultiSelectAction {
     let terminal = TerminalState.shared
-    terminal.enterRawMode()
+    guard terminal.enterRawMode() else { return .cancelled }
     defer { terminal.exitRawMode() }
 
     var cursor = 0
@@ -177,7 +177,7 @@ func runMultiSelectList(
             cursor = 0
         case .pageDown, .end:
             cursor = max(0, items.count - 1)
-        case .f7, .f9, .shiftTab:
+        case .f7, .f9, .shiftTab, .mouse:
             break
         }
         render()

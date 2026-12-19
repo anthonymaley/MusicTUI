@@ -7,7 +7,7 @@ enum TabStyle { case full, digits, hidden }
 /// Geometry for the unified shell, chosen by terminal height so the design
 /// degrades gracefully instead of collapsing. Scenes render only into the body
 /// region (bodyY .. bodyY+bodyHeight-1) and never need to know the tier.
-struct ShellFrame {
+struct ShellFrame: Equatable {
     let width: Int
     let height: Int
     let barTier: BarTier

@@ -8,9 +8,15 @@ let package = Package(
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.3.0"),
     ],
     targets: [
+        .target(
+            name: "CTerminalSignal",
+            path: "CTerminalSignal",
+            publicHeadersPath: "include"
+        ),
         .executableTarget(
             name: "music",
             dependencies: [
+                "CTerminalSignal",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             path: "Sources"

@@ -227,7 +227,23 @@ func openPlaylistsScene(build: (_ names: [String], _ subscription: Set<String>) 
     build([], [])
 }
 
-func runShell() {
+func runShell(noMouse: Bool = false) {
+    // Resolve mouse opt-out and enter raw mode FIRST — before RoutingCoordinator.live
+    // (which dispatches licence priming onto a global queue) or any other worker
+    // thread starts — so the C sigprocmask/sigaction/tcsetattr transition runs
+    // strictly single-threaded with immediate scoped teardown on every exit path.
+    let terminal = TerminalState.shared
+    let tuiConfig = TUIConfigStore.live.load()
+    let mouseEnabled = resolveMouseEnabled(cliNoMouse: noMouse,
+                                           env: ProcessInfo.processInfo.environment,
+                                           config: tuiConfig)
+    guard terminal.enterRawMode(mouse: mouseEnabled) else {
+        fputs("music: couldn't initialize interactive terminal mode.\n", stderr)
+        return
+    }
+    defer { terminal.exitRawMode() }
+    print(ANSICode.cursorHome + ANSICode.clearScreen, terminator: "")
+
     let backend = AppleScriptBackend()
     let store = NowPlayingStore()
     let appQueue = AppQueueStore()
@@ -263,10 +279,6 @@ func runShell() {
     let macRoute = MacRoutePlayer.live(backend: backend, routing: routing, route: macRouteState,
                                        post: { status.post($0, ttl: 6) })
     appQueue.macRoute = macRoute
-    // A route restored from the last session is on at SpanDAC before the first
-    // play too (S11), off the launch path: a SpanDAC that is not running yet is
-    // asked again by the first play's own transition.
-    if macRouteState.chosen { macRoute.routeChanged(on: true) }
     // Stations opened from Discover and Radio move the fence on the route (P7).
     let stationOpener = MacRouteOpener(route: { macRoute })
     let actions = ActionRunner(status: status, onSuperseding: { playConfirmer.invalidate() },
@@ -289,7 +301,6 @@ func runShell() {
     let discoverLifecycle = makeDiscoverLifecycleCoordinator(backend: backend, status: status,
                                                              copy: discoverPlay.copy,
                                                              album: discoverPlay.album)
-    let terminal = TerminalState.shared
     // Computed once (env-based, no stdin response parsing — design doc sharp
     // edge #5) and threaded into every art-rendering scene.
     let kittyEnabled = kittyGraphicsSupported(env: ProcessInfo.processInfo.environment)
@@ -510,8 +521,10 @@ func runShell() {
         }
     }
 
-    terminal.enterRawMode()
-    print(ANSICode.cursorHome + ANSICode.clearScreen, terminator: "")
+    // A route restored from the last session is on at SpanDAC before the first
+    // play too (S11), off the launch path: a SpanDAC that is not running yet is
+    // asked again by the first play's own transition.
+    if macRouteState.chosen { macRoute.routeChanged(on: true) }
     // Queue resume: adopt the last session's app-owned queue if it still
     // matches what's actually playing.
     // Must run before poller.start() — after this line only the poller
@@ -595,7 +608,6 @@ func runShell() {
         // Break closure cycle from NowPlayingScene.onLibraryJump -> ensureScene -> scenes.
         (scenes[.nowPlaying] as? NowPlayingScene)?.onLibraryJump = nil
         ActiveThemePalette.shared.reset()
-        terminal.exitRawMode()
     }
 
     func dims() -> ScreenFrame {
@@ -713,6 +725,8 @@ func runShell() {
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
         guard let key = KeyPress.read(timeout: 0.1) else { continue }
+        // Ignore stray SGR mouse traffic when mouse support is disabled.
+        if case .mouse = key, !mouseEnabled { continue }
 
         // Route `?` open, modal scroll/dismiss, and Ctrl-C through one pure step.
         switch stepHelpOverlay(&helpOverlay, key: key, sceneCapturing: scene.capturesAllInput,
@@ -727,7 +741,50 @@ func runShell() {
             if redraw { needsRender = true }
             continue
         case .passthrough:
+            if case .mouse = key {
+                break
+            }
             needsRender = true
+        }
+
+        // Optional SGR mouse events (clicks & scroll wheel): never switch tabs
+        // or leak into text-input/modal scenes, drop events when a resize is
+        // pending so stale pre-resize frames never hit-test, and skip redraws
+        // on ignored hits.
+        if case .mouse(let event) = key {
+            switch decideShellMouseAction(event: event, mouseEnabled: mouseEnabled,
+                                          terminalResized: terminalResized,
+                                          sceneCapturing: scene.capturesAllInput,
+                                          activeScene: router.active, tabs: tabs, frame: frame) {
+            case .ignore:
+                break
+            case .deferForResize:
+                needsRender = true
+            case .switchTab(let tabID):
+                switchOrExplain(tabID)
+                needsRender = true
+            case .forwardToScene(let forwarded):
+                switch scene.handleMouse(forwarded, frame: frame) {
+                case .none:
+                    break
+                case .redraw:
+                    needsRender = true
+                case .push(let id):
+                    if router.active == .library && id == .nowPlaying {
+                        router.pushUnwindingIfUnderneath(id)
+                    } else {
+                        router.push(id)
+                    }
+                    invalidateArtOnSwitch()
+                    needsRender = true
+                case .pop:
+                    status.stateChanged(); router.pop(); invalidateArtOnSwitch()
+                    needsRender = true
+                case .quit:
+                    return
+                }
+            }
+            continue
         }
 
         // First decision, before anything else sees the key: typed Ctrl-C
