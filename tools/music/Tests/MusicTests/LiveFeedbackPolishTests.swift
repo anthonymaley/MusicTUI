@@ -1372,6 +1372,316 @@ final class LiveFeedbackPolishTests: XCTestCase {
         lock.unlock()
     }
 
+    func testPlaylistsScenePrefersRESTPlaylistImageAndWaitsBeforeLocalAlbumFallback() throws {
+        // When REST `onArtworkMap` is configured, PlaylistsScene must wait for it
+        // to land before invoking local track-1 album-art fallback: playlists with
+        // a REST playlist image use it directly (0 local fallback calls), while
+        // playlists absent from REST fall back to local embedded album art.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("polish-pl-rest-first-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+
+        let restCoverFile = dir + "/rest-playlist.jpg"
+        let localCoverFile = dir + "/local-album.jpg"
+        try Data([0xFF, 0xD8, 0xFF, 0xE0]).write(to: URL(fileURLWithPath: restCoverFile))
+        try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: URL(fileURLWithPath: localCoverFile))
+
+        let restGate = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var localFallbackCalls: [String] = []
+
+        let store = PlaybackModeStore(path: dir + "/mode.json")
+        store.set(.musicApp)
+        let routing = RoutingCoordinator(store: store, surface: .tui, makeSource: { SourceAppClient() })
+        let sources = PlaylistDataSources(
+            onMeta: { _ in [:] }, onPreview: { _ in nil }, onTracks: { _ in nil },
+            onArtworkMap: {
+                _ = restGate.wait(timeout: .now() + 5)
+                return ["late night": (id: "p.rest1", url: URL(fileURLWithPath: restCoverFile).absoluteString)]
+            },
+            onPlaylistCover: { name in
+                lock.lock(); localFallbackCalls.append(name); lock.unlock()
+                return .found(id: "pl-local.emb", url: URL(fileURLWithPath: localCoverFile).absoluteString)
+            }
+        )
+        let artwork = ArtworkStore(cacheDir: dir, render: { path, _, h in
+            let bytes = try? Data(contentsOf: URL(fileURLWithPath: path))
+            let tag = (bytes == Data([0xFF, 0xD8, 0xFF, 0xE0])) ? "REST_PL_IMAGE" : "LOCAL_ALBUM_ART"
+            return Array(repeating: tag, count: h)
+        })
+        let scene = PlaylistsScene(
+            backend: AppleScriptBackend(executable: "/usr/bin/true"),
+            routing: routing,
+            playlists: ["Late Night", "Smart Mix"],
+            sources: sources,
+            appQueue: AppQueueStore(),
+            status: StatusStore(),
+            actions: ActionRunner(status: StatusStore()),
+            kittyEnabled: false,
+            metaCache: temporaryPlaylistMetaCache().cache,
+            artwork: artwork
+        )
+
+        // While REST map is still in flight, local fallback must NOT preempt it.
+        for _ in 0..<5 { _ = scene.tick(snapshot: idle); Thread.sleep(forTimeInterval: 0.01) }
+        lock.lock(); XCTAssertEqual(localFallbackCalls, []); lock.unlock()
+
+        // Release REST map -> "Late Night" renders its REST playlist image with 0 local calls!
+        restGate.signal()
+        let d1 = Date().addingTimeInterval(2.0)
+        var rendered1 = ""
+        while Date() < d1 {
+            _ = scene.tick(snapshot: idle)
+            rendered1 = scene.render(frame: frame, snapshot: idle)
+            if rendered1.contains("REST_PL_IMAGE") { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(rendered1.contains("REST_PL_IMAGE"), "REST playlist cover should render first")
+        lock.lock(); XCTAssertEqual(localFallbackCalls, [], "Playlist with REST cover must not call local fallback"); lock.unlock()
+
+        // Move to "Smart Mix" (not in REST map) -> falls back to local track-1 album art!
+        _ = scene.handle(.down)
+        let d2 = Date().addingTimeInterval(2.0)
+        var rendered2 = ""
+        while Date() < d2 {
+            _ = scene.tick(snapshot: idle)
+            rendered2 = scene.render(frame: frame, snapshot: idle)
+            if rendered2.contains("LOCAL_ALBUM_ART") { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(rendered2.contains("LOCAL_ALBUM_ART"), "Playlist missing from REST map should fall back to album art")
+        lock.lock(); XCTAssertEqual(localFallbackCalls, ["Smart Mix"]); lock.unlock()
+    }
+
+    func testPlaylistsSceneStaleRESTArtMapNeverOverwritesFreshEpochMap() throws {
+        // B1: Epoch A's slow REST artwork fetch completes AFTER Epoch B's fresh
+        // REST fetch wrote `artMapInbox`, before the next `tick()`. Stale A must
+        // NOT overwrite B; Epoch B's cover must still render cleanly.
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("polish-pl-rest-b1-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+
+        let coverB = dir + "/rest-b.jpg"
+        try Data([0xFF, 0xD8, 0xFF, 0xE2]).write(to: URL(fileURLWithPath: coverB))
+
+        let aEntered = DispatchSemaphore(value: 0)
+        let aRelease = DispatchSemaphore(value: 0)
+        let aDone = DispatchSemaphore(value: 0)
+        let bDone = DispatchSemaphore(value: 0)
+        var useBridge = false
+
+        let store = PlaybackModeStore(path: dir + "/mode.json")
+        store.set(.musicApp)
+        let routing = RoutingCoordinator(store: store, surface: .tui, makeSource: { SourceAppClient() })
+
+        let sourcesA = PlaylistDataSources(
+            onMeta: { _ in [:] }, onPreview: { _ in nil }, onTracks: { _ in nil },
+            onArtworkMap: {
+                aEntered.signal()
+                _ = aRelease.wait(timeout: .now() + 5)
+                defer { aDone.signal() }
+                return [:]
+            },
+            onPlaylistCover: nil
+        )
+        let sourcesB = PlaylistDataSources(
+            onMeta: { _ in [:] }, onPreview: { _ in nil }, onTracks: { _ in nil },
+            onArtworkMap: {
+                defer { bDone.signal() }
+                return ["fresh list": (id: "p.restB", url: URL(fileURLWithPath: coverB).absoluteString)]
+            },
+            onPlaylistCover: nil
+        )
+        let pageJSON = #"{"ok":true,"op":"slice.libraryPlaylists","generation":1,"total":1,"items":[{"id":"pl1","title":"Bridge List","kind":"playlist"}],"next_cursor":null,"library_instance":"inst-A"}"#
+        let wire = BridgeLibraryReadsWire(["slice.libraryPlaylists": [pageJSON]])
+        let artwork = ArtworkStore(cacheDir: dir, render: { path, _, h in
+            let bytes = try? Data(contentsOf: URL(fileURLWithPath: path))
+            let tag = (bytes == Data([0xFF, 0xD8, 0xFF, 0xE2])) ? "REST_B_IMAGE" : "OTHER"
+            return Array(repeating: tag, count: h)
+        })
+        let scene = PlaylistsScene(
+            backend: AppleScriptBackend(executable: "/usr/bin/true"),
+            routing: routing,
+            playlists: ["Old List"],
+            sources: sourcesA,
+            appQueue: AppQueueStore(),
+            status: StatusStore(),
+            actions: ActionRunner(status: StatusStore()),
+            kittyEnabled: false,
+            metaCache: temporaryPlaylistMetaCache().cache,
+            artwork: artwork,
+            makeProvider: {
+                useBridge
+                    ? BridgeMusicProvider(control: SourceAppControl(
+                        path: "/nonexistent", transport: wire.transport, libraryTransport: wire.transport))
+                    : nil
+            },
+            loadMusicAppPlaylists: { .success(names: ["Fresh List"], subscription: []) },
+            makeSources: { _ in sourcesB }
+        )
+
+        // Start Epoch A's slow REST walk.
+        _ = scene.tick(snapshot: idle)
+        XCTAssertEqual(aEntered.wait(timeout: .now() + 2.0), .success)
+
+        // Switch Music.app -> Bridge -> Music.app so Epoch B loads "Fresh List" and kicks sourcesB.
+        useBridge = true
+        _ = scene.tick(snapshot: idle)
+        useBridge = false
+        let reloadDeadline = Date().addingTimeInterval(2.0)
+        while Date() < reloadDeadline {
+            _ = scene.tick(snapshot: idle)
+            if scene.render(frame: frame, snapshot: idle).contains("Fresh List") { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        // Kick Epoch B's REST walk and wait for B to finish writing `artMapInbox`.
+        _ = scene.tick(snapshot: idle)
+        XCTAssertEqual(bDone.wait(timeout: .now() + 2.0), .success)
+        // NOW release stale Epoch A BEFORE draining `tick()` — A completes AFTER B!
+        aRelease.signal()
+        XCTAssertEqual(aDone.wait(timeout: .now() + 2.0), .success)
+        Thread.sleep(forTimeInterval: 0.02)
+
+        // Drain: Epoch B's REST cover must survive and render!
+        let renderDeadline = Date().addingTimeInterval(2.0)
+        var rendered = ""
+        while Date() < renderDeadline {
+            _ = scene.tick(snapshot: idle)
+            rendered = scene.render(frame: frame, snapshot: idle)
+            if rendered.contains("REST_B_IMAGE") { break }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        XCTAssertTrue(rendered.contains("REST_B_IMAGE"),
+                      "Stale Epoch A REST response must not overwrite Epoch B's fresh artwork map")
+    }
+
+    func testDJBoxModelCursorMovementMidTextEditingAndViewportWindow() {
+        var m = DJBoxModel()
+        for ch in "90s trp hop" { _ = m.handle(ch == " " ? .space : .char(ch)) }
+        XCTAssertEqual(m.text, "90s trp hop")
+        XCTAssertEqual(m.cursor, 11)
+
+        // Move left 5 chars (between 'r' and 'p') and insert 'i' -> "90s trip hop"!
+        for _ in 0..<5 { XCTAssertTrue(m.handle(.left).changed) }
+        XCTAssertEqual(m.cursor, 6)
+        XCTAssertTrue(m.handle(.char("i")).changed)
+        XCTAssertEqual(m.text, "90s trip hop")
+        XCTAssertEqual(m.cursor, 7)
+
+        // Home (Ctrl-A) and forward-delete (.delete) + Ctrl-D.
+        XCTAssertTrue(m.handle(.char("\u{01}")).changed)
+        XCTAssertEqual(m.cursor, 0)
+        XCTAssertFalse(m.handle(.left).changed)
+        XCTAssertTrue(m.handle(.delete).changed) // removes '9'
+        XCTAssertEqual(m.text, "0s trip hop")
+        XCTAssertEqual(m.cursor, 0)
+        XCTAssertTrue(m.handle(.char("8")).changed)
+        XCTAssertEqual(m.text, "80s trip hop")
+
+        // End (Ctrl-E), move left 4, Ctrl-K kills to end (" hop").
+        XCTAssertTrue(m.handle(.end).changed)
+        XCTAssertEqual(m.cursor, 12)
+        XCTAssertFalse(m.handle(.right).changed)
+        for _ in 0..<4 { _ = m.handle(.left) }
+        XCTAssertTrue(m.handle(.char("\u{0B}")).changed)
+        XCTAssertEqual(m.text, "80s trip")
+        XCTAssertEqual(m.cursor, 8)
+
+        // Ctrl-W deletes previous word ("trip").
+        XCTAssertTrue(m.handle(.char("\u{17}")).changed)
+        XCTAssertEqual(m.text, "80s ")
+        XCTAssertEqual(m.cursor, 4)
+
+        // Ctrl-U kills to start of line.
+        XCTAssertTrue(m.handle(.char("\u{15}")).changed)
+        XCTAssertEqual(m.text, "")
+        XCTAssertEqual(m.cursor, 0)
+
+        // Mid-text editing while a request is in flight cancels the in-flight request,
+        // while pure cursor movement does not.
+        for ch in "jazz" { _ = m.handle(.char(ch)) }
+        _ = m.handle(.enter)
+        XCTAssertEqual(m.stage, .reading)
+        XCTAssertTrue(m.handle(.left).changed)
+        XCTAssertEqual(m.stage, .reading, "Pure cursor movement must not drop an in-flight request")
+        XCTAssertTrue(m.handle(.char("\u{04}")).changed) // Ctrl-D deletes 'z'
+        XCTAssertEqual(m.text, "jaz")
+        XCTAssertEqual(m.stage, .typing, "Forward-delete edit must cancel in-flight request")
+
+        // I1 + Optional #3: Unicode grapheme composition (decomposed accents, mid-text
+        // combining mark, ZWJ emoji) must keep cursor strictly valid (never crash Backspace),
+        // and C1 controls (U+0080...U+009F) must be rejected.
+        var u = DJBoxModel()
+        XCTAssertTrue(u.handle(.char("e")).changed)
+        XCTAssertTrue(u.handle(.char("\u{0301}")).changed) // combines into "é" (1 grapheme)
+        XCTAssertEqual(u.text.count, 1)
+        XCTAssertEqual(u.cursor, 1)
+        XCTAssertTrue(u.handle(.char("\u{7F}")).changed)   // Backspace must not crash
+        XCTAssertEqual(u.text, "")
+        XCTAssertEqual(u.cursor, 0)
+
+        // Mid-text composition: "ea", left to 1, insert combining acute -> "éa", cursor 1.
+        _ = u.handle(.char("e"))
+        _ = u.handle(.char("a"))
+        _ = u.handle(.left)
+        _ = u.handle(.char("\u{0301}"))
+        XCTAssertEqual(u.text.count, 2)
+        XCTAssertEqual(u.cursor, 1)
+        XCTAssertTrue(u.handle(.delete).changed) // deletes "a"
+        XCTAssertEqual(u.text.count, 1)
+
+        // Emoji ZWJ sequence: "👨" + ZWJ + "💻" stays in bounds and backspaces cleanly.
+        var em = DJBoxModel()
+        _ = em.handle(.char("\u{1F468}"))
+        _ = em.handle(.char("\u{200D}"))
+        _ = em.handle(.char("\u{1F4BB}"))
+        XCTAssertLessThanOrEqual(em.cursor, em.text.count)
+        XCTAssertTrue(em.handle(.char("\u{7F}")).changed)
+        XCTAssertLessThanOrEqual(em.cursor, em.text.count)
+
+        // C1 control scalar rejected.
+        XCTAssertFalse(em.handle(.char("\u{0085}")).changed)
+        XCTAssertFalse(em.handle(.char("\u{009B}")).changed)
+
+        // I2 + Optional #1: Viewport window strictly fits within `maxCells` AND shows
+        // visible characters on BOTH sides of the caret when editing mid-prompt.
+        let longText = "mix radiohead in rainbows and the king of limbs and play"
+        for pos in [0, 5, 25, longText.count] {
+            let win = DJBoxModel.visibleWindow(text: longText, cursor: pos, maxCells: 20)
+            XCTAssertLessThanOrEqual(win.visibleWidth, 20, "Viewport overflowed maxCells at cursor \(pos)")
+            XCTAssertEqual(win.visibleWidth, terminalDisplayWidth(win.before) + 1 + terminalDisplayWidth(win.after))
+        }
+        let midWin = DJBoxModel.visibleWindow(text: longText, cursor: 25, maxCells: 20)
+        let beforeChars = midWin.before.replacingOccurrences(of: "\u{2026}", with: "")
+        let afterChars = midWin.after.replacingOccurrences(of: "\u{2026}", with: "")
+        XCTAssertFalse(beforeChars.isEmpty, "Mid-prompt viewport must show text before the caret")
+        XCTAssertFalse(afterChars.isEmpty, "Mid-prompt viewport must show text immediately after the caret")
+        let charAt25 = String(Array(longText)[25])
+        XCTAssertTrue(afterChars.hasPrefix(charAt25), "Character immediately after caret must be visible")
+
+        // Ultra-narrow viewport (`maxCells == 2`) never overflows its budget.
+        let narrowWin = DJBoxModel.visibleWindow(text: "abc", cursor: 1, maxCells: 2)
+        XCTAssertLessThanOrEqual(narrowWin.visibleWidth, 2)
+
+        // Wide CJK characters stay within maxCells too.
+        let cjkWin = DJBoxModel.visibleWindow(text: "日本語アルバム名テスト", cursor: 5, maxCells: 10)
+        XCTAssertLessThanOrEqual(cjkWin.visibleWidth, 10)
+    }
+
+    func testTerminalParsesForwardDeleteEscapeSequence() {
+        KeyPress.resetInputForTesting()
+        defer { KeyPress.resetInputForTesting() }
+        let bytes: [UInt8] = [0x1B, 0x5B, 0x33, 0x7E] // ESC [ 3 ~
+        var idx = 0
+        KeyPress.input = KeyPress.ByteInput(
+            next: { guard idx < bytes.count else { return nil }; defer { idx += 1 }; return bytes[idx] },
+            nextWithin: { _ in guard idx < bytes.count else { return nil }; defer { idx += 1 }; return bytes[idx] }
+        )
+        XCTAssertEqual(KeyPress.read(), .delete)
+    }
+
     #if canImport(FoundationModels)
     func testDJModelSchemaIncludesGenreMixAndAlbumMixAndDecodesGeneratedContent() throws {
         guard #available(macOS 26, *) else { return }

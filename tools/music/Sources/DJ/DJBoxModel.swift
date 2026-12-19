@@ -72,6 +72,8 @@ struct DJBoxModel {
     }
 
     private(set) var text = ""
+    /// Character offset (`0...text.count`) of the text insertion caret inside `text`.
+    private(set) var cursor = 0
     private(set) var stage: Stage = .typing
     private(set) var requestID = 0
 
@@ -92,6 +94,10 @@ struct DJBoxModel {
 
     // MARK: keys
 
+    private func textIndex(_ offset: Int) -> String.Index {
+        text.index(text.startIndex, offsetBy: min(max(0, offset), text.count))
+    }
+
     mutating func handle(_ key: KeyPress) -> Outcome {
         switch key {
         case .enter:
@@ -103,24 +109,82 @@ struct DJBoxModel {
             picker.cursor = moved
             stage = .pick(picker)
             return Outcome(changed: true)
-        case .char(let c) where c == "\u{7F}" || c == "\u{8}":
-            guard !text.isEmpty else { return Outcome() }
-            text.removeLast()
+        case .left:
+            guard cursor > 0 else { return Outcome() }
+            cursor -= 1
+            return Outcome(changed: true)
+        case .right:
+            guard cursor < text.count else { return Outcome() }
+            cursor += 1
+            return Outcome(changed: true)
+        case .home, .char("\u{01}"): // Home / Ctrl-A
+            guard cursor > 0 else { return Outcome() }
+            cursor = 0
+            return Outcome(changed: true)
+        case .end, .char("\u{05}"): // End / Ctrl-E
+            guard cursor < text.count else { return Outcome() }
+            cursor = text.count
+            return Outcome(changed: true)
+        case .char(let c) where c == "\u{7F}" || c == "\u{8}": // Backspace
+            let pos = min(max(0, cursor), text.count)
+            guard pos > 0 else { return Outcome() }
+            text.remove(at: textIndex(pos - 1))
+            cursor = min(pos - 1, text.count)
+            leaveSpentStage()
+            return Outcome(changed: true)
+        case .delete, .char("\u{04}"): // Forward Delete / Ctrl-D
+            let pos = min(max(0, cursor), text.count)
+            guard pos < text.count else { return Outcome() }
+            text.remove(at: textIndex(pos))
+            cursor = min(pos, text.count)
+            leaveSpentStage()
+            return Outcome(changed: true)
+        case .char("\u{15}"): // Ctrl-U: kill to start of line
+            let pos = min(max(0, cursor), text.count)
+            guard pos > 0 else { return Outcome() }
+            text.removeSubrange(text.startIndex..<textIndex(pos))
+            cursor = 0
+            leaveSpentStage()
+            return Outcome(changed: true)
+        case .char("\u{0B}"): // Ctrl-K: kill to end of line
+            let pos = min(max(0, cursor), text.count)
+            guard pos < text.count else { return Outcome() }
+            text.removeSubrange(textIndex(pos)..<text.endIndex)
+            cursor = min(pos, text.count)
+            leaveSpentStage()
+            return Outcome(changed: true)
+        case .char("\u{17}"): // Ctrl-W: delete previous word
+            let pos = min(max(0, cursor), text.count)
+            guard pos > 0 else { return Outcome() }
+            let chars = Array(text)
+            var start = min(pos, chars.count)
+            while start > 0 && chars[start - 1].isWhitespace { start -= 1 }
+            while start > 0 && !chars[start - 1].isWhitespace { start -= 1 }
+            text.removeSubrange(textIndex(start)..<textIndex(pos))
+            cursor = min(start, text.count)
             leaveSpentStage()
             return Outcome(changed: true)
         case .space:
-            return append(" ")
+            return insert(" ")
         case .char(let c):
-            return append(c)
+            return insert(c)
         default:
             return Outcome()
         }
     }
 
-    private mutating func append(_ c: Character) -> Outcome {
-        guard c.unicodeScalars.allSatisfy({ $0.value >= 0x20 && $0.value != 0x7F }),
+    private mutating func insert(_ c: Character) -> Outcome {
+        guard c.unicodeScalars.allSatisfy({ $0.value >= 0x20 && !(0x7F...0x9F).contains($0.value) }),
               text.count < Self.maxTextLength else { return Outcome() }
-        text.append(c)
+        let pos = min(max(0, cursor), text.count)
+        let idx = textIndex(pos)
+        // Build via prefix + c + suffix so combining marks / emoji ZWJ sequences
+        // that merge with the preceding grapheme keep `cursor` strictly aligned
+        // on a valid extended grapheme cluster boundary (`0...text.count`).
+        let prefixPlusChar = String(text[..<idx]) + String(c)
+        let suffix = String(text[idx...])
+        text = prefixPlusChar + suffix
+        cursor = min(prefixPlusChar.count, text.count)
         leaveSpentStage()
         return Outcome(changed: true)
     }
@@ -175,6 +239,7 @@ struct DJBoxModel {
             guard !prompt.isEmpty else { return Outcome() }
             requestID += 1
             text = prompt
+            cursor = prompt.count
             stage = .reading
             return Outcome(changed: true, emission: .ask(prompt: prompt, requestID: requestID))
         }
@@ -205,6 +270,7 @@ struct DJBoxModel {
             // Played straight away: the box empties for the next request.
             stage = .playing(Self.clean(plan.line))
             text = ""
+            cursor = 0
             return .play(plan)
         }
         return .changed
@@ -224,6 +290,92 @@ struct DJBoxModel {
     mutating func drop(saying words: String) {
         requestID += 1
         stage = .message(Self.clean(words))
+    }
+
+    /// Compute a horizontal viewport around `cursor` that fits strictly inside
+    /// `maxCells` terminal display columns (including the 1-cell `caret`).
+    /// Balances context on BOTH sides of the caret (so characters immediately
+    /// after the caret remain visible for mid-text editing / forward-delete),
+    /// preserves wide/CJK/emoji display widths, and adds leading/trailing `…`
+    /// indicators only when they fit inside `maxCells`.
+    static func visibleWindow(text: String, cursor: Int, maxCells: Int) -> (before: String, after: String, visibleWidth: Int) {
+        guard maxCells >= 1 else { return ("", "", 0) }
+        let caretW = graphemeDisplayWidth(caret.first ?? "|")
+        let room = max(0, maxCells - caretW)
+        let chars = Array(text)
+        let pos = min(max(0, cursor), chars.count)
+        let widths = chars.map { graphemeDisplayWidth($0) }
+        let totalW = widths.reduce(0, +)
+        if totalW <= room {
+            return (String(chars[0..<pos]), String(chars[pos..<chars.count]), totalW + caretW)
+        }
+        guard room > 0 else { return ("", "", min(caretW, maxCells)) }
+
+        var start = pos
+        var end = pos
+        var used = 0
+
+        func reserveLeft(_ s: Int) -> Int { s > 0 ? 1 : 0 }
+        func reserveRight(_ e: Int) -> Int { e < chars.count ? 1 : 0 }
+
+        func tryExpandRight() -> Bool {
+            guard end < chars.count else { return false }
+            let nextEnd = end + 1
+            let w = widths[end]
+            let needed = used + w + reserveLeft(start) + reserveRight(nextEnd)
+            guard needed <= room else { return false }
+            end = nextEnd
+            used += w
+            return true
+        }
+
+        func tryExpandLeft() -> Bool {
+            guard start > 0 else { return false }
+            let nextStart = start - 1
+            let w = widths[nextStart]
+            let needed = used + w + reserveLeft(nextStart) + reserveRight(end)
+            guard needed <= room else { return false }
+            start = nextStart
+            used += w
+            return true
+        }
+
+        // First reserve up to ~1/3 of the viewport (at least 1 char) on the right
+        // so the character immediately after the caret is visible when editing
+        // mid-prompt, then expand left and right alternately to balance context.
+        let rightSeedTarget = max(1, room / 3)
+        var rightSeedUsed = 0
+        while end < chars.count && rightSeedUsed < rightSeedTarget {
+            let w = widths[end]
+            if !tryExpandRight() { break }
+            rightSeedUsed += w
+        }
+        var progressed = true
+        while progressed {
+            progressed = false
+            if tryExpandLeft() { progressed = true }
+            if tryExpandRight() { progressed = true }
+        }
+
+        // Only emit ellipsis markers when they actually fit inside `room` (protects
+        // ultra-narrow viewports like `maxCells == 2`).
+        var leftEllipsis = ""
+        var leftEllipsisW = 0
+        var rightEllipsis = ""
+        var rightEllipsisW = 0
+        if start > 0 && used + 1 <= room {
+            leftEllipsis = "\u{2026}"
+            leftEllipsisW = 1
+        }
+        if end < chars.count && used + leftEllipsisW + 1 <= room {
+            rightEllipsis = "\u{2026}"
+            rightEllipsisW = 1
+        }
+
+        let before = leftEllipsis + String(chars[start..<pos])
+        let after = String(chars[pos..<end]) + rightEllipsis
+        let visibleW = used + leftEllipsisW + rightEllipsisW + caretW
+        return (before, after, visibleW)
     }
 
     /// Text from Apple, SpanDAC or a model never carries a control scalar to the screen.

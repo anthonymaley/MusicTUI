@@ -796,18 +796,15 @@ final class NowPlayingScene: Scene {
         out += ANSICode.moveTo(row: y, col: x)
             + "\(edge)\u{256D}\(String(repeating: "\u{2500}", count: width - 2))\u{256E}\(reset)"
         y += 1
-        let tail = { (text: String, room: Int) -> String in
-            text.count > room ? "\u{2026}" + String(text.suffix(max(0, room - 1))) : text
-        }
         if boxFocused {
-            let shown = tail(model.text, max(1, inner - DJBoxModel.caret.count))
-            out += line(y, "\(ANSICode.brightWhite)\(shown)\(DJBoxModel.caret)\(reset)",
-                        visible: shown.count + DJBoxModel.caret.count)
+            let win = DJBoxModel.visibleWindow(text: model.text, cursor: model.cursor, maxCells: inner)
+            out += line(y, "\(ANSICode.brightWhite)\(win.before)\(ANSICode.cyan)\(DJBoxModel.caret)\(ANSICode.brightWhite)\(win.after)\(reset)",
+                        visible: win.visibleWidth)
         } else if model.text.isEmpty {
             out += line(y, "\(ANSICode.dim)\(DJBoxModel.placeholder)\(reset)", visible: DJBoxModel.placeholder.count)
         } else {
-            let shown = tail(model.text, inner)
-            out += line(y, shown, visible: shown.count)
+            let shown = clipToDisplayWidth(model.text, maxCells: inner)
+            out += line(y, shown, visible: terminalDisplayWidth(shown))
         }
         y += 1
         // Rows left inside the borders after the request line. With a picker the
@@ -821,8 +818,8 @@ final class NowPlayingScene: Scene {
             pickerSlots = min(min(picker.hits.count, 5), slots - (showWords ? 1 : 0))
         }
         if showWords, let words = model.statusLine {
-            let shown = truncText(DJBoxModel.clean(words), to: inner)
-            out += line(y, "\(ANSICode.dim)\(shown)\(reset)", visible: shown.count)
+            let shown = clipToDisplayWidth(DJBoxModel.clean(words), maxCells: inner)
+            out += line(y, "\(ANSICode.dim)\(shown)\(reset)", visible: terminalDisplayWidth(shown))
             y += 1
         }
         if case .pick(let picker) = model.stage, pickerSlots > 0 {
@@ -831,9 +828,9 @@ final class NowPlayingScene: Scene {
                 let hit = picker.hits[i]
                 let selected = i == picker.cursor
                 let rowText = djPickerRowLabel(hit, in: picker.hits)
-                let label = truncText(DJBoxModel.clean((selected ? "\u{25B8} " : "  ") + rowText), to: inner)
+                let label = clipToDisplayWidth(DJBoxModel.clean((selected ? "\u{25B8} " : "  ") + rowText), maxCells: inner)
                 out += line(y, selected ? "\(ANSICode.bold)\(ANSICode.brightWhite)\(label)\(reset)" : label,
-                            visible: label.count)
+                            visible: terminalDisplayWidth(label))
                 y += 1
             }
         }

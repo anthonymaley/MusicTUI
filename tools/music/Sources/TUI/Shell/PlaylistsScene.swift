@@ -279,8 +279,13 @@ final class PlaylistsScene: Scene {
     // the shell's `libraryCovers` fetcher into the same cache directory.
     private let artwork: ArtworkStore
     private var artMap: [String: (id: String, url: String)] = [:]
-    private var artMapInbox: [String: (id: String, url: String)]? = nil
+    private var artMapInbox: (epoch: Int, map: [String: (id: String, url: String)])? = nil
     private var artMapStarted = false
+    /// True once the REST playlist-artwork walk (`onArtworkMap`) has landed for
+    /// the current epoch (or immediately when `onArtworkMap == nil` on a loaded
+    /// Music.app rail). Local track-1 album-art fallback waits for this so real
+    /// playlist covers render first without flashing track-1 album art.
+    private var artMapLoaded = false
     /// Local Music.app embedded cover fallback state keyed by lowercased trimmed playlist name.
     /// Runs on its own dedicated serial queue (`localCoverQueue`), coalescing rapid navigation
     /// to only the latest selected playlist so decorative artwork never starves previews or tracks.
@@ -815,7 +820,11 @@ final class PlaylistsScene: Scene {
         localCoverPending = nil
         localCoverInbox.removeAll()
         localCoverRESTKeys.removeAll()
+        artMapInbox = nil
         inboxLock.unlock()
+        artMap = [:]
+        artMapStarted = false
+        artMapLoaded = false
         localCoverState.removeAll()
         localCoverInFlight.removeAll()
         libraryCovers?.cancelAll()
@@ -894,6 +903,13 @@ final class PlaylistsScene: Scene {
         playlistIDs = ids
         subscriptionNames = subscription
         sources = makeSources(names)
+        artMap = [:]
+        artMapStarted = false
+        artMapLoaded = false
+        inboxLock.lock()
+        artMapInbox = nil
+        localCoverRESTKeys.removeAll()
+        inboxLock.unlock()
         meta = names.map { PlaylistMeta(name: $0) }
         loaded = []
         seedMetaFromCache()
@@ -1016,12 +1032,22 @@ final class PlaylistsScene: Scene {
         // before the pump can re-issue a cover this view no longer shows.
         artwork.retainDemand(key: wantedHeroCoverKey())
         artwork.pump()   // cover retry / stale-slot deadlines, independent of painting
-        if !artMapStarted, let load = sources.onArtworkMap {
-            artMapStarted = true
-            Thread.detachNewThread { [weak self] in
-                let map = load()
-                guard let self else { return }
-                self.inboxLock.lock(); self.artMapInbox = map; self.inboxLock.unlock()
+        if !artMapStarted, railSource == .musicApp, !playlists.isEmpty {
+            if let load = sources.onArtworkMap {
+                artMapStarted = true
+                let epoch = railEpoch
+                Thread.detachNewThread { [weak self] in
+                    let map = load()
+                    guard let self else { return }
+                    self.inboxLock.lock()
+                    if epoch == self.localCoverCurrentEpoch {
+                        self.artMapInbox = (epoch, map)
+                    }
+                    self.inboxLock.unlock()
+                }
+            } else {
+                artMapStarted = true
+                artMapLoaded = true
             }
         }
         // Apply metadata the background refresh thread has fetched (off-main), so
@@ -1063,22 +1089,25 @@ final class PlaylistsScene: Scene {
             loaded.insert(idx)
             changed = true
         }
-        if let m = landedMap {
-            artMap = m
+        if let landed = landedMap, landed.epoch == railEpoch {
+            artMap = landed.map
+            artMapLoaded = true
             inboxLock.lock()
-            localCoverRESTKeys = Set(m.keys)
+            localCoverRESTKeys = Set(landed.map.keys)
             inboxLock.unlock()
             changed = true
         }
         if artLanded { changed = true }
         // Local embedded-artwork fallback for Music.app playlists whenever REST
-        // artwork has no entry for the currently selected playlist (e.g. token-less
-        // user or 403/expired user token). Coalesces rapid navigation to only the
-        // latest selection on a dedicated worker queue; cancels obsolete pending
-        // work whenever selection moves to a cached, REST-covered, negative-cached,
-        // or already-running playlist; rechecks epoch and REST coverage before
-        // invoking Music.app. Never runs in Bridge mode.
+        // artwork has finished loading (`artMapLoaded`) and has no entry for the
+        // currently selected playlist (e.g. smart playlist, no custom playlist
+        // art, token-less user, or 403/expired user token). Coalesces rapid
+        // navigation to only the latest selection on a dedicated worker queue;
+        // cancels obsolete pending work whenever selection moves to a cached,
+        // REST-covered, negative-cached, or already-running playlist; rechecks
+        // epoch and REST coverage before invoking Music.app. Never runs in Bridge mode.
         if railSource == .musicApp,
+           artMapLoaded,
            plCursor >= 0, plCursor < meta.count,
            let loadCover = sources.onPlaylistCover {
             let plName = meta[plCursor].name

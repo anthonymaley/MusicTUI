@@ -177,7 +177,7 @@ func runMultiSelectList(
             cursor = 0
         case .pageDown, .end:
             cursor = max(0, items.count - 1)
-        case .f7, .f9, .shiftTab, .mouse:
+        case .f7, .f9, .shiftTab, .mouse, .delete:
             break
         }
         render()

@@ -40,7 +40,7 @@ enum KeyPress: Equatable {
     case pageUp, pageDown, home, end
     case shiftTab
     case f7, f9
-    case enter, space, escape
+    case enter, space, escape, delete
     /// A typed Ctrl-C. Raw mode clears `ISIG`, so the terminal delivers it as
     /// byte `0x03` rather than a signal; named here so the shell can route it
     /// to quit ahead of every scene, including the ones capturing raw text.
@@ -188,6 +188,7 @@ enum KeyPress: Equatable {
                         }
                     }
                     switch sequence {
+                    case "3~": return .delete
                     case "5~": return .pageUp
                     case "6~": return .pageDown
                     case "1~", "7~": return .home

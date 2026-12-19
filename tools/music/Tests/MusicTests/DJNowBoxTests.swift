@@ -497,14 +497,18 @@ final class DJNowBoxTests: XCTestCase {
         XCTAssertEqual(f.scene.djModel.text, "")
     }
 
-    func testBackspaceEditsAndTheCursorMovesNoWhere() {
+    func testBackspaceEditsAndLeftRightMoveTextCursorInsideBoxOnly() {
         let f = fixture(output: .source)
         focus(f)
         type(f, "jazzz")
         _ = f.scene.handle(.char("\u{7F}"))
         XCTAssertEqual(f.scene.djModel.text, "jazz")
-        XCTAssertEqual(f.scene.handle(.left), .none, "← left the box or moved a Now cursor")
-        XCTAssertEqual(f.scene.handle(.right), .none)
+        XCTAssertEqual(f.scene.djModel.cursor, 4)
+        XCTAssertEqual(f.scene.handle(.left), .redraw, "← should move the text cursor inside the box")
+        XCTAssertEqual(f.scene.djModel.cursor, 3)
+        XCTAssertEqual(f.scene.handle(.right), .redraw)
+        XCTAssertEqual(f.scene.djModel.cursor, 4)
+        XCTAssertEqual(f.scene.handle(.right), .none, "→ at end of text should be a no-op")
         XCTAssertTrue(f.scene.boxFocused)
         XCTAssertEqual(f.scene.djModel.text, "jazz")
     }
