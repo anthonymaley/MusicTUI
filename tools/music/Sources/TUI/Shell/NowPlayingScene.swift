@@ -127,6 +127,12 @@ final class NowPlayingScene: Scene {
     private var cursor = 0
     private var scroll = 0
     private var rows: [TrackListEntry] = []
+    /// Cross-tab jump callback wired by `Shell.swift` for `a` (Artist) and `b` (Album).
+    /// Returns `true` when the shell should push `.library`, or `false` when the target
+    /// is already confirmed absent/ambiguous in the loaded library (toast posted; stay on Now).
+    var onLibraryJump: ((LibraryJumpTarget) -> Bool)? = nil
+    var jumpToasts: JumpToastTracker = JumpToastTracker()
+    private var activeTrackForJump: NowPlayingState? = nil
     private var lastCurrentKey = ""
     private var manualMenu = false   // user-opened menu (vs poller-detected queueEnded)
     private var menuShownLastFrame = false
@@ -485,11 +491,15 @@ final class NowPlayingScene: Scene {
         // snapping against it parked the cursor on a stale row for good (the
         // wrong-track-on-Enter bug).
         if case .active(let np) = snapshot.outcome {
+            let trimmedTrack = np.track.trimmingCharacters(in: .whitespacesAndNewlines)
+            activeTrackForJump = trimmedTrack.isEmpty ? nil : np
             let key = trackKey(title: np.track, artist: np.artist)
             if key != lastCurrentKey, let i = snapCursorIndex(rows: rows, currentKey: key) {
                 lastCurrentKey = key
                 cursor = i
             }
+        } else {
+            activeTrackForJump = nil
         }
         if cursor >= rows.count { cursor = max(0, rows.count - 1) }
 
@@ -1485,6 +1495,25 @@ final class NowPlayingScene: Scene {
            case .failed(let failedKey, _) = lyricsLoader.currentState {
             lyricsLoader.request(key: failedKey, forceRetry: true)
             return .redraw
+        }
+
+        // Single-key jump from Now Playing -> Artist (`a`) or Album (`b`) in Library.
+        // Handled after DJ box and continuation menu so neither text entry nor the
+        // queue-end card can be hijacked, and ahead of output/grid branches so it
+        // works uniformly across Music.app and Companion outputs from any pane focus.
+        if let jump = resolveLibraryJump(for: key, active: activeTrackForJump) {
+            jumpToasts.withdraw(from: status)
+            switch jump {
+            case .unavailable(let message):
+                jumpToasts.post(message, to: status)
+                return .redraw
+            case .jump(let target):
+                guard let onLibraryJump else {
+                    jumpToasts.post("Library jump isn't available.", error: true, to: status)
+                    return .redraw
+                }
+                return onLibraryJump(target) ? .push(.library) : .redraw
+            }
         }
 
         // ↓ past the last row of the control grid, Up Next, or lyrics goes into the DJ box.

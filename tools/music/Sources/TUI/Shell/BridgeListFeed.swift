@@ -56,6 +56,15 @@ final class BridgeListFeed<Row> {
         /// scene keeps its selection by row id instead of by index. One-shot,
         /// like `replace`.
         var reasked: Bool = false
+        /// Level state: a stale-snapshot re-ask or refresh is still in flight,
+        /// so the current rows are not yet authoritative for absence/fallback
+        /// decisions (Phase 2.1 B1).
+        var staleReplacementPending: Bool = false
+        /// Level state: the most recently applied snapshot was flagged stale/refreshing
+        /// by Companion and has NOT yet been replaced by an unflagged read (Phase 2.1 B2).
+        /// Independent of `staleReplacementPending` so bounded re-ask exhaustion never
+        /// turns a known-stale snapshot into an authoritative one.
+        var snapshotIsStale: Bool = false
     }
 
     private let lock = NSLock()
@@ -117,6 +126,7 @@ final class BridgeListFeed<Row> {
     private var pendingGeneration: Int? = nil
     private var pendingLibraryInstance: String? = nil
     private var pendingReasked = false
+    private var pendingSnapshotStale = false
 
     init(fetch: @escaping (String?, Int) throws -> MusicPage,
         map: @escaping (MusicRow) -> Row,
@@ -231,6 +241,7 @@ final class BridgeListFeed<Row> {
                 self.pendingFailure = error.errorDescription ?? "\(companionName) couldn't read your library"
             } else {
                 self.pendingDone = true
+                self.pendingSnapshotStale = sawFlagged
             }
             // A clean walk of a snapshot SpanDAC called stale: what it returned
             // stays on screen and this same thread asks again until a read
@@ -333,6 +344,7 @@ final class BridgeListFeed<Row> {
         feed.pendingGeneration = generation
         feed.pendingLibraryInstance = libraryInstance
         feed.pendingReasked = true
+        feed.pendingSnapshotStale = flagged
         return .posted(flagged: flagged)   // still flagged: keep asking, within the same bound
     }
 
@@ -586,7 +598,22 @@ final class BridgeListFeed<Row> {
         pendingGeneration = nil
         pendingLibraryInstance = nil
         pendingReasked = false
+        pendingSnapshotStale = false
         lock.unlock()
+    }
+
+    /// True while a walk, stale-snapshot re-ask, refresh, or undrained row
+    /// replacement is pending (used by synchronous precheck so it never rejects
+    /// against stale rows when fresher rows are in flight or already queued).
+    var hasPendingReplacementOrReask: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return walking || reasking || pendingReplace != nil || !pendingAppend.isEmpty
+    }
+
+    /// True while the latest completed snapshot in this feed is still flagged stale.
+    var isSnapshotStale: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return pendingSnapshotStale
     }
 
     /// Hands the scene everything landed since the last drain, and clears the
@@ -611,7 +638,9 @@ final class BridgeListFeed<Row> {
                           skippedVideos: pendingSkippedVideos, skippedNotInLibrary: pendingSkippedNotInLibrary,
                           listRev: pendingListRev,
                           generation: pendingGeneration, libraryInstance: pendingLibraryInstance,
-                          reasked: pendingReasked)
+                          reasked: pendingReasked,
+                          staleReplacementPending: reasking,
+                          snapshotIsStale: pendingSnapshotStale)
         pendingReasked = false
         pendingReplace = nil
         pendingAppend = []

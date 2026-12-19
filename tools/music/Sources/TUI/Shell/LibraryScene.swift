@@ -332,6 +332,16 @@ final class LibraryScene: Scene {
     private var bridgeArtistsFailure: String? = nil
     private var bridgeAlbumsWarming = false
     private var bridgeArtistsWarming = false
+    private var bridgeAlbumsStalePending = false
+    private var bridgeArtistsStalePending = false
+    private var bridgeAlbumsSnapshotStale = false
+    private var bridgeArtistsSnapshotStale = false
+    /// Per-list Music.app read outcome (I1): distinguishes whether THIS list's own
+    /// current attempt failed from a prior failure on a different list, and prevents
+    /// another list's scheduled retry from reopening an in-flight read.
+    private var albumsMusicAppReadFailed = false
+    private var artistsMusicAppReadFailed = false
+    private var songsMusicAppReadFailed = false
 
     // C3: an album's tracks and an artist's songs/albums, read from Bridge by
     // id rather than the `(title, artist, album)` AppleScript join. Keyed like
@@ -461,9 +471,25 @@ final class LibraryScene: Scene {
     private var capturing = false
     private var railScroll = 0
     private var snapToPlayingPending = false
+    /// Deferred cross-tab jump from Now Playing (`a` Artist / `b` Album).
+    /// Resolved inside `tick` only when relevant list state changes (I5),
+    /// and cancelled immediately on manual Library actions or tab departure.
+    private var pendingJump: LibraryJumpTarget? = nil
+    private var pendingJumpNeedsCheck = false
+    var jumpToasts: JumpToastTracker = JumpToastTracker()
 
-    /// Cursor position within the visible rows, for tests.
+    /// Cursor position and read-only state accessors, for tests.
     var navCursorForTest: Int { nav.cursor }
+    var navForTest: LibraryNav { nav }
+    var artistFilterForTest: ArtistFilterMode { artistFilter }
+    var pendingJumpForTest: LibraryJumpTarget? { pendingJump }
+    var albumsLoadedForTest: Bool { albumsLoaded && !bridgeAlbumsStalePending && !bridgeAlbumsSnapshotStale }
+    var artistsLoadedForTest: Bool { artistsLoaded && !bridgeArtistsStalePending && !bridgeArtistsSnapshotStale }
+    var artistAlbumsCountForTest: Int { artistAlbums.count }
+    var drilledTracksCountForTest: Int {
+        guard case .tracks(let id, _, _) = nav.current else { return 0 }
+        return trackCache[id]?.count ?? 0
+    }
     /// The `r` retry of the Bridge songs list, for tests that press it without a tick.
     func retryBridgeSongsForTest() { retryBridgeSongs() }
     /// Fired when a re-ask (`LibraryReask.run`) of any list returns, whichever
@@ -565,8 +591,10 @@ final class LibraryScene: Scene {
     private var restartRequested = false         // drained in tick -> one new load
     private var albumsPending: [LibraryAlbum] = []
     private var albumsDone = false
+    private var albumsDoneFailed = false
     private var songsPending: [LibrarySong] = []
     private var songsDone = false
+    private var songsDoneFailed = false
     // The Bridge songs walk's three extra signals, all drained in tick under
     // inboxLock like every other inbox here.
     //   * songsResetPending — a stale generation restarted the walk, so every row
@@ -610,6 +638,7 @@ final class LibraryScene: Scene {
     private var bridgeSongRowsByID: [String: MusicRow] = [:]
     private var artistsPending: [LibraryArtist] = []
     private var artistsDone = false
+    private var artistsDoneFailed = false
     // Tagged with the requested artistID (a since-abandoned artist's slow
     // fetch is dropped in tick, last-writer-wins) AND the `artistsSourceEpoch`
     // captured when the fetch was KICKED (a since-abandoned OUTPUT's slow
@@ -812,7 +841,7 @@ final class LibraryScene: Scene {
     /// leader and re-claims (riding a warm cache for free, or becoming the next
     /// budgeted attempt) or stops when the budget is spent. Every hop re-checks
     /// `self`, so nothing retries once the scene is gone.
-    private func runSharedRead(_ invoke: @escaping () -> Bool, markDone: @escaping () -> Void) {
+    private func runSharedRead(_ invoke: @escaping () -> Bool, markDone: @escaping (_ ok: Bool) -> Void) {
         // The coordinator is captured directly rather than reached through
         // `self`: `awaitInFlight` blocks, and going through `self` would hold a
         // strong reference for the whole wait, keeping a dismissed scene alive
@@ -835,8 +864,9 @@ final class LibraryScene: Scene {
                 }
             }
             guard let self else { return }
-            self.publishReadOutcome(ok: outcome ?? false)
-            markDone()
+            let succeeded = outcome ?? false
+            self.publishReadOutcome(ok: succeeded)
+            markDone(succeeded)
         }
     }
 
@@ -906,6 +936,7 @@ final class LibraryScene: Scene {
     /// when the Albums sub-view first becomes active.
     private func loadAlbums() {
         albumsFetchStarted = true
+        albumsMusicAppReadFailed = false
         if makeProvider() != nil {
             albumsSource = .bridge
             albumsFeed.start()
@@ -923,12 +954,13 @@ final class LibraryScene: Scene {
                 self.inboxLock.unlock()
                 return true
             }
-        }, markDone: { [weak self] in
+        }, markDone: { [weak self] ok in
             guard let self else { return }
             self.inboxLock.lock()
             defer { self.inboxLock.unlock() }
             guard self.albumsSourceEpoch == epoch else { return }
             self.albumsDone = true
+            self.albumsDoneFailed = !ok
         })
     }
 
@@ -939,6 +971,7 @@ final class LibraryScene: Scene {
         if let provider = makeProvider() { return loadSongsFromBridge(provider) }
         songsSource = .musicApp
         songsFetchStarted = true
+        songsMusicAppReadFailed = false
         let sources = self.sources
         let epoch = songsWalkEpoch
         runSharedRead({ [weak self] in
@@ -950,12 +983,13 @@ final class LibraryScene: Scene {
                 self.inboxLock.unlock()
                 return true
             }
-        }, markDone: { [weak self] in
+        }, markDone: { [weak self] ok in
             guard let self else { return }
             self.inboxLock.lock()
             defer { self.inboxLock.unlock() }
             guard self.songsWalkEpoch == epoch else { return }
             self.songsDone = true
+            self.songsDoneFailed = !ok
         })
     }
 
@@ -1184,6 +1218,7 @@ final class LibraryScene: Scene {
     /// artistsFetchStarted) when the Artists sub-view first becomes active.
     private func loadArtists() {
         artistsFetchStarted = true
+        artistsMusicAppReadFailed = false
         if let provider = makeProvider() {
             artistsSource = .bridge
             startArtistsWalk(provider: provider)
@@ -1201,12 +1236,13 @@ final class LibraryScene: Scene {
                 self.inboxLock.unlock()
                 return true
             }
-        }, markDone: { [weak self] in
+        }, markDone: { [weak self] ok in
             guard let self else { return }
             self.inboxLock.lock()
             defer { self.inboxLock.unlock() }
             guard self.artistsSourceEpoch == epoch else { return }
             self.artistsDone = true
+            self.artistsDoneFailed = !ok
         })
     }
 
@@ -1735,7 +1771,211 @@ final class LibraryScene: Scene {
     /// competitor scan's "scroll/focus to the currently playing row"). Held as
     /// a flag because the songs may not have streamed in yet at the moment of
     /// arrival; `tick` spends it on the first snapshot that can answer.
-    func becameActive() { snapToPlayingPending = true }
+    func becameActive() {
+        if pendingJump == nil { snapToPlayingPending = true }
+    }
+
+    func resignedActive() {
+        pendingJump = nil
+        pendingJumpNeedsCheck = false
+    }
+
+    // MARK: cross-tab quick jump (Phase 2.1)
+
+    /// True only when the target list is already authoritatively loaded for the current
+    /// provenance (no pending data-source switch, no warming state, no stale replacement
+    /// or undrained feed rows, and no list failure).
+    private func targetListReadyForCurrentProvenance(_ sub: LibrarySubView) -> Bool {
+        let want: ListSource = makeProvider() != nil ? .bridge : .musicApp
+        guard routing.dataEpoch == provenanceDataEpoch else { return false }
+        switch sub {
+        case .artists:
+            guard artistsSource == want, artistsLoaded else { return false }
+            if want == .bridge {
+                return bridgeArtistsFailure == nil && !bridgeArtistsWarming
+                    && !bridgeArtistsStalePending && !bridgeArtistsSnapshotStale
+                    && !artistsFeed.hasPendingReplacementOrReask && !artistsFeed.isSnapshotStale
+            }
+            return !artistsMusicAppReadFailed
+        case .albums:
+            guard albumsSource == want, albumsLoaded else { return false }
+            if want == .bridge {
+                return bridgeAlbumsFailure == nil && !bridgeAlbumsWarming
+                    && !bridgeAlbumsStalePending && !bridgeAlbumsSnapshotStale
+                    && !albumsFeed.hasPendingReplacementOrReask && !albumsFeed.isSnapshotStale
+            }
+            return !albumsMusicAppReadFailed
+        case .songs:
+            guard songsSource == want, songsLoaded else { return false }
+            return want == .bridge ? (bridgeFailure == nil && !bridgeWarming) : !readFailed
+        }
+    }
+
+    /// Synchronous pre-switch check invoked from Now Playing before pushing `.library`.
+    /// When the target list is already authoritatively loaded for the current provenance and
+    /// does not uniquely contain the target, returns `.notInLoadedLibrary` or
+    /// `.ambiguousInLoadedLibrary` so Now Playing can post an honest toast without leaving Now.
+    func precheckJump(_ target: LibraryJumpTarget) -> LibraryJumpPrecheck {
+        guard targetListReadyForCurrentProvenance(target.subView) else { return .readyToSwitch }
+        let match: LibraryJumpMatchResult
+        switch target {
+        case .artist(let name):
+            match = matchLibraryArtist(name: name, in: artists, authoritative: true)
+        case .album(let title, let artist):
+            match = matchLibraryAlbum(title: title, artist: artist, in: albums, authoritative: true)
+        }
+        switch match {
+        case .notFound:
+            return .notInLoadedLibrary(target.notFoundMessage)
+        case .ambiguous:
+            return .ambiguousInLoadedLibrary(target.ambiguousMessage)
+        case .matched, .waitForMore:
+            return .readyToSwitch
+        }
+    }
+
+    /// Stage a jump to `target` from Now Playing. Switches immediately to the target
+    /// sub-view root (clearing filters and artist tier so nothing hides the match) and
+    /// lets `tick(snapshot:)` resolve it after provenance validation and inbox drains.
+    func requestJump(_ target: LibraryJumpTarget) {
+        pendingJump = target
+        pendingJumpNeedsCheck = true
+        snapToPlayingPending = false
+        capturing = false
+        filter = ""
+        railScroll = 0
+        trackScroll = 0
+        drillReturns = []
+        switch target {
+        case .artist:
+            artistFilter = .all
+            nav = LibraryNav(subView: .artists, stack: [.artistList], cursor: 0)
+        case .album:
+            nav = LibraryNav(subView: .albums, stack: [.albumList], cursor: 0)
+        }
+    }
+
+    /// Resolve a staged cross-tab jump only when relevant list state changed (I5).
+    /// - Exact matches resolve even while streaming or refreshing.
+    /// - Fallbacks, ambiguity, and absence wait until the list is authoritative
+    ///   (no stale Bridge replacement pending and no scheduled Music.app retry pending).
+    /// - Terminal read failures clear `pendingJump` without posting a misleading absence toast.
+    private func resolvePendingJumpIfPossible() -> Bool {
+        guard let target = pendingJump, pendingJumpNeedsCheck else { return false }
+        pendingJumpNeedsCheck = false
+
+        switch target {
+        case .artist(let name):
+            let authoritative: Bool
+            let staleExhausted: Bool
+            if artistsSource == .bridge {
+                if bridgeArtistsFailure != nil { pendingJump = nil; return false }
+                if bridgeArtistsWarming { return false }
+                authoritative = artistsLoaded && !bridgeArtistsStalePending && !bridgeArtistsSnapshotStale
+                staleExhausted = artistsLoaded && !bridgeArtistsStalePending && bridgeArtistsSnapshotStale
+            } else if artistsSource == .musicApp {
+                if artistsMusicAppReadFailed {
+                    if retriesExhausted { pendingJump = nil }
+                    return false
+                }
+                authoritative = artistsLoaded
+                staleExhausted = false
+            } else {
+                return false
+            }
+
+            switch matchLibraryArtist(name: name, in: artists, authoritative: authoritative) {
+            case .waitForMore:
+                if staleExhausted {
+                    pendingJump = nil
+                    jumpToasts.post(LibraryJumpTarget.staleLibraryMessage, to: status)
+                    return true
+                }
+                return false
+            case .notFound:
+                pendingJump = nil
+                jumpToasts.post(target.notFoundMessage, to: status)
+                return true
+            case .ambiguous:
+                pendingJump = nil
+                jumpToasts.post(target.ambiguousMessage, to: status)
+                return true
+            case .matched(let idx):
+                pendingJump = nil
+                jumpToasts.withdraw(from: status)
+                let artist = artists[idx]
+                artistFilter = .all
+                filter = ""
+                capturing = false
+                railScroll = 0
+                trackScroll = 0
+                nav = LibraryNav(
+                    subView: .artists,
+                    stack: [.artistList, .artistAlbums(artistID: artist.id, artistName: artist.name)],
+                    cursor: 0,
+                    returnCursors: [idx]
+                )
+                drillReturns = [DrillReturn(id: artist.id, artistRow: .artist(artist.id), scroll: 0, filtered: false)]
+                loadArtistAlbums(artistID: artist.id)
+                return true
+            }
+
+        case .album(let title, let artist):
+            let authoritative: Bool
+            let staleExhausted: Bool
+            if albumsSource == .bridge {
+                if bridgeAlbumsFailure != nil { pendingJump = nil; return false }
+                if bridgeAlbumsWarming { return false }
+                authoritative = albumsLoaded && !bridgeAlbumsStalePending && !bridgeAlbumsSnapshotStale
+                staleExhausted = albumsLoaded && !bridgeAlbumsStalePending && bridgeAlbumsSnapshotStale
+            } else if albumsSource == .musicApp {
+                if albumsMusicAppReadFailed {
+                    if retriesExhausted { pendingJump = nil }
+                    return false
+                }
+                authoritative = albumsLoaded
+                staleExhausted = false
+            } else {
+                return false
+            }
+
+            switch matchLibraryAlbum(title: title, artist: artist, in: albums, authoritative: authoritative) {
+            case .waitForMore:
+                if staleExhausted {
+                    pendingJump = nil
+                    jumpToasts.post(LibraryJumpTarget.staleLibraryMessage, to: status)
+                    return true
+                }
+                return false
+            case .notFound:
+                pendingJump = nil
+                jumpToasts.post(target.notFoundMessage, to: status)
+                return true
+            case .ambiguous:
+                pendingJump = nil
+                jumpToasts.post(target.ambiguousMessage, to: status)
+                return true
+            case .matched(let idx):
+                pendingJump = nil
+                jumpToasts.withdraw(from: status)
+                let album = albums[idx]
+                filter = ""
+                capturing = false
+                railScroll = 0
+                trackScroll = 0
+                nav = LibraryNav(
+                    subView: .albums,
+                    stack: [.albumList, .tracks(albumID: album.id, albumTitle: album.name, artist: album.artist)],
+                    cursor: 0,
+                    returnCursors: [idx]
+                )
+                drillReturns = [DrillReturn(id: album.id, artistRow: nil, scroll: 0, filtered: false)]
+                bridgeTrackFailures.removeValue(forKey: album.id)
+                kickTrackFetch(albumID: album.id, title: album.name, artist: album.artist, explicit: true)
+                return true
+            }
+        }
+    }
 
     // MARK: provenance (D7)
 
@@ -1771,6 +2011,7 @@ final class LibraryScene: Scene {
         songs = []
         songsLoaded = false
         songsFetchStarted = false
+        songsMusicAppReadFailed = false
         bridgeSongTotal = nil
         bridgeFailure = nil
         bridgeWarming = false
@@ -1786,6 +2027,7 @@ final class LibraryScene: Scene {
         bridgeSongRowsByID = [:]
         songsPending = []
         songsDone = false
+        songsDoneFailed = false
         songsResetPending = false
         songsReplacePending = false
         songsReplaceIsReask = false
@@ -1801,20 +2043,26 @@ final class LibraryScene: Scene {
         albums = []
         albumsLoaded = false
         albumsFetchStarted = false
-        albumsDone = false
+        albumsMusicAppReadFailed = false
         bridgeAlbumTotal = nil
         bridgeAlbumsFailure = nil
         bridgeAlbumsWarming = false
+        bridgeAlbumsStalePending = false
+        bridgeAlbumsSnapshotStale = false
         albumsSource = nil
         bridgeAlbumsGeneration = nil
         bridgeAlbumsInstance = nil
         albumsReread.reset()
         // The epoch and everything a worker keyed on it may have posted move in
-        // ONE critical section: the background re-ask predicates read the
-        // epochs under `inboxLock`, so an unlocked bump was a data race, and a
-        // read between the bump and a later clear could post under the new epoch.
+        // ONE critical section (mirroring `resetSongsList`): pending Music.app
+        // rows, completion flags, and failure flags are cleared alongside the
+        // epoch bump so undrained rows from an older provenance can never leak
+        // into the new list on the same tick (Phase 2.1 B1).
         inboxLock.lock()
         albumsSourceEpoch += 1
+        albumsPending = []
+        albumsDone = false
+        albumsDoneFailed = false
         tracksReaskToken += 1
         tracksReaskFocus = nil
         bridgeTracksInbox = []
@@ -1832,15 +2080,20 @@ final class LibraryScene: Scene {
         artists = []
         artistsLoaded = false
         artistsFetchStarted = false
-        artistsDone = false
+        artistsMusicAppReadFailed = false
         bridgeArtistTotal = nil
         bridgeArtistsFailure = nil
         bridgeArtistsWarming = false
+        bridgeArtistsStalePending = false
+        bridgeArtistsSnapshotStale = false
         artistsSource = nil
-        // See `resetAlbumsList`: epoch bump, re-ask invalidation and the inbox
-        // clears below in one critical section. Nothing else is taken inside.
+        // See `resetAlbumsList`: epoch bump, pending row/done/failure clears,
+        // and re-ask invalidation in one critical section (Phase 2.1 B1).
         inboxLock.lock()
         artistsSourceEpoch += 1
+        artistsPending = []
+        artistsDone = false
+        artistsDoneFailed = false
         artistAlbumsReaskToken += 1
         tracksReaskToken += 1
         tracksReaskFocus = nil
@@ -1938,7 +2191,10 @@ final class LibraryScene: Scene {
 
         // D7: before anything else this tick, so a list reset here also
         // reloads from the right source this same tick.
-        if applyProvenance() { changed = true }
+        if applyProvenance() {
+            changed = true
+            if pendingJump != nil { pendingJumpNeedsCheck = true }
+        }
         // The demand belongs to the view as it stands now (focus, sub-view and
         // provenance all settled above), so it is validated before the pump can
         // re-issue a cover this view no longer shows (review, 2026-10-25).
@@ -1947,9 +2203,11 @@ final class LibraryScene: Scene {
 
         inboxLock.lock()
         let newAlbums = albumsPending; albumsPending = []
-        let albumsWalkDone = albumsDone
+        let albumsWalkDone = albumsDone; albumsDone = false
+        let albumsWalkFailed = albumsDoneFailed; albumsDoneFailed = false
         let newSongs = songsPending; songsPending = []
-        let songsWalkDone = songsDone
+        let songsWalkDone = songsDone; songsDone = false
+        let songsWalkFailed = songsDoneFailed; songsDoneFailed = false
         let songsRestarted = songsResetPending; songsResetPending = false
         let songsReplaced = songsReplacePending; songsReplacePending = false
         let songsReaskReplaced = songsReplaceIsReask; songsReplaceIsReask = false
@@ -1957,7 +2215,8 @@ final class LibraryScene: Scene {
         let landedBridgeFailure = bridgeFailurePending
         let landedWarming = bridgeWarmingPending
         let newArtists = artistsPending; artistsPending = []
-        let artistsWalkDone = artistsDone
+        let artistsWalkDone = artistsDone; artistsDone = false
+        let artistsWalkFailed = artistsDoneFailed; artistsDoneFailed = false
         let freshArtistAlbums = artistAlbumsInbox; artistAlbumsInbox = nil
         let freshArtistAlbumsFailure = pendingArtistAlbumsFailure; pendingArtistAlbumsFailure = nil
         let landedPreviews = previewInbox; previewInbox = []
@@ -1975,26 +2234,38 @@ final class LibraryScene: Scene {
         // Mirror the shared load state so render and input never touch the
         // coordinator's lock.
         if let landedReadFailed {
-            if landedReadFailed != readFailed || landedExhausted != retriesExhausted { changed = true }
+            if landedReadFailed != readFailed || landedExhausted != retriesExhausted {
+                changed = true
+                if pendingJump != nil { pendingJumpNeedsCheck = true }
+            }
             readFailed = landedReadFailed
             retriesExhausted = landedExhausted
         }
 
-        // One shared retry: reopen only the lists that have nothing to show, so
-        // the active sub-view re-kicks below and exactly one new read happens.
-        // D7 extends slice 1's `!songsFromBridge` guard to Albums and Artists:
-        // this coordinator only ever reads Music.app, so a Bridge-sourced list
-        // is never its to reopen.
+        // One shared retry: reopen ONLY Music.app lists whose own attempt has
+        // already completed unsuccessfully — never reopen an in-flight read or a
+        // succeeded list, or a retry triggered by Artists would start a second
+        // concurrent Albums read under the same epoch and duplicate rows.
+        var albumsReopenedThisTick = false
+        var songsReopenedThisTick = false
+        var artistsReopenedThisTick = false
         if wantsRestart {
-            if albums.isEmpty, albumsSource != .bridge {
-                albumsFetchStarted = false; albumsDone = false; albumsLoaded = false
+            let albumsAttemptFailed = (albumsLoaded && albumsMusicAppReadFailed) || (albumsWalkDone && albumsWalkFailed)
+            if albums.isEmpty, albumsSource == .musicApp, albumsAttemptFailed {
+                albumsFetchStarted = false; albumsLoaded = false; albumsMusicAppReadFailed = false
+                albumsReopenedThisTick = true
             }
-            if songs.isEmpty && !songsFromBridge {
-                songsFetchStarted = false; songsDone = false; songsLoaded = false
+            let songsAttemptFailed = (songsLoaded && songsMusicAppReadFailed) || (songsWalkDone && songsWalkFailed)
+            if songs.isEmpty, songsSource == .musicApp, songsAttemptFailed {
+                songsFetchStarted = false; songsLoaded = false; songsMusicAppReadFailed = false
+                songsReopenedThisTick = true
             }
-            if artists.isEmpty, artistsSource != .bridge {
-                artistsFetchStarted = false; artistsDone = false; artistsLoaded = false
+            let artistsAttemptFailed = (artistsLoaded && artistsMusicAppReadFailed) || (artistsWalkDone && artistsWalkFailed)
+            if artists.isEmpty, artistsSource == .musicApp, artistsAttemptFailed {
+                artistsFetchStarted = false; artistsLoaded = false; artistsMusicAppReadFailed = false
+                artistsReopenedThisTick = true
             }
+            if pendingJump != nil { pendingJumpNeedsCheck = true }
             changed = true
         }
 
@@ -2018,10 +2289,13 @@ final class LibraryScene: Scene {
             // songs) fall in neither tier; 2–5 tracks → 12"/EP, 6+ → full album.
             epArtists.formUnion(albumArtistSet(from: newAlbums, minTracks: 2, maxTracks: 5))
             albumArtists.formUnion(albumArtistSet(from: newAlbums, minTracks: 6))
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
             changed = true
         }
-        if albumsWalkDone && !albumsLoaded {
+        if albumsWalkDone && !albumsLoaded && !albumsReopenedThisTick {
             albumsLoaded = true
+            albumsMusicAppReadFailed = albumsWalkFailed
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
             // Walk finished: rebuild the tier sets authoritatively from the full
             // album list (drops any stale cache-seeded names that no longer qualify)
             // and refresh the SWR cache off the main thread (best-effort).
@@ -2087,6 +2361,7 @@ final class LibraryScene: Scene {
             let visible = visibleAlbumIndices().count
             if isAlbumRail, nav.cursor >= visible { nav.cursor = max(0, visible - 1); railScroll = 0 }
             albumRowsLanded = true
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
             changed = true
         }
         if albumRowsLanded, isArtistList { followArtistRow(artistRowAnchor) }
@@ -2094,9 +2369,31 @@ final class LibraryScene: Scene {
             status.post(newFailure, error: true)
         }
         if bridgeAlbumTotal != albumsDrain.total { bridgeAlbumTotal = albumsDrain.total; changed = true }
-        if bridgeAlbumsFailure != albumsDrain.failure { bridgeAlbumsFailure = albumsDrain.failure; changed = true }
-        if bridgeAlbumsWarming != albumsDrain.warming { bridgeAlbumsWarming = albumsDrain.warming; changed = true }
-        if albumsDrain.done && !albumsLoaded { albumsLoaded = true; changed = true }
+        if bridgeAlbumsFailure != albumsDrain.failure {
+            bridgeAlbumsFailure = albumsDrain.failure
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeAlbumsWarming != albumsDrain.warming {
+            bridgeAlbumsWarming = albumsDrain.warming
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeAlbumsStalePending != albumsDrain.staleReplacementPending {
+            bridgeAlbumsStalePending = albumsDrain.staleReplacementPending
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeAlbumsSnapshotStale != albumsDrain.snapshotIsStale {
+            bridgeAlbumsSnapshotStale = albumsDrain.snapshotIsStale
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if albumsDrain.done && !albumsLoaded {
+            albumsLoaded = true
+            if case .album? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
 
         let artistsDrain = artistsFeed.drain()
         // Same fix as Albums above, same reason: `replace` and `append` can
@@ -2113,15 +2410,38 @@ final class LibraryScene: Scene {
         }
         if artistsDrain.replace != nil || !artistsDrain.append.isEmpty {
             if isArtistList { followArtistRow(artistAnchor) }
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
             changed = true
         }
         if let newFailure = artistsDrain.failure, newFailure != bridgeArtistsFailure {
             status.post(newFailure, error: true)
         }
         if bridgeArtistTotal != artistsDrain.total { bridgeArtistTotal = artistsDrain.total; changed = true }
-        if bridgeArtistsFailure != artistsDrain.failure { bridgeArtistsFailure = artistsDrain.failure; changed = true }
-        if bridgeArtistsWarming != artistsDrain.warming { bridgeArtistsWarming = artistsDrain.warming; changed = true }
-        if artistsDrain.done && !artistsLoaded { artistsLoaded = true; changed = true }
+        if bridgeArtistsFailure != artistsDrain.failure {
+            bridgeArtistsFailure = artistsDrain.failure
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeArtistsWarming != artistsDrain.warming {
+            bridgeArtistsWarming = artistsDrain.warming
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeArtistsStalePending != artistsDrain.staleReplacementPending {
+            bridgeArtistsStalePending = artistsDrain.staleReplacementPending
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if bridgeArtistsSnapshotStale != artistsDrain.snapshotIsStale {
+            bridgeArtistsSnapshotStale = artistsDrain.snapshotIsStale
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if artistsDrain.done && !artistsLoaded {
+            artistsLoaded = true
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
 
         // A person asked for a fresh read (`r`): start from nothing, visibly.
         if songsRestarted {
@@ -2150,9 +2470,22 @@ final class LibraryScene: Scene {
             }
             changed = true
         } else if !newSongs.isEmpty { songs.append(contentsOf: newSongs); changed = true }
-        if songsWalkDone && !songsLoaded { songsLoaded = true; changed = true }
-        if !newArtists.isEmpty { artists.append(contentsOf: newArtists); changed = true }
-        if artistsWalkDone && !artistsLoaded { artistsLoaded = true; changed = true }
+        if songsWalkDone && !songsLoaded && !songsReopenedThisTick {
+            songsLoaded = true
+            songsMusicAppReadFailed = songsWalkFailed
+            changed = true
+        }
+        if !newArtists.isEmpty {
+            artists.append(contentsOf: newArtists)
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
+        if artistsWalkDone && !artistsLoaded && !artistsReopenedThisTick {
+            artistsLoaded = true
+            artistsMusicAppReadFailed = artistsWalkFailed
+            if case .artist? = pendingJump { pendingJumpNeedsCheck = true }
+            changed = true
+        }
         // Apply an artist-albums fetch only if it's still for the current artist
         // (id in the stack's .artistAlbums level) AND the same provenance epoch
         // it was kicked under: an id match alone is not enough (Codex review) —
@@ -2286,6 +2619,10 @@ final class LibraryScene: Scene {
             changed = true
         }
         if artLanded { changed = true }
+        if resolvePendingJumpIfPossible() {
+            artwork.retainDemand(key: wantedHeroCover()?.key)
+            changed = true
+        }
         syncArtistAlbumsReask()
         // Clamp the track cursor once the drilled album's tracks land.
         if case .tracks(let id, _, _) = nav.current, let t = trackCache[id], nav.cursor >= t.count {
@@ -2399,6 +2736,18 @@ final class LibraryScene: Scene {
     }
 
     func handle(_ key: KeyPress) -> SceneAction {
+        let action = handleLibraryKey(key)
+        // Cancel a waiting cross-tab jump only on meaningful Library actions
+        // (navigation, filtering, tier toggle, Back, Play) — never on an
+        // unrecognized no-op key or a manual `r` retry of a failed load.
+        if action != .none {
+            pendingJump = nil
+            pendingJumpNeedsCheck = false
+        }
+        return action
+    }
+
+    private func handleLibraryKey(_ key: KeyPress) -> SceneAction {
         // Raw filter entry (fzf-style: arrows move the filtered list while typing).
         if capturing {
             switch key {
@@ -2484,8 +2833,10 @@ final class LibraryScene: Scene {
                 albumsFeed.reset()
                 albumsReread.reset()
                 albumsFetchStarted = false
-                albumsDone = false
+                inboxLock.lock(); albumsDone = false; albumsDoneFailed = false; inboxLock.unlock()
                 bridgeAlbumsFailure = nil
+                bridgeAlbumsStalePending = false
+                bridgeAlbumsSnapshotStale = false
                 status.post("Asking \(companionName) for your library again\u{2026}")
                 return .none
             }
@@ -2497,8 +2848,10 @@ final class LibraryScene: Scene {
                 artistsFeed.reset()
                 artistsReread.reset()
                 artistsFetchStarted = false
-                artistsDone = false
+                inboxLock.lock(); artistsDone = false; artistsDoneFailed = false; inboxLock.unlock()
                 bridgeArtistsFailure = nil
+                bridgeArtistsStalePending = false
+                bridgeArtistsSnapshotStale = false
                 status.post("Asking \(companionName) for your library again\u{2026}")
                 return .none
             }

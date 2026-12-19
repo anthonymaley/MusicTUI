@@ -488,6 +488,28 @@ func runShell() {
         router.switchTo(id); invalidateArtOnSwitch()
     }
 
+    // Wire Now Playing's `a` (Artist) and `b` (Album) quick-jumps to LibraryScene,
+    // sharing one JumpToastTracker across Now, Shell, and Library so prior jump toasts
+    // withdraw cleanly on the next jump attempt without clearing unrelated playback feedback.
+    let jumpToasts = JumpToastTracker()
+    if let nowScene = scenes[.nowPlaying] as? NowPlayingScene {
+        nowScene.jumpToasts = jumpToasts
+        nowScene.onLibraryJump = { target in
+            jumpToasts.withdraw(from: status)
+            guard let library = ensureScene(.library) as? LibraryScene else { return false }
+            library.jumpToasts = jumpToasts
+            switch library.precheckJump(target) {
+            case .notInLoadedLibrary(let message), .ambiguousInLoadedLibrary(let message):
+                jumpToasts.post(message, to: status)
+                return false
+            case .readyToSwitch:
+                status.stateChanged()
+                library.requestJump(target)
+                return true
+            }
+        }
+    }
+
     terminal.enterRawMode()
     print(ANSICode.cursorHome + ANSICode.clearScreen, terminator: "")
     // Queue resume: adopt the last session's app-owned queue if it still
@@ -570,6 +592,8 @@ func runShell() {
             print(kittyDeleteAllEscape(), terminator: "")
             fflush(stdout)
         }
+        // Break closure cycle from NowPlayingScene.onLibraryJump -> ensureScene -> scenes.
+        (scenes[.nowPlaying] as? NowPlayingScene)?.onLibraryJump = nil
         ActiveThemePalette.shared.reset()
         terminal.exitRawMode()
     }
@@ -716,7 +740,13 @@ func runShell() {
         case .scene:
             switch scene.handle(key) {
             case .none, .redraw: break
-            case .push(let id): router.push(id); invalidateArtOnSwitch()
+            case .push(let id):
+                if router.active == .library && id == .nowPlaying {
+                    router.pushUnwindingIfUnderneath(id)
+                } else {
+                    router.push(id)
+                }
+                invalidateArtOnSwitch()
             case .pop: status.stateChanged(); router.pop(); invalidateArtOnSwitch()
             case .quit: return
             }
@@ -814,7 +844,13 @@ func runShell() {
         // cleared any won't-play message at its keypress, and what it posts
         // now is its own news, so the push does not clear it. `.pop` is the
         // person leaving, and does.
-        case .push(let id): router.push(id); invalidateArtOnSwitch()
+        case .push(let id):
+            if router.active == .library && id == .nowPlaying {
+                router.pushUnwindingIfUnderneath(id)
+            } else {
+                router.push(id)
+            }
+            invalidateArtOnSwitch()
         case .pop: status.stateChanged(); router.pop(); invalidateArtOnSwitch()
         case .quit: return
         }

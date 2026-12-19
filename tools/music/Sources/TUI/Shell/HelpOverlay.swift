@@ -239,6 +239,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
                 HelpEntry(key: "[ / ]", action: "Seek \u{00B1}30s"),
                 HelpEntry(key: "s / r", action: "Shuffle / repeat (or retry failed lyrics)"),
                 HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
+                HelpEntry(key: "a / b", action: "Jump to current artist / album in Library"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
                 HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
@@ -250,6 +251,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
                 HelpEntry(key: "[ / ]", action: "Seek \u{00B1}30s"),
                 HelpEntry(key: "s / r", action: "Shuffle / repeat (or retry failed lyrics)"),
                 HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
+                HelpEntry(key: "a / b", action: "Jump to current artist / album in Library"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
                 HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
@@ -264,6 +266,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
                 HelpEntry(key: "r / g", action: "Cycle repeat (or retry failed lyrics) / Genius Shuffle"),
                 HelpEntry(key: "l", action: "Toggle favorite on current track"),
                 HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
+                HelpEntry(key: "a / b", action: "Jump to current artist / album in Library"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
                 HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]

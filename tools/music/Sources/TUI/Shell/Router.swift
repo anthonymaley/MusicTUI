@@ -32,6 +32,20 @@ final class Router {
         stack.append(id)
     }
 
+    /// Push `id`, unwinding the top entry instead of stacking when `id` is already
+    /// directly underneath (scoped to Library playback returning to Now, so repeated
+    /// `Now -> Library -> play -> Now` cycles stay bounded while a `Now -> Library`
+    /// quick jump always retains `Now` as its immediate Back destination).
+    func pushUnwindingIfUnderneath(_ id: SceneID) {
+        let left = active
+        if left != id, stack.count >= 2, stack[stack.count - 2] == id {
+            onDeparture?(left)
+            stack.removeLast()
+            return
+        }
+        push(id)
+    }
+
     func pop() {
         guard stack.count > 1 else { return }
         let left = active
