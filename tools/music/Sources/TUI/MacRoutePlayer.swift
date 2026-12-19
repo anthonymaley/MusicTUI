@@ -892,11 +892,16 @@ final class MacRoutePlayer {
         let state: SourceNowPlayingReport.State
         var title = "", artist = "", album = ""
         var position: TimeInterval = 0, duration: TimeInterval = 0
+        var positionKnown = false
         switch outcome {
         case .active(let np):
             state = np.state.lowercased() == "paused" ? .paused : .playing
             title = np.track; artist = np.artist; album = np.album
-            position = TimeInterval(np.position); duration = TimeInterval(np.duration)
+            if let knownPos = np.effectivePositionSeconds {
+                position = knownPos
+                positionKnown = true
+            }
+            duration = TimeInterval(np.duration)
         case .stopped:
             state = .stopped
         case .unavailable:
@@ -914,16 +919,30 @@ final class MacRoutePlayer {
         }
         let started = lastStartedReport
         let expected = last.map { $0.position + (state == .playing && $0.state == .playing ? stamp - $0.at : 0) }
-        let changed = last == nil || last!.state != state || last!.track != title
-            || (state == .playing && abs(position - (expected ?? position)) > Self.seekJump)
-        if changed { lastObserved = (state, title, position, stamp) }
+        // Only treat position delta as a seek when timing is genuinely known;
+        // an unavailable position (e.g. -1728) must not fabricate a backward seek.
+        let seekDetected = positionKnown && state == .playing && abs(position - (expected ?? position)) > Self.seekJump
+        let changed = last == nil || last!.state != state || last!.track != title || seekDetected
+        if changed {
+            let observedPos: TimeInterval
+            if state == .stopped {
+                observedPos = 0
+            } else if positionKnown {
+                observedPos = position
+            } else if let last, last.track == title {
+                observedPos = expected ?? last.position
+            } else {
+                observedPos = 0
+            }
+            lastObserved = (state, title, observedPos, stamp)
+        }
         condition.unlock()
         guard changed, let current = try? fence.current(timeout: 0.2) else { return }
         var report = SourceNowPlayingReport(fence: current, state: state)
         if state != .stopped {
             report.title = title; report.artist = artist; report.album = album
             report.durationMS = duration > 0 ? Int(duration * 1000) : nil
-            report.positionMS = Int(position * 1000)
+            report.positionMS = positionKnown ? Int(position * 1000) : nil
         }
         if let started, started.title == title, state != .stopped {
             report.persistentID = started.persistentID

@@ -235,34 +235,37 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
             return [
                 HelpEntry(key: "\u{2191} / \u{2193}, j / k", action: "Move in Up Next, Controls (when shown), or DJ box"),
                 HelpEntry(key: "\u{2190} / \u{2192}", action: "Focus control grid (when shown) / return to Up Next"),
-                HelpEntry(key: "Enter", action: "Jump in supported queue / cycle control / submit DJ"),
+                HelpEntry(key: "Enter", action: "Jump in supported queue / cycle control / follow lyrics / DJ"),
                 HelpEntry(key: "[ / ]", action: "Seek \u{00B1}30s"),
-                HelpEntry(key: "s / r", action: "Shuffle / repeat (when Companion advertises it)"),
+                HelpEntry(key: "s / r", action: "Shuffle / repeat (or retry failed lyrics)"),
+                HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
-                HelpEntry(key: "Esc", action: "Leave DJ box / dismiss menu"),
+                HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
         case .networkSource:
             return [
                 HelpEntry(key: "\u{2191} / \u{2193}, j / k", action: "Move in Up Next, Controls (when shown), or DJ box"),
                 HelpEntry(key: "\u{2190} / \u{2192}", action: "Focus control grid (when shown) / return to Up Next"),
-                HelpEntry(key: "Enter", action: "Cycle focused control / submit DJ request"),
+                HelpEntry(key: "Enter", action: "Cycle focused control / follow lyrics / submit DJ"),
                 HelpEntry(key: "[ / ]", action: "Seek \u{00B1}30s"),
-                HelpEntry(key: "s / r", action: "Shuffle / repeat (when Companion advertises it)"),
+                HelpEntry(key: "s / r", action: "Shuffle / repeat (or retry failed lyrics)"),
+                HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
-                HelpEntry(key: "Esc", action: "Leave DJ box / dismiss menu"),
+                HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
         case .musicApp:
             return [
                 HelpEntry(key: "\u{2191} / \u{2193}, j / k", action: "Move in Up Next, Controls, or into the DJ box"),
                 HelpEntry(key: "PgUp / PgDn", action: "Page Up Next by 10 rows (Home / End top / bottom)"),
-                HelpEntry(key: "\u{2190} / \u{2192}", action: "Focus control grid / return to Up Next"),
-                HelpEntry(key: "Enter", action: "Play selected track / cycle control / submit DJ"),
+                HelpEntry(key: "\u{2190} / \u{2192}", action: "Focus control grid / return to Up Next or Lyrics"),
+                HelpEntry(key: "Enter", action: "Play selected track / cycle control / follow lyrics / DJ"),
                 HelpEntry(key: "[ / ]", action: "Seek \u{00B1}30s"),
                 HelpEntry(key: "s / m", action: "Shuffle on/off / cycle order (Songs, Albums, Groupings)"),
-                HelpEntry(key: "r / g", action: "Cycle repeat (Off, All, One) / Genius Shuffle"),
+                HelpEntry(key: "r / g", action: "Cycle repeat (or retry failed lyrics) / Genius Shuffle"),
                 HelpEntry(key: "l", action: "Toggle favorite on current track"),
+                HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
-                HelpEntry(key: "Esc", action: "Leave DJ box / dismiss menu"),
+                HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
         }
     case .discover:

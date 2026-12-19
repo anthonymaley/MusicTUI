@@ -76,6 +76,23 @@ final class NowPlayingScene: Scene {
         if boxFocused {
             return "Type a request  Enter Send  \u{2191}/Esc Back"
         }
+        if menuShownLastFrame {
+            return continuationOptions(bridge: routing.effectiveOutput.usesSource).contains(.shuffle)
+                ? "s Shuffle  p Playlist  x Quiet  Esc Close"
+                : "p Playlist  x Quiet  Esc Close"
+        }
+        if showLyrics && !gridFocused {
+            if case .failed = lyricsLoader.currentState {
+                return "r Retry  y Up Next  Esc Close"
+            }
+            if lyricsMaxScroll > 0 {
+                if lyricsSyncedLive && lyricsManualScroll != nil {
+                    return "\u{2191}\u{2193} Scroll  Enter Follow  y Up Next  Esc Close"
+                }
+                return "\u{2191}\u{2193} Scroll  y Up Next  Esc Close"
+            }
+            return "y Up Next  Esc Close"
+        }
         if routing.effectiveOutput.usesSource {
             if spanDACGridShown {
                 return gridFocused ? "\u{2191}\u{2193} Row  Enter Set  \u{2192} Release  [ ] Seek  x Quiet"
@@ -83,8 +100,9 @@ final class NowPlayingScene: Scene {
             }
             return "[ ] Seek  x Quiet"
         }
+        let rightLabel = showLyrics ? "Lyrics" : "Up Next"
         return gridFocused
-            ? "\u{2191}\u{2193} Row  Enter Set  \u{2192} Up Next  [ ] Seek  \u{2014} controls"
+            ? "\u{2191}\u{2193} Row  Enter Set  \u{2192} \(rightLabel)  [ ] Seek  \u{2014} controls"
             : "\u{2191}\u{2193} Browse  \u{2190} Controls  Enter Jump  [ ] Seek  l \u{2665}"
     }
 
@@ -224,6 +242,25 @@ final class NowPlayingScene: Scene {
     /// inject a fake so nothing touches a real Music.app.
     private let bridgeCoverExtractor: (String, String) -> String?
 
+    // Synchronized lyrics pane (toggled with `y`, LRCLIB zero-auth fetch,
+    // never called while closed).
+    private let lyricsLoader: LyricsLoader
+    private(set) var showLyrics = false
+    private var lyricsManualScroll: Int? = nil
+    private var lyricsMaxScroll = 0
+    private var lyricsRenderedScroll = 0
+    private var lyricsSyncedLive = false
+    /// Whether the most recent rendered layout had room for the lyrics pane
+    /// (`nil` before first render). When `false` (short stacked terminal),
+    /// opening/ticking lyrics avoids invisible LRCLIB requests.
+    private var lyricsPaneCanRender: Bool? = nil
+    private var lastActiveLyricsKey: LyricsKey? = nil
+    /// Memoized wrapped lyric rows so 1-second position ticks don't re-wrap on every frame.
+    private var lyricsWrapCache: (key: LyricsKey, content: LyricsContent, width: Int, rows: [WrappedLyricRow])? = nil
+
+    /// Blocks until queued lyrics fetches finish. Tests only.
+    func waitForLyrics() { lyricsLoader.waitUntilIdle() }
+
     /// Blocks until queued cover extractions finish. Tests only.
     func waitForBridgeCover() { bridgeCoverQueue.sync {} }
 
@@ -234,8 +271,10 @@ final class NowPlayingScene: Scene {
          bridgeCoverExtractor: ((String, String) -> String?)? = nil,
          makeArtworkStore: (() -> ArtworkStore)? = nil,
          restLookup: ((_ title: String, _ artist: String, _ album: String) -> (id: String, url: String)?)? = nil,
-         dj: DJSeams = DJSeams()) {
+         dj: DJSeams = DJSeams(),
+         lyricsLoader: LyricsLoader = LyricsLoader()) {
         self.djHost = DJHost(routing: routing, status: status, actions: actions, seams: dj)
+        self.lyricsLoader = lyricsLoader
         let makeStore = makeArtworkStore ?? { ArtworkStore() }
         self.bridgeArtwork = makeStore()
         self.restArtwork = makeStore()
@@ -334,6 +373,9 @@ final class NowPlayingScene: Scene {
                                                offersRepeat: b.offersRepeat) == gridRow
             }
             return gridRow >= ControlGrid.rowCount - 1
+        }
+        if showLyrics {
+            return lyricsMaxScroll == 0 || (lyricsManualScroll ?? lyricsRenderedScroll) >= lyricsMaxScroll
         }
         return rows.isEmpty || cursor >= rows.count - 1
     }
@@ -454,6 +496,54 @@ final class NowPlayingScene: Scene {
         var changed = false
         if boxFocused, menuShownLastFrame { leaveBox() }
         if djHost.tick() { changed = true }
+
+        // Synchronized lyrics: only fetch while the lyrics pane is open so
+        // closed panes make zero LRCLIB network or disk-cache calls.
+        let activeLyricsKey: LyricsKey?
+        if case .active(let np) = snapshot.outcome {
+            let candidate = LyricsKey(track: np.track, artist: np.artist, album: np.album, duration: np.duration)
+            activeLyricsKey = candidate.isValid ? candidate : nil
+        } else {
+            activeLyricsKey = nil
+        }
+        let sameRecording: Bool
+        switch (lastActiveLyricsKey, activeLyricsKey) {
+        case (nil, nil):
+            sameRecording = true
+        case (let prev?, let cur?):
+            sameRecording = prev.isSameRecording(as: cur)
+        default:
+            sameRecording = false
+        }
+        // Keep the existing known-duration anchor across a compatible transient
+        // durationless observation (e.g. 255 -> 0 -> 255) so returning to 255
+        // does not look like a 0 -> 255 recording change that clears manual scroll.
+        if sameRecording, let prev = lastActiveLyricsKey, let cur = activeLyricsKey,
+           prev.duration > 0, cur.duration == 0 {
+            // Retain `prev` as the anchor.
+        } else {
+            lastActiveLyricsKey = activeLyricsKey
+        }
+        if !sameRecording {
+            lyricsManualScroll = nil
+            lyricsMaxScroll = 0
+            lyricsRenderedScroll = 0
+            lyricsSyncedLive = false
+            lyricsWrapCache = nil
+            if !showLyrics {
+                lyricsLoader.clear()
+            }
+        }
+        if showLyrics {
+            if lyricsPaneCanRender == false {
+                lyricsLoader.clear()
+            } else if let key = activeLyricsKey {
+                lyricsLoader.request(key: key)
+            } else {
+                lyricsLoader.clear()
+            }
+        }
+        if lyricsLoader.consumeChanged() { changed = true }
 
         // A jump's reply: the queue SpanDAC says it is in now, current row first.
         // The next poll says the same and replaces it.
@@ -658,7 +748,11 @@ final class NowPlayingScene: Scene {
         }
         spanDACGridShown = false
         lastBridge = snapshot.bridge
-        guard frame.bodyHeight > 4, frame.width > 30 else { return out }
+        guard frame.bodyHeight > 4, frame.width > 30 else {
+            lyricsPaneCanRender = false
+            if showLyrics { lyricsLoader.clear() }
+            return out
+        }
 
         // Neither branch below draws the kitty art path (that lives in the
         // main render further down) — but sharp edge #4 ("images outlive
@@ -800,16 +894,15 @@ final class NowPlayingScene: Scene {
                 + "\(ANSICode.dim)\(truncText(evidence, to: metaW))\(ANSICode.reset)"
         }
         my += 2
-        // No duration means no progress is KNOWN, which is not the same as a
-        // zero-length track at position zero. A SpanDAC that sends no duration
-        // leaves it at zero, and the old bar rendered "0:00 ●──── 0:00" over a
-        // playing song and never moved — a reading invented by the renderer
-        // rather than reported by anything.
-        // Radio already refuses to draw one for live stations, for this reason.
-        if np.duration > 0 {
-            let elapsed = formatTime(np.position)
+        // No duration OR no known position means progress is NOT known, which is
+        // not the same as a track at 0:00. A Companion reply that sends duration
+        // without position_s, or macOS -1728, leaves position unknown so the bar
+        // is not fabricated as "0:00 ●──── 5:09".
+        if np.duration > 0, let knownPos = np.effectivePositionSeconds {
+            let posSecs = max(0, min(np.duration, Int(knownPos)))
+            let elapsed = formatTime(posSecs)
             let total = formatTime(np.duration)
-            let ratio = Double(np.position) / Double(np.duration)
+            let ratio = Double(posSecs) / Double(np.duration)
             let pbW = min(28, max(8, metaW - 14))
             let knob = max(0, min(pbW - 1, Int(ratio * Double(pbW - 1))))
             var bar = ""
@@ -830,11 +923,6 @@ final class NowPlayingScene: Scene {
                                            bottom: frame.bodyY + frame.bodyHeight - 1, into: out)
             out = drawn.out
             gridStartY = drawn.gridStartY
-            // SpanDAC's Up Next is drawn by the same code below, from the rows
-            // the poller built out of its `row` / `next_rows`. With none (an
-            // older SpanDAC, or a play this process did not send) there is
-            // nothing honest to list, so no header either.
-            if rows.isEmpty { return out }
         } else {
             // Playback-control grid (shuffle/order/repeat/genius). Always shows live
             // active state; `c` focuses it for arrow-navigation + Enter.
@@ -842,7 +930,7 @@ final class NowPlayingScene: Scene {
             out += renderControlGrid(startY: gridStartY, x: leftX, bottom: frame.bodyY + frame.bodyHeight - 1)
         }
 
-        // --- Up Next: right pane (wide) or below the metadata (narrow) ---
+        // --- Up Next / Lyrics: right pane (wide) or below the metadata (narrow) ---
         // Stacked mode used to start the list at the same row as the control
         // grid (`my + 2`) — the grid and the "Up Next" header overprinted each
         // other. stackedListStartY mirrors the grid's own row-count/clamp math
@@ -850,7 +938,63 @@ final class NowPlayingScene: Scene {
         let listX = twoPane ? (leftX + leftW + 2) : leftX
         let listY = twoPane ? frame.bodyY : NowPlayingScene.stackedListStartY(gridStartY: gridStartY, gridBottom: listBottom)
         let listW = twoPane ? max(20, frame.width - listX - 1) : (frame.width - 6)
-        if geniusActive {
+        let paneHeight = listBottom - listY + 1
+        // Need at least 3 rows (header + blank spacer + 1 lyric row) to display lyrics.
+        lyricsPaneCanRender = paneHeight >= 3
+        // SpanDAC's Up Next is drawn from the rows the poller built out of its
+        // `row` / `next_rows`. With none (an older SpanDAC, or a play this
+        // process did not send) there is nothing honest to list, so no header
+        // either — unless the lyrics pane is open, which renders into the same slot.
+        if snapshot.bridge != nil, !showLyrics, rows.isEmpty { return out }
+        if showLyrics {
+            if paneHeight >= 3 {
+                // Uses explicit timing availability when reported (`positionKnown`),
+                // so macOS -1728 or Companion missing `positionSeconds` cleanly
+                // degrades to Static without misrepresenting missing timing as 0:00.
+                let positionSeconds = np.effectivePositionSeconds
+                let state = lyricsLoader.currentState
+                if case .loaded(_, .synced) = state, positionSeconds != nil {
+                    lyricsSyncedLive = true
+                } else {
+                    lyricsSyncedLive = false
+                }
+                let precomputed: [WrappedLyricRow]?
+                if case .loaded(let loadedKey, let content) = state {
+                    if let cached = lyricsWrapCache,
+                       cached.key == loadedKey, cached.content == content, cached.width == listW {
+                        precomputed = cached.rows
+                    } else {
+                        let built = buildLyricsDisplayRows(content: content, width: listW)
+                        lyricsWrapCache = (loadedKey, content, listW, built)
+                        precomputed = built
+                    }
+                } else {
+                    precomputed = nil
+                }
+                let rendered = renderLyricsPane(
+                    state: state,
+                    positionSeconds: positionSeconds,
+                    x: listX,
+                    y: listY,
+                    width: listW,
+                    visibleHeight: paneHeight,
+                    manualScroll: lyricsManualScroll,
+                    precomputedRows: precomputed
+                )
+                out += rendered.ansi
+                lyricsMaxScroll = rendered.maxScroll
+                lyricsRenderedScroll = rendered.effectiveScroll
+                if let manual = lyricsManualScroll, manual > rendered.maxScroll {
+                    lyricsManualScroll = rendered.maxScroll
+                }
+            } else {
+                lyricsLoader.clear()
+                lyricsMaxScroll = 0
+                lyricsRenderedScroll = 0
+                lyricsSyncedLive = false
+                lyricsWrapCache = nil
+            }
+        } else if geniusActive {
             // Genius's real queue isn't scriptable (the snapshot shows the
             // alphabetical library), so don't present a misleading Up Next.
             if listY + 1 <= listBottom {
@@ -1286,6 +1430,9 @@ final class NowPlayingScene: Scene {
                 dismissedSeed = pendingSeedTitle
                 return .redraw
             }
+            // The continuation menu captures all input; swallow unrecognized keys
+            // so nothing leaks into covered lyrics, repeat, or grid controls.
+            return .none
         }
         // Spec 6.2's own row: `x` is Quiet on Now, not only inside the menu.
         // It was reachable only from the "What next?" card until 2026-09-22,
@@ -1300,7 +1447,47 @@ final class NowPlayingScene: Scene {
             manualMenu = true; return .redraw
         }
 
-        // ↓ past the last row of the control grid or of Up Next goes into the DJ box.
+        // Synchronized lyrics toggle ('y'), Esc close, and 'r' retry when failed.
+        if (key == .char("y") || key == .char("Y")), !menuShownLastFrame {
+            if !showLyrics && lyricsPaneCanRender == false {
+                status.post("Terminal too short for lyrics — resize taller.")
+                return .redraw
+            }
+            showLyrics.toggle()
+            lyricsManualScroll = nil
+            if showLyrics {
+                gridFocused = false
+                if let activeKey = lastActiveLyricsKey {
+                    lyricsLoader.request(key: activeKey)
+                } else {
+                    lyricsLoader.clear()
+                }
+            } else {
+                lyricsLoader.clear()
+                lyricsMaxScroll = 0
+                lyricsRenderedScroll = 0
+                lyricsSyncedLive = false
+                lyricsWrapCache = nil
+            }
+            return .redraw
+        }
+        if case .escape = key, showLyrics, !menuShownLastFrame {
+            showLyrics = false
+            lyricsManualScroll = nil
+            lyricsLoader.clear()
+            lyricsMaxScroll = 0
+            lyricsRenderedScroll = 0
+            lyricsSyncedLive = false
+            lyricsWrapCache = nil
+            return .redraw
+        }
+        if (key == .char("r") || key == .char("R")), showLyrics, !gridFocused, !menuShownLastFrame,
+           case .failed(let failedKey, _) = lyricsLoader.currentState {
+            lyricsLoader.request(key: failedKey, forceRetry: true)
+            return .redraw
+        }
+
+        // ↓ past the last row of the control grid, Up Next, or lyrics goes into the DJ box.
         if case .down = key, boxFits, downLeavesTheList() {
             enterBox(); return .redraw
         }
@@ -1377,6 +1564,42 @@ final class NowPlayingScene: Scene {
                 guard askMatrix(.persistentShuffleMode) else { return .redraw }
                 applyControlRow(); return .redraw
             default: break   // s/m/r/g/l fall through below
+            }
+        }
+
+        if showLyrics && !gridFocused {
+            let currentScroll = lyricsManualScroll ?? lyricsRenderedScroll
+            switch key {
+            case .up:
+                guard lyricsMaxScroll > 0, currentScroll > 0 else { return .none }
+                lyricsManualScroll = max(0, currentScroll - 1)
+                return .redraw
+            case .down:
+                guard lyricsMaxScroll > 0, currentScroll < lyricsMaxScroll else { return .none }
+                lyricsManualScroll = min(lyricsMaxScroll, currentScroll + 1)
+                return .redraw
+            case .pageUp:
+                guard lyricsMaxScroll > 0, currentScroll > 0 else { return .none }
+                lyricsManualScroll = max(0, currentScroll - 10)
+                return .redraw
+            case .pageDown:
+                guard lyricsMaxScroll > 0, currentScroll < lyricsMaxScroll else { return .none }
+                lyricsManualScroll = min(lyricsMaxScroll, currentScroll + 10)
+                return .redraw
+            case .home:
+                guard lyricsMaxScroll > 0, currentScroll > 0 else { return .none }
+                lyricsManualScroll = 0
+                return .redraw
+            case .end:
+                guard lyricsMaxScroll > 0, currentScroll < lyricsMaxScroll else { return .none }
+                lyricsManualScroll = lyricsMaxScroll
+                return .redraw
+            case .enter:
+                guard lyricsSyncedLive, lyricsManualScroll != nil else { return .none }
+                lyricsManualScroll = nil
+                return .redraw
+            default:
+                break
             }
         }
 

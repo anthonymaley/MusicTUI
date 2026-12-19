@@ -1286,12 +1286,14 @@ struct SourceAppControl: SourceControlling {
         return Int(d)
     }
 
-    /// A non-negative, finite number of seconds, or nil. A malformed value is
-    /// read as unknown rather than failing the whole status reply.
+    /// A non-negative, finite number of seconds representable as a whole-second
+    /// `Int` (bounded to `Int32.max`, matching `index(_:)`), or nil. A boolean,
+    /// malformed, or oversized value is read as unknown rather than failing the
+    /// whole status reply or trapping on `Int(d)`.
     static func seconds(_ raw: Any?) -> Double? {
-        guard let n = raw as? NSNumber else { return nil }
+        guard let n = raw as? NSNumber, CFGetTypeID(n as CFTypeRef) != CFBooleanGetTypeID() else { return nil }
         let d = n.doubleValue
-        return d.isFinite && d >= 0 ? d : nil
+        return d.isFinite && d >= 0 && d <= Double(Int32.max) ? d : nil
     }
 
     /// Contract 3. The reply's rows carry MusicKit LIBRARY ids, which is the

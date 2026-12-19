@@ -311,6 +311,12 @@ final class PlaybackPoller {
     private var lastBridgeQueueIsCatalogue = false
     private var lastBridgeQueueToken: String?
 
+    /// Safe finite-seconds conversion (rejects negative, NaN/Inf, or > Int32.max).
+    private static func safeWholeSeconds(_ value: Double?) -> Int? {
+        guard let v = value, v.isFinite, v >= 0, v <= Double(Int32.max) else { return nil }
+        return Int(v)
+    }
+
     private func bridgeOutcome(_ status: SourceStatus, album: String) -> PollOutcome {
         let state: String
         switch status.playback {
@@ -330,9 +336,24 @@ final class PlaybackPoller {
         // Same whole-second fields the Music.app poll fills, so the Now tab's
         // existing progress bar draws them. No duration leaves both at zero:
         // a position with nothing to measure it against is not a progress bar.
-        if let total = status.durationSeconds, total >= 1 {
-            np.duration = Int(total)
-            np.position = min(np.duration, Int(status.positionSeconds ?? 0))
+        // Record position availability explicitly so a duration without
+        // positionSeconds never claims live sync at 0:00, and bound conversions
+        // so oversized values can never trap on Int(Double).
+        let safePos = Self.safeWholeSeconds(status.positionSeconds)
+        if let total = Self.safeWholeSeconds(status.durationSeconds), total >= 1 {
+            np.duration = total
+            if let pos = safePos {
+                np.position = min(np.duration, pos)
+                np.positionKnown = true
+            } else {
+                np.position = 0
+                np.positionKnown = false
+            }
+        } else if let pos = safePos {
+            np.position = pos
+            np.positionKnown = true
+        } else {
+            np.positionKnown = false
         }
         return .active(np)
     }
@@ -559,18 +580,36 @@ final class PlaybackPoller {
             appQueue.macRoute?.refreshRateStatus()
             let priorPos = lastPosition          // last-seen position of the PREVIOUS track
             let priorDur = lastDuration
-            lastPosition = np.position
-            lastDuration = np.duration
+            let positionKnown = np.effectivePositionSeconds != nil
+            // Check freshStart BEFORE updating timing history so a fresh same-track
+            // route start always begins a new timing history boundary (never retaining
+            // stale near-end evidence across a missing-position poll into the next tick).
+            let freshStart: Bool
+            if let route = appQueue.macRoute {
+                let starts = route.startCount
+                freshStart = starts != lastStartCount
+                lastStartCount = starts
+            } else {
+                freshStart = false
+            }
+            if freshStart || np.track != lastTrack || np.artist != lastArtist {
+                lastPosition = positionKnown ? np.position : 0
+                lastDuration = np.duration
+            } else {
+                // Only update lastPosition/lastDuration from genuine readings within the
+                // same playback instance so a transient timing failure neither triggers a
+                // false wrap nor erases prior near-end evidence if the track stops next.
+                if positionKnown { lastPosition = np.position }
+                if np.duration > 0 { lastDuration = np.duration }
+            }
             // Mac DAC route: Music's song repeat "all" makes the one-track context
             // loop the song at its end instead of stopping, so the stop the queue
             // advances on never comes (live check 2026-11-16: 38 minutes of one
-            // song). A natural-end wrap is the natural end.
+            // song). A natural-end wrap is the natural end — only when the current
+            // position is genuinely known (never on a missing-position synthetic 0).
             if let route = appQueue.macRoute {
-                let starts = route.startCount
-                let freshStart = starts != lastStartCount
-                lastStartCount = starts
-                if !freshStart, route.isOnRoute, appQueue.isActive, np.track == lastTrack,
-                   np.artist == lastArtist, np.state.lowercased() == "playing",
+                if !freshStart, route.isOnRoute, appQueue.isActive, positionKnown,
+                   np.track == lastTrack, np.artist == lastArtist, np.state.lowercased() == "playing",
                    Self.isNaturalEndWrap(priorPosition: priorPos, priorDuration: priorDur,
                                          position: np.position, duration: np.duration),
                    songRepeatIsAll(), route.mayAdvance(from: appQueue.read()) {

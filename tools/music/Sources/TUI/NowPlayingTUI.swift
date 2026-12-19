@@ -12,6 +12,21 @@ struct NowPlayingState: Equatable {
     var duration: Int = 0
     var position: Int = 0
     var state: String = "stopped"
+    /// Explicit timing availability when known by the poll source (`true` when
+    /// `player position` / `positionSeconds` was actually reported, `false` when
+    /// unavailable e.g. macOS `-1728` or Companion omitting `positionSeconds`).
+    /// `nil` preserves legacy heuristic `(duration > 0 || position > 0)` for
+    /// direct struct literals in tests.
+    var positionKnown: Bool? = nil
+
+    /// Playback position in seconds when timing is genuinely available, or `nil`
+    /// when unavailable (distinguishing real `0:00` from missing timing).
+    var effectivePositionSeconds: Double? {
+        if let known = positionKnown {
+            return known ? Double(position) : nil
+        }
+        return (duration > 0 || position > 0) ? Double(position) : nil
+    }
 }
 
 struct TrackListEntry: Codable, Equatable {
@@ -40,36 +55,70 @@ enum PollOutcome: Equatable {
     case unavailable
 }
 
+/// Pure AppleScript source used by `pollNowPlaying(backend:)`.
+///
+/// Each optional track property (`artist`, `album`, `duration`, `player position`)
+/// is read in its own `try` block so macOS 26+ `-1728` failures on timing
+/// properties of non-library streamed tracks preserve track metadata instead of
+/// falling through to `"STOPPED"`.
+let pollNowPlayingScript = """
+    try
+        set pState to player state as text
+        if pState is "stopped" then return "STOPPED"
+        set fs to (ASCII character 31)
+        set t to name of current track
+        set a to ""
+        try
+            set a to artist of current track
+        end try
+        set al to ""
+        try
+            set al to album of current track
+        end try
+        set dStr to ""
+        try
+            set d to duration of current track
+            if d is not missing value then set dStr to ((round d) as text)
+        end try
+        set pStr to ""
+        try
+            set p to player position
+            if p is not missing value then set pStr to ((round p) as text)
+        end try
+        return t & fs & a & fs & al & fs & dStr & fs & pStr & fs & pState
+    end try
+    return "STOPPED"
+"""
+
+/// Parse the 6-field unit-separator output of `pollNowPlayingScript`.
+/// Preserves empty metadata/timing fields (`omittingEmptySubsequences: false`)
+/// and records `positionKnown` explicitly so `-1728` / missing timing never
+/// masquerades as `0:00`.
+func parsePollNowPlayingOutput(_ result: String) -> PollOutcome {
+    let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed == "STOPPED" { return .stopped }
+    let parts = trimmed.split(separator: asFieldSep, maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
+    guard parts.count == 6 else { return .unavailable }
+    let parsedDuration = Int(parts[3].trimmingCharacters(in: .whitespaces))
+    let parsedPosition = Int(parts[4].trimmingCharacters(in: .whitespaces))
+    return .active(NowPlayingState(
+        track: parts[0],
+        artist: parts[1],
+        album: parts[2],
+        duration: max(0, parsedDuration ?? 0),
+        position: max(0, parsedPosition ?? 0),
+        state: parts[5],
+        positionKnown: parsedPosition != nil
+    ))
+}
+
 /// Lean player-state read for the shell's 1s poll: track metadata + position
 /// only. Deliberately no AirPlay enumeration (slow with sleeping HomePods) and
 /// no loved/disliked — nothing in the shell renders them, and this script runs
 /// every second.
 func pollNowPlaying(backend: AppleScriptBackend = AppleScriptBackend()) -> PollOutcome {
-    guard let result = try? backend.runMusicBlocking("""
-            try
-                set state to player state as text
-                if state is "stopped" then return "STOPPED"
-                set fs to (ASCII character 31)
-                set t to name of current track
-                set a to artist of current track
-                set al to album of current track
-                set d to duration of current track
-                set p to player position
-                return t & fs & a & fs & al & fs & (round d) & fs & (round p) & fs & state
-            end try
-            return "STOPPED"
-        """) else { return .unavailable }
-
-    let trimmed = result.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed == "STOPPED" { return .stopped }
-    let parts = trimmed.split(separator: asFieldSep, maxSplits: 5).map(String.init)
-    guard parts.count >= 6 else { return .unavailable }
-
-    return .active(NowPlayingState(
-        track: parts[0], artist: parts[1], album: parts[2],
-        duration: Int(parts[3]) ?? 0, position: Int(parts[4]) ?? 0,
-        state: parts[5]
-    ))
+    guard let result = try? backend.runMusicBlocking(pollNowPlayingScript) else { return .unavailable }
+    return parsePollNowPlayingOutput(result)
 }
 
 func pollSurroundingTracks(backend: AppleScriptBackend = AppleScriptBackend()) -> [TrackListEntry] {
