@@ -132,13 +132,29 @@ final class StatusStore {
 
     /// The active toast, or nil once expired (expiry clears it). A lasting
     /// message is gone once a switch has committed since it was posted.
-    func current(now: Date = Date()) -> StatusToast? {
+    ///
+    /// `holding`: a toast it answers true for outlives its own timer, because
+    /// it is on screen as an error card, which stays until Esc (`dismiss`) or
+    /// the next post. A lasting message still goes by the state-change rules.
+    func current(now: Date = Date(), holding: (StatusToast) -> Bool = { _ in false }) -> StatusToast? {
         let stampNow = switchStamp()
         lock.lock(); defer { lock.unlock() }
         if let l = lasting, l.stamp != stampNow { clearLasting() }
         guard let t = toast else { return nil }
-        if let expiry = t.expiresAt, now >= expiry { toast = nil; return nil }
+        if let expiry = t.expiresAt, now >= expiry, !holding(t) { toast = nil; return nil }
         return t
+    }
+
+    /// Esc on an error card: takes `shown` away while it is still the toast
+    /// showing. A newer message posted since the card was drawn is left
+    /// alone. Returns whether it dismissed anything.
+    @discardableResult
+    func dismiss(_ shown: StatusToast) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let t = toast, t == shown else { return false }
+        toast = nil
+        lasting = nil
+        return true
     }
 
     /// Caller holds `lock`.

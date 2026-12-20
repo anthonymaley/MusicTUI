@@ -631,6 +631,10 @@ func runShell(noMouse: Bool = false) {
     var needsRender = true
     var helpOverlay = HelpOverlayState()
     var helpMaxScroll = 0
+    // The error card on screen as of the last frame drawn (nil when the
+    // footer shows a one-line toast or the hints), and the rows it covers.
+    var cardShowing: StatusToast? = nil
+    var cardRows: ClosedRange<Int>? = nil
     // What SpanDAC last said about serving, as this loop saw it, so a flip
     // into not serving is told once (`licenceNotice`).
     var lastServing: Bool? = nil
@@ -664,13 +668,15 @@ func runShell(noMouse: Bool = false) {
         }
         // The next track playback reports clears a won't-play message.
         status.observe(track: statusTrackKey(snap))
-        // Toast appearing, changing, or expiring all repaint the footer.
-        let toast = status.current()
+        let screen = dims()
+        let frame = shellLayout(width: screen.width, height: screen.height, cellW: screen.cellW, cellH: screen.cellH)
+        // Toast appearing, changing, or expiring all repaint the footer. An
+        // error shown as a card does not expire on its timer: it stays until
+        // Esc or the next message (ErrorCard.swift).
+        let toast = status.current(holding: { toastShowsAsCard($0, frame: frame) })
         if renderGate.toastNeedsRender(toast) {
             needsRender = true
         }
-        let screen = dims()
-        let frame = shellLayout(width: screen.width, height: screen.height, cellW: screen.cellW, cellH: screen.cellH)
         guard let scene = ensureScene(router.active) ?? scenes[.nowPlaying] else { continue }
         // Before any scene code runs this iteration: a tab or data-source move
         // cancels a cover transfer synchronously.
@@ -699,6 +705,16 @@ func runShell(noMouse: Bool = false) {
             var out = renderShellChrome(frame: frame)
             out += renderTabStrip(active: router.active, tabs: tabs, frame: frame)
             let footerW = max(1, frame.width - 4)
+            // The rows an error card covered last frame are blanked before the
+            // scene paints, so a scene that leaves a row empty does not keep
+            // the card's remains once it is dismissed.
+            if let rows = cardRows {
+                for row in rows where row >= 1 && row <= frame.height {
+                    out += ANSICode.moveTo(row: row, col: 1) + ANSICode.clearLine
+                }
+            }
+            cardShowing = nil
+            cardRows = nil
             if helpOverlay.isOpen {
                 let rendered = renderHelpOverlay(frame: frame, scene: router.active,
                                                  mode: routing.effectiveOutput,
@@ -716,9 +732,13 @@ func runShell(noMouse: Bool = false) {
                 // globals (so shuffle/skip/volume are discoverable from any tab).
                 out += ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
                 if let t = toast {
-                    // The toast borrows the footer line until it expires.
-                    let color = t.isError ? ANSICode.red : ANSICode.amber
-                    out += "\(color)\(truncFooterText(t.text, to: footerW))\(ANSICode.reset)"
+                    // The toast borrows the footer line until it expires; an
+                    // error too long for that line is a card above it instead,
+                    // drawn after the scene so it sits on top (ErrorCard.swift).
+                    let rendered = renderShellToast(t, frame: frame)
+                    out += rendered.ansi
+                    cardShowing = rendered.card
+                    cardRows = rendered.rows
                 } else {
                     let globals = shellFooterGlobals(for: routing)
                     let footer = buildShellFooter(tabCount: tabs.count, sceneHint: scene.footerHint,
@@ -804,6 +824,16 @@ func runShell(noMouse: Bool = false) {
                     return
                 }
             }
+            continue
+        }
+
+        // Esc goes to an error card on screen before any scene sees it: it
+        // dismisses the card and does nothing else. With no card, Esc means
+        // what it always did (ErrorCard.swift).
+        if shellEscDismissesCard(key: key, cardShowing: cardShowing), let shown = cardShowing {
+            status.dismiss(shown)
+            cardShowing = nil
+            needsRender = true
             continue
         }
 
