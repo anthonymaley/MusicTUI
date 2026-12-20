@@ -71,11 +71,17 @@ final class PlaybackPoller {
     private var lastArtist = ""
     private var lastPosition = 0
     private var lastDuration = 0
-    /// The app queue's identity (`AppQueueStore` queueID) at the last tick
-    /// that saw Music playing: the queue `lastPosition`/`lastDuration` belong
-    /// to. A queue set or cleared since (a new play) is not the one whose song
-    /// ended, so a natural end never advances it (review I5).
+    /// The app queue's identity (`AppQueueStore` queueID) and generation at
+    /// the last tick that saw Music playing: the queue `lastPosition`/
+    /// `lastDuration` belong to. A queue set or cleared since (a new play), or
+    /// stepped or jumped since (a Skip, an Up Next jump), is not the one whose
+    /// song ended, so a natural end never advances it (review I5). Both are
+    /// captured BEFORE the blocking player read and kept only if the queue did
+    /// not move during it (review round 2, I1); the advance itself is
+    /// conditional on them under the store's lock (`stepIfMatching`). Nil: no
+    /// evidence to act on.
     private var timingQueueID: Int?
+    private var timingQueueGeneration: Int?
     private var stoppedPolls = 0
     /// `MacRoutePlayer.startCount` as of the last active tick: a song this process
     /// started since is a new song, never the wrap of the one before it.
@@ -559,6 +565,11 @@ final class PlaybackPoller {
     /// and for a repeat-all wrap alike. Steps and plays the next entry (true: the
     /// caller returns; the next tick observes the new track, or retries), or, at
     /// the queue's end, surfaces the continuation menu and clears the queue (false).
+    ///
+    /// Review round 2, I1: every step and the clear are conditional on the queue
+    /// the ended song belonged to (`timingQueueID` at `timingQueueGeneration`),
+    /// checked and applied atomically. A queue replaced, cleared, stepped or
+    /// jumped since is left exactly as it is (false, nothing played).
     private func advanceAppQueue() -> Bool {
         // A refused advance is held, not retried: nothing is asked of SpanDAC, and
         // nothing is stepped, until the queue, the route or the output changes.
@@ -569,7 +580,22 @@ final class PlaybackPoller {
             }
             refusalHold = nil
         }
-        guard let (pl, pos) = appQueue.step(1) else {
+        guard let queueID = timingQueueID, let generation = timingQueueGeneration else { return false }
+        /// The poller's own roll back of its own step, conditional the same way;
+        /// the evidence follows it so the retry next tick still matches.
+        func rollBack(from movedGeneration: Int) {
+            if case .moved(_, _, let back) = appQueue.stepIfMatching(queueID: queueID, generation: movedGeneration,
+                                                                      by: -1) {
+                timingQueueGeneration = back
+            }
+        }
+        let pl: String, pos: Int, movedGeneration: Int
+        switch appQueue.stepIfMatching(queueID: queueID, generation: generation, by: 1) {
+        case .stale:
+            // Moved since the evidence was read (a new play, a Skip, a jump): not
+            // ours to advance, and not ours to end.
+            return false
+        case .atEnd:
             // Reached the end of the app-owned queue — surface the continuation menu.
             if !qEnded {
                 qEnded = true
@@ -581,8 +607,11 @@ final class PlaybackPoller {
                 endedArtist = lastArtist
                 endedArtLines = artLines
             }
-            appQueue.clear()
+            appQueue.clearIfMatching(queueID: queueID, generation: generation)
             return false
+        case .moved(let playlist, let position, let newGeneration):
+            (pl, pos, movedGeneration) = (playlist, position, newGeneration)
+            timingQueueGeneration = newGeneration
         }
         // step(1) commits the index BEFORE the play attempt. If the
         // play errors and the result is dropped, naturalEnd stays true
@@ -603,11 +632,11 @@ final class PlaybackPoller {
         case .played:
             advanceGate.playSucceeded()
         case .failed:
-            if advanceGate.playFailed() == .retry { _ = appQueue.step(-1) }
+            if advanceGate.playFailed() == .retry { rollBack(from: movedGeneration) }
         case .superseded:
             break
         case .notStarted:
-            _ = appQueue.step(-1)
+            rollBack(from: movedGeneration)
         case .routeRefused:
             // SpanDAC would not make the DAC the Mac's output, so the song was not
             // played (the player already said why, in SpanDAC's words). Not a play
@@ -615,7 +644,7 @@ final class PlaybackPoller {
             // the step is rolled back, the queue keeps its position, and the advance
             // is held (`refusalHold`) until the person plays or skips, or the route
             // or the output changes. The retry is theirs to ask for, not a loop.
-            _ = appQueue.step(-1)
+            rollBack(from: movedGeneration)
             refusalHold = AdvanceRefusalHold(generation: appQueue.generation,
                                              onRoute: appQueue.macRoute?.isOnRoute ?? false,
                                              selection: routing?.selection)
@@ -660,6 +689,11 @@ final class PlaybackPoller {
         }
         defer { syncQueuePersistence() }
         lastPollRoutingStamp = capturedStamp
+        // Review round 2, I1: the queue's identity BEFORE the blocking read. A
+        // queue set, cleared, stepped or jumped while Music was being read may
+        // or may not be the one the reading describes, so that reading's timing
+        // is not kept as evidence for a natural-end advance.
+        let queueBeforePoll = appQueue.snapshotProvenance()
         let polled = pollNowPlaying(backend: backend)
         onPoll?(polled)
         // On the Mac DAC route, a change of state or song is reported to SpanDAC's
@@ -668,7 +702,9 @@ final class PlaybackPoller {
         switch polled {
         case .active(let np):
             stoppedPolls = 0
-            timingQueueID = appQueue.snapshotProvenance().queueID
+            let queueAfterPoll = appQueue.snapshotProvenance()
+            let queueSteady = queueAfterPoll.queueID == queueBeforePoll.queueID
+                && queueAfterPoll.generation == queueBeforePoll.generation
             // Mac DAC route: look for a late rate switch (M5), throttled and off this thread.
             appQueue.macRoute?.refreshRateStatus()
             let priorPos = lastPosition          // last-seen position of the PREVIOUS track
@@ -700,8 +736,12 @@ final class PlaybackPoller {
             // advances on never comes (live check 2026-11-16: 38 minutes of one
             // song). A natural-end wrap is the natural end — only when the current
             // position is genuinely known (never on a missing-position synthetic 0).
+            //
+            // The wrap's ended song belongs to the queue the PREVIOUS tick saw
+            // (`timingQueueID`/`timingQueueGeneration`, not yet replaced by this
+            // tick's), and the advance is conditional on it.
             if let route = appQueue.macRoute {
-                if !freshStart, route.isOnRoute, appQueue.isActive, positionKnown,
+                if queueSteady, !freshStart, route.isOnRoute, appQueue.isActive, positionKnown,
                    np.track == lastTrack, np.artist == lastArtist, np.state.lowercased() == "playing",
                    Self.isNaturalEndWrap(priorPosition: priorPos, priorDuration: priorDur,
                                          position: np.position, duration: np.duration),
@@ -711,6 +751,17 @@ final class PlaybackPoller {
                     lastDuration = priorDur
                     if advanceAppQueue() { return }
                 }
+            }
+            // This reading's timing is evidence for the queue as it stood
+            // through the read, or for nothing (review round 2, I1).
+            if queueSteady {
+                timingQueueID = queueAfterPoll.queueID
+                timingQueueGeneration = queueAfterPoll.generation
+            } else {
+                timingQueueID = nil
+                timingQueueGeneration = nil
+                lastPosition = 0
+                lastDuration = 0
             }
             if np.track != lastTrack {
                 // Capture everything about the track we're leaving, before overwrite.
@@ -830,10 +881,14 @@ final class PlaybackPoller {
             // play the next track ourselves. step() returns nil at the queue's end,
             // where we clear the queue and let playback stay stopped.
             if naturalEnd, appQueue.isActive {
-                if appQueue.snapshotProvenance().queueID != timingQueueID {
+                let live = appQueue.snapshotProvenance()
+                if live.queueID != timingQueueID || live.generation != timingQueueGeneration {
                     // The song that ended belonged to a queue since replaced (a
-                    // new play set this one and is starting its first song):
-                    // advancing would skip that song. Leave the new queue alone.
+                    // new play set this one and is starting its first song), or
+                    // the queue moved since (a Skip or jump already chose the next
+                    // song): advancing would skip a song. Leave the queue alone.
+                    // `advanceAppQueue` checks the same again, atomically, as it
+                    // steps.
                 } else if onRoute, let route = appQueue.macRoute, !route.mayAdvance(from: appQueue.read()) {
                     // Not ours to advance (a newer owner holds the lease, or the
                     // queue moved without us): do nothing, end nothing.

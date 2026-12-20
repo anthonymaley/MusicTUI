@@ -98,6 +98,84 @@ final class OptionBQueueFidelityTests: XCTestCase {
         p.cleanupArtFiles()
     }
 
+    // MARK: - Review round 2, I1: the fence holds across the blocking read
+
+    /// A new play sets its queue WHILE Music is being read (the read still
+    /// describes the old queue's song near its end). That reading is not
+    /// evidence for the new queue: its first song is kept, nothing played.
+    func testAQueueReplacedDuringThePollKeepsItsFirstSong() throws {
+        let (backend, plays) = try pollingBackend()
+        let store = AppQueueStore()
+        store.set(queue("Mixtape", ["Song 1", "Song 2"]))
+        let p = poller(backend, store)
+        var replaced = false
+        p.onPoll = { outcome in
+            // Runs after the blocking read returns and before the poller looks
+            // at the queue again: the replacement lands inside the read window.
+            if case .active = outcome, !replaced {
+                replaced = true
+                store.set(self.queue("Kid B", ["Everything", "Kid A", "National Anthem"]))
+            }
+        }
+
+        p.tick()                                                   // Song 1 near its end; Kid B set mid-read
+        p.tick()                                                   // stopped
+
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(store.read()?.playlistName, "Kid B")
+        XCTAssertEqual(store.read()?.currentIndex, 1, "evidence read across the replacement advanced the new queue")
+        XCTAssertEqual(plays(), [], "the poller played over the new play")
+        p.cleanupArtFiles()
+    }
+
+    /// A Skip (the main loop steps the same queue) after the song was last
+    /// seen near its end: the stop that follows is the Skip's, not a natural
+    /// end, and the poller does not step a second time.
+    func testASkipAfterTheLastReadingIsNotAdvancedAgain() throws {
+        let (backend, plays) = try pollingBackend()
+        let store = AppQueueStore()
+        store.set(queue("Mixtape", ["Song 1", "Song 2", "Song 3"]))
+        let p = poller(backend, store)
+
+        p.tick()                                                   // Song 1 near its end
+        _ = store.step(1)                                          // the person's Skip
+        p.tick()                                                   // stopped between songs
+
+        XCTAssertEqual(store.read()?.currentIndex, 2, "the poller stepped past the Skip's song")
+        XCTAssertEqual(plays(), [])
+        p.cleanupArtFiles()
+    }
+
+    /// The store's conditional step and clear act only on the expected queue
+    /// at the expected generation, atomically.
+    func testTheConditionalStepAndClearActOnlyOnTheExpectedQueue() {
+        let store = AppQueueStore()
+        store.set(queue("Mixtape", ["Song 1", "Song 2"]))
+        let first = store.snapshotProvenance()
+
+        XCTAssertEqual(store.stepIfMatching(queueID: first.queueID, generation: first.generation + 1, by: 1), .stale)
+        XCTAssertEqual(store.stepIfMatching(queueID: first.queueID + 1, generation: first.generation, by: 1), .stale)
+        XCTAssertEqual(store.read()?.currentIndex, 1)
+
+        guard case .moved(let pl, let pos, let gen) = store.stepIfMatching(queueID: first.queueID,
+                                                                          generation: first.generation, by: 1) else {
+            return XCTFail("the expected queue must step")
+        }
+        XCTAssertEqual([pl, "\(pos)"], ["Mixtape", "2"])
+        XCTAssertEqual(gen, store.generation)
+        XCTAssertEqual(store.stepIfMatching(queueID: first.queueID, generation: gen, by: 1), .atEnd)
+        XCTAssertEqual(store.generation, gen, "a step off the end changes nothing")
+
+        store.set(queue("Kid B", ["Everything"]))
+        XCTAssertFalse(store.clearIfMatching(queueID: first.queueID, generation: gen),
+                       "the old queue's end cleared the new queue")
+        XCTAssertEqual(store.read()?.playlistName, "Kid B")
+        let now = store.snapshotProvenance()
+        XCTAssertTrue(store.clearIfMatching(queueID: now.queueID, generation: now.generation))
+        XCTAssertNil(store.read())
+        XCTAssertNotEqual(store.snapshotProvenance().queueID, now.queueID)
+    }
+
     // MARK: - Names on the Mac DAC route (I5)
 
     private let songs = [

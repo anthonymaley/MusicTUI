@@ -629,6 +629,10 @@ final class MacRouteWiringTests: XCTestCase {
 
     /// A person's play or skip (any change of the queue) re-arms the advance: the
     /// next natural end asks again.
+    ///
+    /// Review round 2, I1: "the next natural end" is the end of the song the
+    /// person picked, seen playing after the pick. The end seen BEFORE the pick
+    /// is not evidence for the moved queue, so the pick alone asks nothing.
     func testAUserActionReArmsARefusedAdvance() throws {
         let r = rig()
         refusing(r)
@@ -639,6 +643,10 @@ final class MacRouteWiringTests: XCTestCase {
         for _ in 0..<4 { p.tick() }
         XCTAssertEqual(r.wire.ops.filter { $0 == sourcePrepareRateOp }.count, 1)
         _ = store.jump(to: 1)                       // the person picked a song
+        for _ in 0..<4 { p.tick() }
+        XCTAssertEqual(r.wire.ops.filter { $0 == sourcePrepareRateOp }.count, 1,
+                       "the end seen before the pick advanced the moved queue")
+        try FileManager.default.removeItem(atPath: r.dir + "/seen")   // the picked song plays to its end
         for _ in 0..<4 { p.tick() }
         XCTAssertEqual(r.wire.ops.filter { $0 == sourcePrepareRateOp }.count, 2, "the person's action did not re-arm it")
         XCTAssertEqual(store.read()?.currentIndex, 1)

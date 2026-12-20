@@ -136,6 +136,47 @@ final class AppQueueStore {
         return (q.playlistName, q.currentSourcePosition)
     }
 
+    /// What `stepIfMatching` did.
+    enum ConditionalStep: Equatable {
+        /// Stepped: play `position` of `playlist`; the queue's generation is now
+        /// `generation`.
+        case moved(playlist: String, position: Int, generation: Int)
+        /// The queue is the expected one, and the step falls off its end.
+        /// Nothing changed.
+        case atEnd
+        /// The queue is not the expected one (replaced, cleared, stepped or
+        /// jumped since): nothing changed.
+        case stale
+    }
+
+    /// `step(delta)`, but only if the queue is still `queueID` at
+    /// `generation`, checked and applied under one lock acquisition (review
+    /// round 2, I1): the poller's natural-end advance can never step a queue
+    /// that a new play set, or a Skip or jump moved, after the evidence it
+    /// acts on was read.
+    func stepIfMatching(queueID: Int, generation: Int, by delta: Int) -> ConditionalStep {
+        lock.lock(); defer { lock.unlock() }
+        guard _queueID == queueID, _generation == generation, var q = queue else { return .stale }
+        let next = q.currentIndex + delta
+        guard next >= 1, next <= q.tracks.count else { return .atEnd }
+        q.currentIndex = next
+        queue = q
+        _generation += 1
+        return .moved(playlist: q.playlistName, position: q.currentSourcePosition, generation: _generation)
+    }
+
+    /// `clear()`, but only if the queue is still `queueID` at `generation`
+    /// (one lock acquisition). True when it cleared.
+    @discardableResult
+    func clearIfMatching(queueID: Int, generation: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard _queueID == queueID, _generation == generation else { return false }
+        queue = nil
+        _generation += 1
+        _queueID += 1
+        return true
+    }
+
     /// Atomically validate queue identity and slot track identity before jumping
     /// under a single lock acquisition. Returns nil without mutating the queue if
     /// the queue was cleared, replaced (even with identical track metadata), or
