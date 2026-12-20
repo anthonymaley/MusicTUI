@@ -30,7 +30,7 @@
 @font-face{font-family:Man;src:url(/assets/manrope-var.woff2)}@font-face{font-family:Plex;src:url(/assets/plex-mono-400.woff2)}
 
 *{box-sizing:border-box}
-html{font:16px Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
+html{font:100% Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
 body,h1,p,h2{margin:0}
 button,a{color:inherit;background:none;font:inherit;text-decoration:none;border:none;padding:0;cursor:pointer}
 a:hover,button:hover{color:var(--ice)}
@@ -161,7 +161,42 @@ body:not(.cinema) .deck{top:calc(clamp(286px,66vw,440px) + 87px);bottom:auto}
 #tour .choices button{font-size:16px;padding:10px 0}
 @media(max-width:820px){#tour{grid-template-columns:1fr}.devices{grid-template-columns:1.48fr 1fr;gap:20px}.devices button:last-child{grid-column:1/-1}.devices img{width:100%}#tour .choices button{font-size:14px}#companion{gap:20px}}
 @media(max-width:420px){header nav{gap:12px;font-size:13px}}
-@media(max-width:540px){header.wrap{width:94%}header nav{gap:10px}header{gap:8px}header .brand{font-size:19px}header .brand svg{width:23px;margin-right:4px}}@media(max-width:360px){header .brand svg{display:none}}</style>
+@media(max-width:540px){header.wrap{width:94%}header nav{gap:10px}header{gap:8px}header .brand{font-size:19px}header .brand svg{width:23px;margin-right:4px}}@media(max-width:360px){header .brand svg{display:none}}
+header nav,footer,footer nav,article a,article p,.intro p,.command,#copy,.under,#caption,
+#tour .choices button,.devices button,#viewer .row,main .note,.index a,#cli code,kbd,dd,label,input,select,pre,code,
+.bar,.deck select,.deck button,small{font-size:1rem}
+header,header nav{flex-wrap:wrap}
+header{height:auto;min-height:74px;padding:1rem 0}
+footer{gap:1rem}
+.intro p,.note,article p,dd{line-height:1.65}
+main .note{color:#c1cbd9}
+@media(max-width:540px){
+ header nav{justify-content:flex-start;gap:10px 16px}
+ .bar{padding:0 8px;gap:6px;min-height:48px;height:auto;flex-wrap:wrap}
+ .bar .dots{display:none}
+ .deck{flex-wrap:wrap;justify-content:flex-end}
+ .intro{padding-bottom:38px}
+ .command{flex-wrap:wrap}
+ #install-code{flex:auto;min-width:0}
+ #copy{margin-left:auto}
+ .fields,.filter{grid-template-columns:1fr}
+ .fields label,.filter label{grid-column:1}
+}
+
+@media(max-width:820px){
+ body:not(.cinema) .deck{position:static;align-self:flex-end;margin:calc(clamp(286px,66vw,440px) + 15px) 3% 0}
+ body:not(.cinema) .intro{order:1;padding-top:24px}
+}
+@media(max-width:380px){
+ header.wrap{height:auto;padding:.7rem 0;gap:.25rem}
+ body:not(.cinema) .view{top:5.25rem}
+}
+@media(max-width:440px){
+ .deck:has(#next:not([hidden])){display:grid;grid-template-columns:1fr auto;max-width:94%}
+ .deck:has(#next:not([hidden])) select{width:100%;max-width:none}
+ .deck #cinema{text-align:left}
+}
+</style>
 <a href="#install" class="skip">Skip to install</a>
 <main id="main"><div class="hero" id="top">
 

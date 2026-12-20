@@ -14,7 +14,7 @@
 @font-face{font-family:Man;src:url(/assets/manrope-var.woff2)}@font-face{font-family:Plex;src:url(/assets/plex-mono-400.woff2)}
 
 *{box-sizing:border-box}
-html{font:16px Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
+html{font:100% Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
 body,h1,p,h2{margin:0}
 button,a{color:inherit;background:none;font:inherit;text-decoration:none;border:none;padding:0;cursor:pointer}
 a:hover,button:hover{color:var(--ice)}
@@ -96,7 +96,7 @@ h1{font-size:21px}.intro p{font-size:14px}
 #motion{bottom:auto;top:166px;width:42px;height:42px}
 .bar{font-size:11px}#preview{padding:4px}
 .choices{gap:0 14px}.choices button{font-size:15px}
-footer nav{gap:15px}article p{font-size:15px}
+footer nav{gap:15px}article p{font-size:1rem}
 }
 @media(max-width:375px){header .guide{display:none}.choices{column-gap:11px}.choices button{font-size:14px}}
 
@@ -136,7 +136,28 @@ kbd{font:14px Plex,monospace;padding:1px 5px;border-radius:4px;background:#202e4
 footer{border-top:1px solid var(--line)}
 #viewer img.wide{min-width:min(1100px,145vw);max-width:90vw;max-height:none}
 @media(max-width:820px){.feature,.split{grid-template-columns:1fr;gap:25px}section{padding:32px 0}main{padding-top:19px}header nav{gap:15px}header nav .guide{display:none}.feature p{max-width:none}#viewer img.wide{min-width:990px}.index{gap:2px 18px}}
-@media(max-width:440px){header nav{gap:12px;font-size:13px}header nav a:first-child{display:none}h1{font-size:25px}p{font-size:15px}}
+@media(max-width:440px){header nav{gap:12px;font-size:13px}header nav a:first-child{display:none}h1{font-size:25px}p{font-size:1rem}}
+
+header nav,footer,footer nav,article a,article p,.intro p,.command,#copy,.under,#caption,
+#tour .choices button,.devices button,#viewer .row,main .note,.index a,#cli code,kbd,dd,label,input,select,pre,code,
+.bar,.deck select,.deck button,small{font-size:1rem}
+header,header nav{flex-wrap:wrap}
+header{height:auto;min-height:74px;padding:1rem 0}
+footer{gap:1rem}
+.intro p,.note,article p,dd{line-height:1.65}
+main .note{color:#c1cbd9}
+@media(max-width:540px){
+ header nav{justify-content:flex-start;gap:10px 16px}
+ .bar{padding:0 8px;gap:6px;min-height:48px;height:auto;flex-wrap:wrap}
+ .bar .dots{display:none}
+ .deck{flex-wrap:wrap;justify-content:flex-end}
+ .intro{padding-bottom:120px}
+ .command{flex-wrap:wrap}
+ #install-code{flex:auto;min-width:0}
+ #copy{margin-left:auto}
+ .fields,.filter{grid-template-columns:1fr}
+ .fields label,.filter label{grid-column:1}
+}
 </style><a href="#main" class="skip">Skip to features</a><header id="top"><a class="brand" href="/"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav><a href="/features/" aria-current="page">Features</a><a class="guide" href="/guide/">Guide ↗</a><a href="/#install">Install</a><a href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></header>
 <main id="main"><h1>MusicTUI features</h1>
 <p>Start with the free Homebrew install on macOS 14 or later. Give your terminal permission to control Music and you can play your library, manage the queue and send music to AirPlay speakers.</p>

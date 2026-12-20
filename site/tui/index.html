@@ -14,7 +14,7 @@
 @font-face{font-family:Man;src:url(/assets/manrope-var.woff2)}@font-face{font-family:Plex;src:url(/assets/plex-mono-400.woff2)}
 
 *{box-sizing:border-box}
-html{font:16px Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
+html{font:100% Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
 body,h1,p,h2{margin:0}
 button,a{color:inherit;background:none;font:inherit;text-decoration:none;border:none;padding:0;cursor:pointer}
 a:hover,button:hover{color:var(--ice)}
@@ -159,6 +159,27 @@ dd{margin:0}kbd{white-space:normal;display:inline-block}#matches{max-width:920px
 section{scroll-margin-top:8px;padding:36px 0}
 @media(max-width:860px){.lab{grid-template-columns:1fr;gap:12px}.fields{grid-template-columns:1fr 1fr 1fr}.full{grid-column:auto}}
 @media(max-width:630px){.fields,.filter{grid-template-columns:1fr 1fr}.full,.filter label:first-child{grid-column:1/-1}dl div{grid-template-columns:30% 1fr}dd,kbd{font-size:14px}.index{gap:0 14px}main{padding-top:12px}section{padding:24px 0}}
+
+header nav,footer,footer nav,article a,article p,.intro p,.command,#copy,.under,#caption,
+#tour .choices button,.devices button,#viewer .row,main .note,.index a,#cli code,kbd,dd,label,input,select,pre,code,
+.bar,.deck select,.deck button,small{font-size:1rem}
+header,header nav{flex-wrap:wrap}
+header{height:auto;min-height:74px;padding:1rem 0}
+footer{gap:1rem}
+.intro p,.note,article p,dd{line-height:1.65}
+main .note{color:#c1cbd9}
+@media(max-width:540px){
+ header nav{justify-content:flex-start;gap:10px 16px}
+ .bar{padding:0 8px;gap:6px;min-height:48px;height:auto;flex-wrap:wrap}
+ .bar .dots{display:none}
+ .deck{flex-wrap:wrap;justify-content:flex-end}
+ .intro{padding-bottom:120px}
+ .command{flex-wrap:wrap}
+ #install-code{flex:auto;min-width:0}
+ #copy{margin-left:auto}
+ .fields,.filter{grid-template-columns:1fr}
+ .fields label,.filter label{grid-column:1}
+}
 </style><a href="#main" class="skip">Skip to capabilities</a><header id="top"><a class="brand" href="/"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav><a href="/features/">Features</a><a class="guide" href="/guide/">Guide ↗</a><a href="/#install">Install</a><a href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></header>
 <main id="main"><h1>TUI capabilities</h1><p class="note">Development preview · Themes, mouse controls, key help, lyrics and scrobbling are coming after 3.29.0. <a href="/guide/">Released version guide →</a></p>
 <p>Run <code>music</code> in a Mac terminal. Use <kbd>1–6</kbd> to switch tabs, <kbd>?</kbd> for the keys that work here, and <kbd>Ctrl-C</kbd> to quit even while typing.</p>
