@@ -98,11 +98,48 @@ struct RefusingHandoff: MusicTUIHandoff {
 /// Adds a SpanDAC CATALOGUE row (search result, link, history row, Discover
 /// track) to the library so it can play on the MusicTUI output, and makes or
 /// finds a library playlist for a Discover container's tracks.
+///
+/// **R1 (2026-12-20).** The two `send…` requirements are TRANSPORT ONLY and
+/// are called from nowhere but the consent-checking wrappers in the extension
+/// below (`add`, `ensurePlaylist`, `ensurePlaylistAgain`); a source-scan test
+/// pins that. So every conformer, the real client and every test fake alike,
+/// is reached only after the consent was checked and spent.
 protocol SpanDACLibraryAdding {
     var canAdd: Bool { get }
-    func add(catalogueIDs: [String]) throws
     func lookup(catalogueIDs: [String]) throws -> [String: String?]
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?)
+    /// Transport for `slice.libraryAdd`. Call `add(catalogueIDs:consent:)`.
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws
+    /// Transport for `slice.libraryEnsurePlaylist`. Call
+    /// `ensurePlaylist(name:catalogueIDs:consent:)`.
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                            consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?)
+}
+
+extension SpanDACLibraryAdding {
+    /// Adds catalogue songs to the library. A WRITE: `consent` is checked and
+    /// spent first; a mismatch throws `LibraryAddConsentError` and sends nothing.
+    func add(catalogueIDs: [String], consent: LibraryAddConsent) throws {
+        try consent.consume(for: .addSongs(catalogueIDs))
+        try sendLibraryAdd(catalogueIDs: catalogueIDs, consent: consent)
+    }
+
+    /// Ensures a library playlist with exactly this name, seeded with these
+    /// catalogue songs (which adds them). A WRITE, checked like `add`.
+    func ensurePlaylist(name: String, catalogueIDs: [String],
+                        consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
+        try consent.consume(for: .createPlaylist(name, ids: catalogueIDs))
+        return try sendEnsurePlaylist(name: name, catalogueIDs: catalogueIDs, consent: consent)
+    }
+
+    /// The SAME ensure again (same exact name, same songs) after `consent` was
+    /// spent on it: Companion finds the playlist it made rather than making a
+    /// second, and the reply may now carry its identity. Anything but an
+    /// identical re-send throws `notAResend` and sends nothing.
+    func ensurePlaylistAgain(name: String, catalogueIDs: [String],
+                             after consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
+        try consent.authorizeResend(of: .createPlaylist(name, ids: catalogueIDs))
+        return try sendEnsurePlaylist(name: name, catalogueIDs: catalogueIDs, consent: consent)
+    }
 }
 
 /// Refuses every call and reports no capability to add. The seeded default
@@ -113,9 +150,10 @@ struct RefusingLibraryAdding: SpanDACLibraryAdding {
         var errorDescription: String? { pickASpanDACOutput }
     }
     var canAdd: Bool { false }
-    func add(catalogueIDs: [String]) throws { throw Refused() }
     func lookup(catalogueIDs: [String]) throws -> [String: String?] { throw Refused() }
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?) {
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws { throw Refused() }
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                            consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
         throw Refused()
     }
 }

@@ -806,7 +806,7 @@ extension DiscoverLifecycleTests {
                          ids: [String] = ["1"],
                          stamp: @escaping () -> MusicTUIHandoffStamp? = { steadyStamp }) -> DiscoverPlayRequestOutcome {
         f.coordinator.requestSpanDACPlay(title: title, catalogIDs: ids, disableShuffle: true, library: mac.client,
-                                         currentStamp: stamp)
+                                         consent: testContainerConsent(ids), currentStamp: stamp)
     }
 
     private func ensured(_ mac: FakeSpanDACMac) -> [String] {
@@ -892,9 +892,15 @@ extension DiscoverLifecycleTests {
         guard case .completed(.unknownOutcome(let name)) = request(f, mac) else { return XCTFail("first") }
         XCTAssertEqual(mac.creates, 1)
 
-        // A request from another row resumes the pending attempt: its token,
-        // its tracks, its title.
-        let r = request(f, mac, title: "Another Row", ids: ["9", "8"])
+        // R1: a request from another row carries a yes for ITS songs, which
+        // does not cover re-sending the pending attempt's: refused, nothing
+        // sent, and the attempt stays pending.
+        XCTAssertEqual(request(f, mac, title: "Another Row", ids: ["9", "8"]), .refused(.needsLibraryConsent))
+        XCTAssertEqual(ensured(mac), [name], "nothing was sent for the other row")
+
+        // A request whose yes covers the pending attempt resumes it: its
+        // token, its tracks, its title.
+        let r = request(f, mac, title: "Another Row", ids: ["1"])
 
         guard case .completed(.confirmedPlaying(let played)) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(played, name)

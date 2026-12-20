@@ -120,8 +120,8 @@ final class DFHC2Fixture {
 
     func request(_ lengths: [RowLength] = [.milliseconds(1000), .milliseconds(2000), .milliseconds(3000)],
                  selected: Int = 1) -> DiscoverCopyRequest {
-        DiscoverCopyRequest(playlistID: Self.playlistID, playlistTitle: Self.title,
-                            rows: dfhRows(lengths), selected: selected)
+        consented(DiscoverCopyRequest(playlistID: Self.playlistID, playlistTitle: Self.title,
+                                      rows: dfhRows(lengths), selected: selected))
     }
 
     /// Phase A then phase B on this thread, with the launch sweep finished.
@@ -701,11 +701,12 @@ final class DiscoverCopyTransactionTests: XCTestCase {
         XCTAssertEqual(f.ops.calls, [])
 
         f.coordinator.cancelCopyPlay(first)
-        guard case .reserved(let second) = f.coordinator.reserveCopyPlay(f.request()) else {
+        let secondRequest = f.request()
+        guard case .reserved(let second) = f.coordinator.reserveCopyPlay(secondRequest) else {
             return XCTFail("not reserved after cancel")
         }
         XCTAssertNotEqual(first.slot, second.slot)
-        XCTAssertEqual(second.request, f.request())
+        XCTAssertEqual(second.request, secondRequest)
 
         // A stale reservation neither frees the slot nor runs.
         f.coordinator.cancelCopyPlay(first)

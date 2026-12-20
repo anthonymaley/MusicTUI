@@ -190,8 +190,8 @@ final class A2Fixture {
     func request(count: Int = 3, selected: Int = 0, lengths: [RowLength]? = nil,
                  rows: [DiscoverItem]? = nil) -> DiscoverCopyRequest {
         let shown = rows ?? albumTestRows(lengths ?? (1...count).map { .milliseconds(1000 * $0) })
-        return DiscoverCopyRequest(playlistID: albumTestAlbumID, playlistTitle: albumTestAlbum,
-                                   rows: shown, selected: selected, kind: .albumContainer)
+        return consented(DiscoverCopyRequest(playlistID: albumTestAlbumID, playlistTitle: albumTestAlbum,
+                                             rows: shown, selected: selected, kind: .albumContainer))
     }
 
     /// Makes the fake player hold the request's slice, one entry ID per song.

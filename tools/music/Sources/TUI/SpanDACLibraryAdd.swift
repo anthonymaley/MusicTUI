@@ -60,14 +60,29 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     /// three ops. Anything else, including a status that cannot be read, is
     /// false: nothing is sent to a SpanDAC that has not said it serves them.
     var canAdd: Bool {
-        guard let reply = try? read(["op": "slice.status"]),
-              let status = reply["status"] as? [String: Any],
-              let capabilities = status["capabilities"] as? [String] else { return false }
+        guard let capabilities = readCapabilities() else { return false }
         return spandacLibraryOpNames.allSatisfy(capabilities.contains)
     }
 
-    func add(catalogueIDs: [String]) throws {
-        _ = try write(["op": "slice.libraryAdd", "ids": catalogueIDs])
+    /// The capabilities the last `slice.status` read named, so a write right
+    /// after `canAdd` does not ask again.
+    private final class Seen { var capabilities: [String]? }
+    private let seen = Seen()
+
+    private func readCapabilities() -> [String]? {
+        guard let reply = try? read(["op": "slice.status"]),
+              let status = reply["status"] as? [String: Any],
+              let capabilities = status["capabilities"] as? [String] else { return nil }
+        seen.capabilities = capabilities
+        return capabilities
+    }
+
+    /// Transport only: reached through `add(catalogueIDs:consent:)`, which
+    /// checked and spent `consent`. The consent travels on the wire only to a
+    /// Companion that says it validates one (`library.consent_v1`); an older
+    /// Companion is not refused for lacking it (Phase 1).
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {
+        _ = try write(withConsent(["op": "slice.libraryAdd", "ids": catalogueIDs], consent))
     }
 
     /// Per requested id, its library persistent-ID alias, or nil when the song
@@ -93,8 +108,10 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     /// caller's token; SpanDAC creates it only when no playlist has it, and
     /// refuses when more than one does. An `ok` reply without a playlist id is
     /// an unknown outcome: something may have been made.
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?) {
-        let reply = try write(["op": "slice.libraryEnsurePlaylist", "name": name, "ids": catalogueIDs])
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                            consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
+        let reply = try write(withConsent(["op": "slice.libraryEnsurePlaylist", "name": name, "ids": catalogueIDs],
+                                          consent))
         guard let created = reply["created"] as? Bool,
               let playlist = reply["playlist"] as? [String: Any],
               let id = playlist["id"] as? String, !id.isEmpty else {
@@ -106,6 +123,21 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
         default: alias = nil
         }
         return (created, id, alias)
+    }
+
+    /// Whether the capability check this client made (`canAdd`, which every
+    /// production play makes first) named `library.consent_v1`. A write never
+    /// reads `slice.status` itself. No check made: false.
+    var validatesConsent: Bool {
+        seen.capabilities?.contains(companionLibraryConsentCapability) ?? false
+    }
+
+    /// `body` with the consent object added when this Companion validates one.
+    private func withConsent(_ body: [String: Any], _ consent: LibraryAddConsent) -> [String: Any] {
+        guard validatesConsent else { return body }
+        var out = body
+        out["consent"] = consent.wireObject
+        return out
     }
 
     // MARK: Transport

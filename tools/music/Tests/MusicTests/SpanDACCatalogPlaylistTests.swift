@@ -172,7 +172,7 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
 
     private func add(_ answer: RecordingTransport) -> (CatalogPlaylistAddOutcome, RecordingTransport, RecordingTransport) {
         let read = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
-        let outcome = ops(read, add: answer).addCatalogPlaylist(id: playlist)
+        let outcome = try! ops(read, add: answer).addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
         return (outcome, read, answer)
     }
 
@@ -270,7 +270,7 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
                                      libraryTransport: library.transport,
                                      catalogPlaylistAddTransport: addT.transport)
         _ = try client.catalogPlaylistOps().copies(ofCatalogPlaylist: playlist)
-        _ = client.catalogPlaylistOps().addCatalogPlaylist(id: playlist)
+        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
         XCTAssertEqual(command.sent.count, 1)
         XCTAssertEqual(addT.sent.count, 1)
         XCTAssertTrue(library.sent.isEmpty)
@@ -280,7 +280,7 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
         let command = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let library = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let client = SourceAppClient(path: "p", transport: command.transport, libraryTransport: library.transport)
-        _ = client.catalogPlaylistOps().addCatalogPlaylist(id: playlist)
+        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
         XCTAssertEqual(library.sent.count, 1)
         XCTAssertTrue(command.sent.isEmpty)
     }
@@ -289,7 +289,7 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
         let one = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let client = SourceAppClient(path: "p", transport: one.transport)
         _ = try? client.catalogPlaylistOps().copies(ofCatalogPlaylist: playlist)
-        _ = client.catalogPlaylistOps().addCatalogPlaylist(id: playlist)
+        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
         XCTAssertEqual(one.sent.count, 2)
     }
 }

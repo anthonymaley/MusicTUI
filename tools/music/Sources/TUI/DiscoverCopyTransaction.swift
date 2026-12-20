@@ -145,7 +145,19 @@ struct DiscoverCopyTransaction {
         if hex == nil {
             // S3. The add, outside any gate.
             post(.progress(discoverAddingText(playlist: playlist)))
-            let outcome = timed("S3 add", txn) { ops.addCatalogPlaylist(id: request.playlistID) }
+            // R1: the coordinator refused a request with no consent before
+            // the mint; this is the boundary's own check. A consent that does
+            // not match sends nothing and closes the intent.
+            let outcome: CatalogPlaylistAddOutcome
+            do {
+                guard let consent = request.consent else {
+                    throw LibraryAddConsentError.required(discoverCopyConsentRequest(request))
+                }
+                outcome = try timed("S3 add", txn) { try ops.addCatalogPlaylist(id: request.playlistID, consent: consent) }
+            } catch {
+                mark(txn, .closed, copySeen: false)
+                return fail(.create, error.localizedDescription)
+            }
             let added: [CatalogPlaylistCopy]
             switch outcome {
             case .refused:

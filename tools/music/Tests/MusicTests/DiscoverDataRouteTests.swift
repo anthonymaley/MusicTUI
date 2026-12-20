@@ -170,6 +170,7 @@ final class DiscoverDataRouteTests: XCTestCase {
         let log = SceneLifecycleLog()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle(log), routing: routing, opener: opener)
+        scene.libraryAddConsent = pressesA
         return Scene(scene: scene, routing: routing, status: status, actions: actions, opener: opener, log: log)
     }
 
@@ -384,6 +385,56 @@ final class DiscoverDataRouteTests: XCTestCase {
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
     }
+
+    // MARK: R1 sweep: with no consent, no play surface writes
+
+    /// R1: Enter on a rail song not in the library, with nobody saying yes:
+    /// nothing is added, nothing plays, and the line says why.
+    func testR1WithoutConsentARailSongAddsNothingAndPlaysNothing() {
+        let rig = SceneDataRig(output: .musicApp, accepted: true)
+        rig.replies["slice.recommendations"] = Self.songRail
+        let lib = FakeAppleLibrary()
+        lib.catalogue["777"] = ("Rail Song", "Rail Artist", "Some Album")
+        let mac = FakeSpanDACMac(library: lib)
+        let s = scene(rig)
+        s.scene.libraryAddConsent = nil
+        s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
+        s.scene.libraryOps = mac.client
+        s.log.mac = mac
+        loadRails(s)
+
+        _ = s.scene.handle(.enter)
+        drain(s.actions)
+
+        XCTAssertEqual(s.status.current()?.text,
+                       libraryConsentRequiredLine(.addSongs(title: "Rail Song", ids: ["777"])))
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0)
+        XCTAssertEqual(lib.allSeeded, [], "played")
+        XCTAssertEqual(rig.sent("slice.queue").count, 0)
+    }
+
+    /// R1: p on a Discover container with SpanDAC data on the MusicTUI output,
+    /// no consent: no temporary container is ensured (which would add every
+    /// song), nothing plays.
+    func testR1WithoutConsentAContainerEnsuresNothing() {
+        let rig = SceneDataRig(output: .musicApp, accepted: true)
+        let mac = FakeSpanDACMac(library: FakeAppleLibrary())
+        let s = scene(rig)
+        s.scene.libraryAddConsent = nil
+        s.scene.libraryOps = mac.client
+        s.log.mac = mac
+        loadRails(s)
+
+        s.scene.playAllFromRail(containerRow)
+        drain(s.actions)
+
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured without consent")
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(s.log.played, [])
+        XCTAssertEqual(s.log.created, [])
+    }
+
 
     /// On a SpanDAC output, the one song is queued on the OUTPUT, alone.
     func testEnterOnARailSongOnASpanDACOutputQueuesJustThatSong() {

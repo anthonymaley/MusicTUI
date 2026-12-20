@@ -273,7 +273,8 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         XCTAssertEqual(store.calls, ["write:\(albumTestTxn)", "read:\(file)", "write:X!", "delete:\(file)", "read:\(file)"])
 
         let library = FakeAlbumLibrary(ensureResults: [.success((created: true, id: "p.1", alias: "9"))])
-        let ensured = try library.ensurePlaylist(name: "N", catalogueIDs: ["1", "2"])
+        let ensured = try library.ensurePlaylist(name: "N", catalogueIDs: ["1", "2"],
+                                                 consent: .explicitCommand(.playlistCreate, for: .createPlaylist("N", ids: ["1", "2"])))
         XCTAssertEqual(ensured.id, "p.1")
         XCTAssertEqual(library.calls, ["ensure:N:1,2"])
         XCTAssertTrue(discoverCopyEntryHoldsInvariants(albumTestEntry()))

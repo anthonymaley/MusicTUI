@@ -16,8 +16,8 @@ final class DiscoverAlbumPreflightTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func request(_ rows: [DiscoverItem], selected: Int = 0) -> DiscoverCopyRequest {
-        DiscoverCopyRequest(playlistID: albumTestAlbumID, playlistTitle: albumTestAlbum,
-                            rows: rows, selected: selected, kind: .albumContainer)
+        consented(DiscoverCopyRequest(playlistID: albumTestAlbumID, playlistTitle: albumTestAlbum,
+                                      rows: rows, selected: selected, kind: .albumContainer))
     }
 
     private func ms(_ count: Int) -> [RowLength] { (1...count).map { .milliseconds(1000 * $0) } }

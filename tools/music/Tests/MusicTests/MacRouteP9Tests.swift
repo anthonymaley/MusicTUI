@@ -56,6 +56,7 @@ final class MacRouteP9Tests: XCTestCase {
         lifecycle.completeLaunchSweep(.swept)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         var seams = lib.seams
         seams.route = route.seam
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: seams)
@@ -116,6 +117,26 @@ final class MacRouteP9Tests: XCTestCase {
         XCTAssertEqual(t.lib.allSeeded, [])
         XCTAssertEqual(t.lib.launches, 0)
     }
+
+    /// R1 sweep: the same album on the route with no consent: the songs not
+    /// in the library are named, none is added, nothing plays.
+    func testR1WithoutConsentAnAlbumOnTheRouteAddsNothing() throws {
+        let t = try makeScene(route: RouteRecorder())
+        t.scene.libraryAddConsent = nil
+
+        t.scene.playCatalogSlice(catalogIDs: ["901", "902", "903"], containerTitle: "Boom Bap", trackName: "T1",
+                                 read: t.read,
+                                 copy: discoverAlbumRequest(container: albumItem, rows: albumRows, selected: 0),
+                                 albumTitle: "Boom Bap", searchOrigin: true)
+        drain(t.actions)
+
+        XCTAssertEqual(t.mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(t.mac.ops("slice.libraryEnsurePlaylist").count, 0)
+        XCTAssertEqual(t.route.plays.count, 0, "played")
+        XCTAssertEqual(t.status.current()?.text, libraryConsentRequiredLine(
+            .addSongs(title: "Boom Bap", ids: ["901", "902", "903"], addCount: 3, alreadyOwned: 0)))
+    }
+
 
     func testAnOwnedSongInTheAlbumIsNotAddedAgain() throws {
         let t = try makeScene(route: RouteRecorder())

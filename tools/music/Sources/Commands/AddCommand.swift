@@ -95,7 +95,11 @@ struct Add: ParsableCommand {
                 let backend = AppleScriptBackend()
                 var landed: [String] = []
                 for pl in to {
-                    if duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist, toPlaylist: pl) {
+                    // `music add N --to X`: the command IS the consent, for this one duplicate.
+                    let consent = LibraryAddConsent.explicitCommand(
+                        .add, for: .addOwnedTrackToPlaylist(pl, title: song.title, artist: song.artist))
+                    if try duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist,
+                                                 toPlaylist: pl, consent: consent) {
                         landed.append(pl)
                         if !json { print("Added to '\(pl)'.") }
                     } else if !json {
@@ -123,13 +127,15 @@ struct Add: ParsableCommand {
         var trackArtist: String?
 
         if let catalogID = id {
-            try syncRun { try await api.addToLibrary(songIDs: [catalogID]) }
+            // `music add --id X`: the command IS the consent, for this one add.
+            let consent = LibraryAddConsent.explicitCommand(.add, for: .addSongs([catalogID], storefront: api.storefront))
+            try syncRun { try await api.addToLibrary(songIDs: [catalogID], consent: consent) }
             // The API playlist-add only needs the ID (this path used to fall
             // through silently because it had no title for the AppleScript lookup).
             let backend = AppleScriptBackend()
             for pl in to {
                 try addSongs([CatalogSong(id: catalogID, title: "(id \(catalogID))", artist: "", album: "")],
-                             to: pl, api: api, backend: backend)
+                             to: pl, api: api, backend: backend, command: .add)
                 print("Added to '\(pl)'.")
             }
             print(json ? "{\"added\":\"\(catalogID)\"}" : "Added (id: \(catalogID)).")
@@ -166,7 +172,9 @@ struct Add: ParsableCommand {
 
         if let song = songToAdd {
             print("Found: \(song.title) — \(song.artist) [\(song.album)]")
-            try syncRun { try await api.addToLibrary(songIDs: [song.id]) }
+            // `music add <query|N>`: the command IS the consent, for this one add.
+            let consent = LibraryAddConsent.explicitCommand(.add, for: .addSongs([song.id], storefront: api.storefront))
+            try syncRun { try await api.addToLibrary(songIDs: [song.id], consent: consent) }
 
             if to.isEmpty {
                 if json {
@@ -184,14 +192,17 @@ struct Add: ParsableCommand {
             if let song = songToAdd {
                 // Catalog ID known: direct API add per playlist (no sync sleep).
                 for pl in to {
-                    try addSongs([song], to: pl, api: api, backend: backend)
+                    try addSongs([song], to: pl, api: api, backend: backend, command: .add)
                     print("Added to '\(pl)'.")
                 }
             } else if let title = trackTitle, let artist = trackArtist {
                 // Current track (no catalog ID): it's already in the library, so
                 // the AppleScript duplicate is direct — no sync wait needed.
                 for pl in to {
-                    if duplicateLibraryTrack(backend: backend, title: title, artist: artist, toPlaylist: pl) {
+                    let consent = LibraryAddConsent.explicitCommand(
+                        .add, for: .addOwnedTrackToPlaylist(pl, title: title, artist: artist))
+                    if try duplicateLibraryTrack(backend: backend, title: title, artist: artist,
+                                                 toPlaylist: pl, consent: consent) {
                         print("Added to '\(pl)'.")
                     } else {
                         print("Couldn't add '\(title)' to '\(pl)'.")

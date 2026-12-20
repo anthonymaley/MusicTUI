@@ -24,7 +24,12 @@ struct Mix: ParsableCommand {
         }
 
         // One API call creates and populates — no library detour, no sync sleep.
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: allSongs.map(\.id)) }
+        // `music mix` is the consent: creating this playlist of catalogue songs
+        // (which adds them to the library) is the command's whole purpose.
+        let ids = allSongs.map(\.id)
+        let consent = LibraryAddConsent.explicitCommand(.mix, for: .createPlaylist(name, ids: ids,
+                                                                                  storefront: api.storefront))
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: ids, consent: consent) }
 
         let output = OutputFormat(mode: json ? .json : .human)
         if json {

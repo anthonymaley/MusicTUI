@@ -184,6 +184,7 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle(log), routing: routing,
                                   opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,
@@ -382,6 +383,26 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         XCTAssertEqual(f.status.current()?.text, "Playing Song One")
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0, "nothing is queued on a SpanDAC player")
     }
+
+    /// R1 sweep: a search song on the Mac DAC route with no consent adds
+    /// nothing and plays nothing.
+    func testR1WithoutConsentOnTheMacRouteASearchSongAddsNothing() {
+        let f = fixture(output: .musicApp)
+        f.scene.libraryAddConsent = nil
+        f.routing.macRouteStore.set(true)
+        loadRails(f)
+        search(f)
+        _ = f.scene.handle(.down)
+        _ = f.scene.handle(.down)                       // Song One
+        _ = f.scene.handle(.enter)
+        drain(f.actions)
+
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(f.status.current()?.text,
+                       libraryConsentRequiredLine(.addSongs(title: "Song One", ids: ["s1"])))
+        XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
+    }
+
 
     func testOnTheMusicTUIOutputAWholeSearchAlbumRefusesBeforeAnyAdd() {
         let f = fixture(output: .musicApp)

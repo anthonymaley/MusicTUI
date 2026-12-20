@@ -55,6 +55,7 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         lifecycle.completeLaunchSweep(.swept)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle, routing: rig.coordinator(), opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         scene.libraryOps = mac.client
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && scene.loadFailure == nil && Date() < deadline {

@@ -478,9 +478,10 @@ final class DiscoverCopyReconcileTests: XCTestCase {
     func testASpanDACDiscoverPlayReconcilesAfterAdmission() throws {
         struct Library: SpanDACLibraryAdding {
             var canAdd: Bool { true }
-            func add(catalogueIDs: [String]) throws {}
+            func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {}
             func lookup(catalogueIDs: [String]) throws -> [String: String?] { [:] }
-            func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?) {
+            func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                                    consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
                 throw SpanDACLibraryOpError.failed("refused")
             }
         }
@@ -490,6 +491,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
 
         let outcome = f.coordinator.requestSpanDACPlay(
             title: "Album", catalogIDs: ["1"], disableShuffle: false, library: Library(),
+            consent: testContainerConsent(["1"]),
             currentStamp: { MusicTUIHandoffStamp(epoch: 1, dataEpoch: 1) })
         guard case .completed(.failedBeforePlay(_, .create)) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertEqual(f.restoreCalls, ["C", "C"])

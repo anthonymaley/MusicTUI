@@ -119,7 +119,7 @@ final class FakeAlbumLibrary: SpanDACLibraryAdding {
 
     init(ensureResults: [Result<Ensured, Error>] = []) { self.ensureResults = ensureResults }
 
-    func add(catalogueIDs: [String]) throws {
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {
         calls.append("add:" + catalogueIDs.joined(separator: ","))
         if let addError { throw addError }
     }
@@ -129,7 +129,7 @@ final class FakeAlbumLibrary: SpanDACLibraryAdding {
         return lookupResult
     }
 
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> Ensured {
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String], consent: LibraryAddConsent) throws -> Ensured {
         calls.append("ensure:\(name):" + catalogueIDs.joined(separator: ","))
         onEnsure?()
         guard !ensureResults.isEmpty else { throw SpanDACLibraryOpError.failed("unscripted") }

@@ -33,8 +33,15 @@ func libraryTrackLookupScript(title: String, artist: String) -> String {
 /// AppleScript fallback for playlist adds when the REST API can't see the
 /// target playlist (not yet synced): duplicate a library track into it.
 /// Returns false when the script failed or no library track matched.
+///
+/// A WRITE (a playlist edit): `consent` must be for exactly this track into
+/// exactly this playlist (`LibraryWrite.addOwnedTrackToPlaylist`). It is
+/// checked and spent before the script runs; a mismatch throws and nothing
+/// runs.
 @discardableResult
-func duplicateLibraryTrack(backend: AppleScriptBackend, title: String, artist: String, toPlaylist playlist: String) -> Bool {
+func duplicateLibraryTrack(backend: AppleScriptBackend, title: String, artist: String, toPlaylist playlist: String,
+                           consent: LibraryAddConsent) throws -> Bool {
+    try consent.consume(for: .addOwnedTrackToPlaylist(playlist, title: title, artist: artist))
     let result: String
     do {
         result = try backend.runMusicBlocking("""

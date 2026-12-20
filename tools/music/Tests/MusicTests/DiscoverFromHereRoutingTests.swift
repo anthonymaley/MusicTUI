@@ -120,6 +120,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
                                    : recordingLifecycle(log, world: world, status: status)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: api,
                                   lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,
                        world: world, lifecycle: lifecycle, log: log)
     }
@@ -193,8 +194,10 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
 
             enter(f, row: selected)
 
-            XCTAssertEqual(f.world.requests, [DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title,
-                                                                  rows: rows, selected: selected)], "row \(selected)")
+            XCTAssertEqual(f.world.requests.map(withoutConsent),
+                           [DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title,
+                                                rows: rows, selected: selected)], "row \(selected)")
+            XCTAssertTrue(f.world.requests.allSatisfy { $0.consent != nil }, "R1: the play carried his yes")
             XCTAssertEqual(f.world.ops.calls, ["copies:\(playlistID)", "add:\(playlistID)"], "row \(selected)")
             XCTAssertEqual(f.world.player.currentIndex, selected, "row \(selected)")
             XCTAssertEqual(f.world.entries().map(\.state), [.listening], "row \(selected)")
@@ -211,6 +214,29 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         }
     }
 
+    /// R1 sweep: Enter on a playlist row with no consent: Apple's copy is
+    /// never asked for (it adds the playlist and its songs), the slot is not
+    /// reserved, nothing plays.
+    func testR1WithoutConsentAPlaylistRowMakesNoCopy() {
+        let f = fixture()
+        f.scene.libraryAddConsent = nil
+        let mac = FakeSpanDACMac(library: FakeAppleLibrary())
+        f.scene.libraryOps = mac.client
+        f.log.mac = mac
+        drillIn(f)
+
+        enter(f, row: 2)
+
+        XCTAssertEqual(f.world.requests, [], "a copy play was reserved without consent")
+        XCTAssertEqual(f.world.ops.calls, [], "the copy was read or added")
+        XCTAssertEqual(f.world.entries().map(\.state), [])
+        XCTAssertEqual(mac.allOps, [], "a SpanDAC library op was sent")
+        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld)
+        XCTAssertTrue(f.status.current()?.text.contains("isn't in your library") == true,
+                      f.status.current()?.text ?? "no line")
+    }
+
+
     /// `p` on a playlist rail row: the same path, from the top (k = 1).
     func testPOnAPlaylistRailRowRunsTheCopyPlayFromTheTop() {
         let f = fixture()
@@ -219,8 +245,9 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         f.scene.playAllFromRail(playlistRow)
         drain(f.actions)
 
-        XCTAssertEqual(f.world.requests, [DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title,
-                                                              rows: rows, selected: 0)])
+        XCTAssertEqual(f.world.requests.map(withoutConsent), [DiscoverCopyRequest(playlistID: playlistID,
+                                                                                  playlistTitle: title,
+                                                                                  rows: rows, selected: 0)])
         XCTAssertEqual(f.world.player.commands, ["playCopy"], "k = 1: no pause, no skip, no second play")
         XCTAssertEqual(f.world.entries().map(\.state), [.listening])
         XCTAssertEqual(f.log.created, [])
@@ -392,6 +419,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         let mac = FakeSpanDACMac(library: FakeAppleLibrary())
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: unwired, routing: rig.coordinator(), opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         scene.libraryOps = mac.client
 
         scene.playAllFromRail(playlistRow)

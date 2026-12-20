@@ -174,7 +174,9 @@ struct DiscoverAlbumTransaction {
     let album: DiscoverAlbumSeams
     let post: (DiscoverToast) -> Void
     let transition: (DiscoverTransactionState) -> Void
-    let awaitAlias: (_ name: String, _ ids: [String], _ playlistID: String) -> String?
+    /// The last argument is the consent the ensure was spent on: each re-send
+    /// is `ensurePlaylistAgain` under it.
+    let awaitAlias: (_ name: String, _ ids: [String], _ playlistID: String, _ consent: LibraryAddConsent) -> String?
 
     private final class Progress {
         var state: DiscoverTransactionState
@@ -308,8 +310,14 @@ struct DiscoverAlbumTransaction {
 
         let library = album.library()
         let ensured: (created: Bool, id: String, alias: String?)
+        // R1: the coordinator refused a request with no consent before the
+        // mint; this is the boundary's own check, and it sends nothing.
+        guard let consent = request.consent else {
+            closeUnsent()
+            return fail(.create, libraryConsentRequiredLine(discoverCopyConsentRequest(request)))
+        }
         do {
-            ensured = try library.ensurePlaylist(name: name, catalogueIDs: ids)
+            ensured = try library.ensurePlaylist(name: name, catalogueIDs: ids, consent: consent)
         } catch SpanDACLibraryOpError.outcomeUnknown {
             // The container and the songs may exist: reconcile retries it by name.
             mark(txn) { entry in
@@ -347,7 +355,7 @@ struct DiscoverAlbumTransaction {
 
         // S4. Made by this play: play it by identity only.
         transition(.created(name))
-        let alias = ensured.alias ?? awaitAlias(name, ids, ensured.id)
+        let alias = ensured.alias ?? awaitAlias(name, ids, ensured.id, consent)
         guard let alias, let hex = persistentIDHex(fromAlias: alias) else {
             // The entry stays `intent` with `writeSentAt`, for reconcile (design test 7).
             mark(txn) { $0.listeningEnded = true }

@@ -305,7 +305,7 @@ final class DiscoverFromHereTypesTests: XCTestCase {
         XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a"), [])
         XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a").count, 1)
         XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a").count, 1)
-        _ = ops.addCatalogPlaylist(id: "pl.a")
+        _ = try ops.addCatalogPlaylist(id: "pl.a", consent: testCatalogPlaylistConsent("pl.a"))
         XCTAssertTrue(hooked)
         XCTAssertEqual(ops.calls, ["copies:pl.a", "copies:pl.a", "copies:pl.a", "add:pl.a"])
     }

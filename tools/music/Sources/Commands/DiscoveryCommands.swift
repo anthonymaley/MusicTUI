@@ -293,6 +293,10 @@ func handleSongAction(_ action: MultiSelectAction, songs: [CatalogSong], api: RE
     let backend = AppleScriptBackend()
     switch action {
     case .played(let idx):
+        // `p` is a PLAY key, not an add (R1, 2026-12-20): a song already in the
+        // library plays; one that isn't is never added by playing it. The
+        // title lookup proves presence only; a miss is not proof of absence,
+        // and either way nothing is added here.
         let song = songs[idx]
         let result = try backend.runMusicBlocking("""
                 \(libraryTrackLookupScript(title: song.title, artist: song.artist))
@@ -304,15 +308,17 @@ func handleSongAction(_ action: MultiSelectAction, songs: [CatalogSong], api: RE
                 end if
             """)
         if result.trimmingCharacters(in: .whitespacesAndNewlines) == "NOT_FOUND" {
-            try syncRun { try await api.addToLibrary(songIDs: [song.id]) }
-            try syncRun { try await Task.sleep(nanoseconds: 4_000_000_000) }
-            _ = playLibraryTrack(backend: backend, title: song.title, artist: song.artist)
+            print(pickerPlayNeedsLibraryLine(title: song.title))
+            throw ExitCode(libraryConsentRequiredExitCode)
         }
         print("Playing: \(song.title) — \(song.artist)")
 
     case .addedToLibrary(let indices):
+        // `a`: the picker's explicit add key IS the consent, for these songs.
         let ids = indices.map { songs[$0].id }
-        try syncRun { try await api.addToLibrary(songIDs: ids) }
+        let consent = LibraryAddConsent.explicitCommand(.discoveryPicker,
+                                                        for: .addSongs(ids, storefront: api.storefront))
+        try syncRun { try await api.addToLibrary(songIDs: ids, consent: consent) }
         print("Added \(ids.count) track(s) to library.")
 
     case .createPlaylist(let indices):
@@ -321,31 +327,42 @@ func handleSongAction(_ action: MultiSelectAction, songs: [CatalogSong], api: RE
             return
         }
         let name = "New Playlist \(Int(Date().timeIntervalSince1970) % 100000)"
+        // `c`: the picker's explicit create-playlist key IS the consent for
+        // this playlist of these songs (which adds them to the library).
+        let ids = indices.map { songs[$0].id }
+        let consent = LibraryAddConsent.explicitCommand(.discoveryPicker,
+                                                        for: .createPlaylist(name, ids: ids, storefront: api.storefront))
         // One API call creates and populates — no library detour, no sync sleep.
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: indices.map { songs[$0].id }) }
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: ids, consent: consent) }
         print("Created '\(name)' with \(indices.count) tracks.")
 
     case .shuffled(let indices):
+        // `s` is a PLAY key too. It used to build a temporary playlist from
+        // catalogue ids, which adds every song to the library: refused now
+        // (R1); add them first with `a`, then play.
         guard !indices.isEmpty else {
             print("No tracks selected.")
             return
         }
-        let name = manualTempPlaylistName()
-        // Create + populate server-side, then wait (bounded poll, not a blind
-        // sleep) for the playlist to sync locally — AppleScript can only play
-        // what the local Music.app can see.
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: indices.map { songs[$0].id }) }
-        guard waitForLocalPlaylist(backend: backend, name: name, minTracks: indices.count) else {
-            print("Created '\(name)' but it hasn't synced to this Mac yet — try `music play \(name)` in a moment.")
-            return
-        }
-        _ = try backend.runMusicBlocking("set shuffle enabled to true")
-        _ = try backend.runMusicBlocking("play playlist \"\(escapeAppleScriptString(name))\"")
-        print("Shuffling \(indices.count) tracks. Run `music playlist cleanup` when done.")
+        print(pickerShuffleNeedsLibraryLine(count: indices.count))
+        throw ExitCode(libraryConsentRequiredExitCode)
 
     case .confirmed, .cancelled:
         break
     }
+}
+
+/// The picker's `p` on a song that is not in the library (R1): nothing is added.
+func pickerPlayNeedsLibraryLine(title: String) -> String {
+    "'\(title)' isn't in your library, and playing it here would add it. Nothing was added. "
+        + "To add it, select it and press a (or run: music add \"\(title)\"), then play it."
+}
+
+/// The picker's `s` (R1): shuffling catalogue songs used to add them all.
+func pickerShuffleNeedsLibraryLine(count: Int) -> String {
+    let songs = count == 1 ? "1 song" : "\(count) songs"
+    return "Shuffling these here would add \(songs) to your library. Nothing was added. "
+        + "To add them, select them and press a, then play them from your library."
 }
 
 /// Pure parse of the discover seed payload: "name<asFieldSep>artist". The old

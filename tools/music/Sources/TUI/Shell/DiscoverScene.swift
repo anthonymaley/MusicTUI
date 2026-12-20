@@ -221,6 +221,16 @@ final class DiscoverScene: Scene {
     /// data client's own socket. A test hands in a fake.
     var libraryOps: SpanDACLibraryAdding?
 
+    /// R1 (2026-12-20): where the person's yes to a library add comes from.
+    /// Asked only when a play would add (a song or album not in the library,
+    /// Apple's copy of a playlist, a temporary container), with exactly what
+    /// it would add; it answers a consent minted for that request
+    /// (`LibraryAddConsent.fromConsentPrompt`) or nil. NIL IN PRODUCTION until
+    /// the consent prompt is wired (Phase 1, worker B): every such play then
+    /// refuses with `libraryConsentRequiredLine` and adds nothing. A test sets
+    /// it to stand in for the person pressing [A].
+    var libraryAddConsent: ((LibraryAddConsentRequest) -> LibraryAddConsent?)?
+
     /// Where a list of rows came from: the data epoch it was read under, and
     /// whether SpanDAC on this Mac served it.
     struct RowsRead: Equatable {
@@ -841,6 +851,7 @@ final class DiscoverScene: Scene {
         let status = self.status
         let player = self.cataloguePlayer
         let injectedOps = self.libraryOps
+        let askConsent = self.libraryAddConsent
         func libraryOps() -> SpanDACLibraryAdding {
             injectedOps ?? routing.dataClient().libraryWrites()
         }
@@ -872,18 +883,39 @@ final class DiscoverScene: Scene {
                         // temporary playlist. Anything else, or off the route, is
                         // exactly what it was.
                         if albumTitle != nil, copy != nil, let routePlay = player.seams.route, routePlay.isOn() {
-                            switch player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
-                                                           library: libraryOps(), route: routePlay) {
+                            let library = libraryOps()
+                            var outcome = player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
+                                                                  library: library, route: routePlay)
+                            // R1: the songs not in the library are added only
+                            // with his yes, for exactly those songs.
+                            if case .needsConsent(let request) = outcome, let consent = askConsent?(request) {
+                                outcome = player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
+                                                                  library: library, route: routePlay,
+                                                                  consent: consent)
+                            }
+                            switch outcome {
                             case .playing(let title, _):
                                 status.post("Playing \(title)")
                             case .refused(let why):
                                 throw ActionError(message: why)
                             case .outcomeUnknown(let title):
                                 throw ActionError(message: Self.addOutcomeUnknown(title))
+                            case .needsConsent(let request):
+                                // R1: nothing added, nothing played. Worker B's
+                                // prompt asks here; until then, it says why.
+                                throw ActionError(message: libraryConsentRequiredLine(request))
                             }
                             return
                         }
-                        if let copy {
+                        if var copy {
+                            // R1: Apple's copy of a playlist, or an album's
+                            // temporary container, adds to the library. With
+                            // no yes, refused here, before phase A reserves.
+                            if copy.consent == nil { copy.consent = askConsent?(discoverCopyConsentRequest(copy)) }
+                            guard copy.consent != nil else {
+                                throw ActionError(message: libraryConsentRequiredLine(
+                                    discoverCopyConsentRequest(copy)))
+                            }
                             // PHASE A, for a playlist's copy or an album's
                             // temporary playlist alike. No socket, no
                             // AppleScript, no wait: the one copy-play slot and
@@ -900,9 +932,14 @@ final class DiscoverScene: Scene {
                         // SpanDAC returned. The web-service container path is
                         // never used for SpanDAC data (no fallback on either
                         // axis), and the lifecycle posts its own outcome.
+                        // R1: making the container adds its songs; without
+                        // his yes the lifecycle refuses before minting and
+                        // posts why (legacy machinery, plan class d).
+                        let consent = askConsent?(discoverContainerConsentRequest(title: musicAppTitle,
+                                                                                  catalogIDs: catalogIDs))
                         _ = lifecycle.requestSpanDACPlay(title: musicAppTitle, catalogIDs: catalogIDs,
                                                          disableShuffle: disableShuffle,
-                                                         library: libraryOps(),
+                                                         library: libraryOps(), consent: consent,
                                                          currentStamp: { routing.musicTUISpanDACStamp })
                     case .add:
                         // One Discover track with SpanDAC data: added through
@@ -913,13 +950,24 @@ final class DiscoverScene: Scene {
                         guard catalogIDs.count == 1, let track else { throw ActionError(message: pickASpanDACOutput) }
                         let song = SpanDACCatalogueSong(catalogueID: catalogIDs[0], title: track.title,
                                                         artist: track.artist, album: nil)
-                        switch player.play(song, library: libraryOps()) {
+                        let library = libraryOps()
+                        var outcome = player.play(song, library: library)
+                        // R1: a song not in the library is added only with
+                        // his yes, for exactly that song.
+                        if case .needsConsent(let request) = outcome, let consent = askConsent?(request) {
+                            outcome = player.play(song, library: library, consent: consent)
+                        }
+                        switch outcome {
                         case .playing(let title, let note):
                             status.post(note.map { "Playing \(title). \($0)" } ?? "Playing \(title)")
                         case .refused(let why):
                             throw ActionError(message: why)
                         case .outcomeUnknown(let title):
                             throw ActionError(message: Self.addOutcomeUnknown(title))
+                        case .needsConsent(let request):
+                            // R1: nothing added, nothing played (worker B's
+                            // prompt replaces this line).
+                            throw ActionError(message: libraryConsentRequiredLine(request))
                         }
                     case .handoff, .stationURL:
                         throw ActionError(message: pickASpanDACOutput)

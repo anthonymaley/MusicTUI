@@ -70,8 +70,20 @@ protocol SpanDACCatalogPlaylistOps {
     var offersCatalogPlaylist: Bool { get }
     /// W3. Throws `SpanDACLibraryOpError.notOffered` or `.failed(detail)`; never `.outcomeUnknown`.
     func copies(ofCatalogPlaylist id: String) throws -> [CatalogPlaylistCopy]
-    /// W4. Never throws.
-    func addCatalogPlaylist(id: String) -> CatalogPlaylistAddOutcome
+    /// W4, TRANSPORT ONLY. Never throws. Reached only through
+    /// `addCatalogPlaylist(id:consent:)` (R1; a source-scan test pins it).
+    func sendAddCatalogPlaylist(id: String, consent: LibraryAddConsent) -> CatalogPlaylistAddOutcome
+}
+
+extension SpanDACCatalogPlaylistOps {
+    /// W4, a WRITE: Apple's library copy of the catalogue playlist `id`, which
+    /// adds the playlist and its songs. Throws `LibraryAddConsentError`, and
+    /// sends nothing, when `consent` is not for exactly this; otherwise the
+    /// outcome, which never throws.
+    func addCatalogPlaylist(id: String, consent: LibraryAddConsent) throws -> CatalogPlaylistAddOutcome {
+        try consent.consume(for: .addCatalogPlaylist(id))
+        return sendAddCatalogPlaylist(id: id, consent: consent)
+    }
 }
 
 // MARK: K4. The journal (design section 5)
@@ -163,6 +175,11 @@ struct DiscoverCopyRequest: Equatable {
     let selected: Int             // cursor index, 0-based; k = selected + 1
     /// Album-cleanup: `.albumContainer` for an album (see `discoverAlbumRequest`).
     var kind: DiscoverPlayKind = .playlistCopy
+    /// R1: the person's yes to the library add this play makes (Apple's copy
+    /// of the playlist, or the album container and its songs). Nil refuses in
+    /// phase B before anything is minted or sent. Legacy (plan class d): no
+    /// production caller sets it; Phase 3 removes this machinery.
+    var consent: LibraryAddConsent? = nil
 }
 
 enum DiscoverCopyStage: Equatable { case adding, waitingForCopy, ready, positioning }

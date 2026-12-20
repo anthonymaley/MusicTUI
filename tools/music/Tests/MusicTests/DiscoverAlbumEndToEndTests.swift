@@ -411,7 +411,7 @@ final class WAlbumWorld {
     @discardableResult
     func play(from selected: Int) -> DiscoverPlayRequestOutcome? {
         if beforeIDs.isEmpty { beforeIDs = Set(tracks.map(\.hex)) }
-        guard let request = discoverAlbumRequest(container: album, rows: rows, selected: selected),
+        guard let request = discoverAlbumRequest(container: album, rows: rows, selected: selected).map(consented),
               case .reserved(let slot) = lifecycle.reserveCopyPlay(request) else { return nil }
         let outcome = lifecycle.runCopyPlay(slot, gate: FakeDiscoverCopyGate().gate)
         runQueue()

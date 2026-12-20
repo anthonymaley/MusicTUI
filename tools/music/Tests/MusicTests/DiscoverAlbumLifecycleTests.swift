@@ -8,8 +8,8 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
     private typealias F = A2Fixture
 
     private func copyRequest() -> DiscoverCopyRequest {
-        DiscoverCopyRequest(playlistID: "pl.mix", playlistTitle: "Mix",
-                            rows: dfhRows([.milliseconds(1000), .milliseconds(2000)]), selected: 0)
+        consented(DiscoverCopyRequest(playlistID: "pl.mix", playlistTitle: "Mix",
+                                      rows: dfhRows([.milliseconds(1000), .milliseconds(2000)]), selected: 0))
     }
 
     // MARK: Design test 19: one slot for both kinds

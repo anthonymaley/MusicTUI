@@ -20,8 +20,14 @@ import Foundation
 extension SpanDACCataloguePlayer {
 
     /// Added-and-played, or why not. `title` is the album's.
+    ///
+    /// `consent` (R1): the person's yes to adding the songs not already in the
+    /// library. Nil: an album he owns entirely plays as before; one with any
+    /// song missing answers `.needsConsent` with exactly those songs, and
+    /// nothing is added. The consent must cover every missing song.
     func playAlbumOnRoute(title: String, catalogueIDs: [String], library: SpanDACLibraryAdding,
-                          route: MacRouteSongPlay) -> SpanDACCataloguePlayOutcome {
+                          route: MacRouteSongPlay,
+                          consent: LibraryAddConsent? = nil) -> SpanDACCataloguePlayOutcome {
         guard library.canAdd else { return .refused(updateSpanDACToPlayOnMusicTUI) }
         guard !catalogueIDs.isEmpty else { return .refused("'\(title)': no tracks to play.") }
         let distinct = Array(NSOrderedSet(array: catalogueIDs)) as? [String] ?? catalogueIDs
@@ -41,8 +47,14 @@ extension SpanDACCataloguePlayer {
             return true
         }
         if !missing.isEmpty {
+            guard let consent else {
+                return .needsConsent(.addSongs(title: title, ids: missing, addCount: missing.count,
+                                               alreadyOwned: distinct.count - missing.count))
+            }
             do {
-                try library.add(catalogueIDs: missing)
+                try library.add(catalogueIDs: missing, consent: consent)
+            } catch let refusal as LibraryAddConsentError {
+                return .refused(refusal.localizedDescription)
             } catch SpanDACLibraryOpError.outcomeUnknown {
                 return .outcomeUnknown(title: title)
             } catch {

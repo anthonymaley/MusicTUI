@@ -70,7 +70,7 @@ final class FakeCatalogPlaylistOps: SpanDACCatalogPlaylistOps {
         return try next.get()
     }
 
-    func addCatalogPlaylist(id: String) -> CatalogPlaylistAddOutcome {
+    func sendAddCatalogPlaylist(id: String, consent: LibraryAddConsent) -> CatalogPlaylistAddOutcome {
         calls.append("add:\(id)")
         onAdd?()
         return addOutcome

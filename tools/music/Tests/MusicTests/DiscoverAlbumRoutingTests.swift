@@ -86,6 +86,7 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         let actions = ActionRunner(status: world.status)
         let scene = DiscoverScene(feed: nil, status: world.status, actions: actions, api: api,
                                   lifecycle: world.lifecycle, routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         // The OLD paths' SpanDAC: the single-song add and SpanDAC's container
         // play would reach this, never the album world.
         let lib = FakeAppleLibrary()
@@ -200,6 +201,22 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
             assertNoOldPath(f)
         }
     }
+
+    /// R1 sweep: Enter on an album song with no consent: no album request
+    /// reaches the lifecycle, no relations read, no ensure, no journal.
+    func testR1WithoutConsentAnAlbumSongMakesNoContainerAndAddsNothing() {
+        let f = fixture()
+        f.scene.libraryAddConsent = nil
+        drillIn(f)
+
+        enter(f, row: 0)
+
+        assertAlbumPathUntouched(f)
+        assertNoOldPath(f)
+        XCTAssertTrue(f.status.current()?.text.contains("isn't in your library") == true,
+                      f.status.current()?.text ?? "no line")
+    }
+
 
     /// `p` on an album rail row: the album path over every row, `selected = 0`.
     func testPOnAnAlbumRailRowRunsTheAlbumPathFromTheTop() {

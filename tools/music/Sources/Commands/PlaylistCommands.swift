@@ -280,12 +280,19 @@ func allLibraryRows(_ rows: [SongResult]) -> Bool {
 /// The single route for adding LIBRARY rows to a playlist, keyed or keyless:
 /// duplicate the owned track by title and artist. Returns the rows that did
 /// not land so the caller can report them; nothing is dropped silently.
+///
+/// `command` is the explicit command the person ran; it is the consent for
+/// each duplicate, minted here for exactly that row into exactly `playlist`.
 func duplicateLibraryRows(_ rows: [SongResult], toPlaylist playlist: String,
-                          backend: AppleScriptBackend) -> (added: [SongResult], failed: [SongResult]) {
+                          backend: AppleScriptBackend,
+                          command: ExplicitLibraryCommand) throws -> (added: [SongResult], failed: [SongResult]) {
     var added: [SongResult] = []
     var failed: [SongResult] = []
     for row in rows {
-        if duplicateLibraryTrack(backend: backend, title: row.title, artist: row.artist, toPlaylist: playlist) {
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addOwnedTrackToPlaylist(playlist, title: row.title, artist: row.artist))
+        if try duplicateLibraryTrack(backend: backend, title: row.title, artist: row.artist, toPlaylist: playlist,
+                                     consent: consent) {
             added.append(row)
         } else {
             failed.append(row)
@@ -740,9 +747,20 @@ func albumSweepGuardedScript(prefixes: [String], deferReturn: String, countDelet
     """
 }
 
-func createEmptyPlaylistViaAppleScript(name: String, backend: AppleScriptBackend) throws {
-    _ = try backend.runMusicBlocking(
-            "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}")
+/// The one AppleScript `make new playlist` for a person's own playlist. A
+/// WRITE: `consent` must be for exactly this empty playlist
+/// (`LibraryWrite.createPlaylist(name, ids: [])`); checked and spent before the
+/// script runs. (`AlbumContainerBuilder`'s `__album__` containers of owned
+/// tracks are exempt by plan Q1's default and do not come here.)
+func createEmptyPlaylistViaAppleScript(name: String, backend: AppleScriptBackend,
+                                       consent: LibraryAddConsent) throws {
+    try consent.consume(for: .createPlaylist(name, ids: []))
+    _ = try backend.runMusicBlocking(createEmptyPlaylistScript(name: name))
+}
+
+/// The script `createEmptyPlaylistViaAppleScript` runs. Pure, so it is pinned.
+func createEmptyPlaylistScript(name: String) -> String {
+    "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}"
 }
 
 struct PlaylistCreate: ParsableCommand {
@@ -786,7 +804,9 @@ struct PlaylistCreate: ParsableCommand {
             // `make new playlist` is the same call the temp-playlist machinery
             // uses below, and it has never needed a token.
             let backend = AppleScriptBackend()
-            try createEmptyPlaylistViaAppleScript(name: name, backend: backend)
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreate, for: .createPlaylist(name, ids: [])))
             if json {
                 let output = OutputFormat(mode: .json)
                 print(output.render(["created": name, "tracks": []]))
@@ -797,8 +817,11 @@ struct PlaylistCreate: ParsableCommand {
 
         case .appleScriptSeedFromLibrary:
             let backend = AppleScriptBackend()
-            try createEmptyPlaylistViaAppleScript(name: name, backend: backend)
-            let (added, failed) = duplicateLibraryRows(resolved, toPlaylist: name, backend: backend)
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreate, for: .createPlaylist(name, ids: [])))
+            let (added, failed) = try duplicateLibraryRows(resolved, toPlaylist: name, backend: backend,
+                                                           command: .playlistCreate)
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
             if json {
@@ -831,7 +854,10 @@ struct PlaylistCreate: ParsableCommand {
         if !noCatalog.isEmpty {
             errorOut("⚠ Skipped track(s) with no catalog id: \(noCatalog.map(String.init).joined(separator: ", "))")
         }
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: songs.map(\.catalogId)) }
+        let songIDs = songs.map(\.catalogId)
+        let createConsent = LibraryAddConsent.explicitCommand(
+            .playlistCreate, for: .createPlaylist(name, ids: songIDs, storefront: api.storefront))
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: songIDs, consent: createConsent) }
 
         var added: [SongResult] = []
         var failed: [SongResult] = []
@@ -841,7 +867,8 @@ struct PlaylistCreate: ParsableCommand {
                 errorOut("✗ '\(name)' did not appear in Apple's Music player in time; library rows not added: \(libraryRows.map { "\($0.title) by \($0.artist)" }.joined(separator: ", "))")
                 throw ExitCode.failure
             }
-            (added, failed) = duplicateLibraryRows(libraryRows, toPlaylist: name, backend: backend)
+            (added, failed) = try duplicateLibraryRows(libraryRows, toPlaylist: name, backend: backend,
+                                                       command: .playlistCreate)
         }
 
         if json {
@@ -935,7 +962,8 @@ struct PlaylistAdd: ParsableCommand {
             throw ExitCode.failure
 
         case .appleScriptLibraryIndices:
-            let (added, failed) = duplicateLibraryRows(resolved, toPlaylist: playlist, backend: backend)
+            let (added, failed) = try duplicateLibraryRows(resolved, toPlaylist: playlist, backend: backend,
+                                                           command: .playlistAdd)
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
             if json {
@@ -958,8 +986,10 @@ struct PlaylistAdd: ParsableCommand {
                 throw ExitCode.failure
             }
             let wantedArtist = items.count > 1 ? items.dropFirst().joined(separator: " ") : ""
-            guard duplicateLibraryTrack(backend: backend, title: wanted,
-                                        artist: wantedArtist, toPlaylist: playlist) else {
+            let consent = LibraryAddConsent.explicitCommand(
+                .playlistAdd, for: .addOwnedTrackToPlaylist(playlist, title: wanted, artist: wantedArtist))
+            guard try duplicateLibraryTrack(backend: backend, title: wanted,
+                                            artist: wantedArtist, toPlaylist: playlist, consent: consent) else {
                 print("Not in your library: '\(wanted)'.")
                 print("Adding from the Apple Music catalog needs a Music User Token. Run: music auth setup")
                 throw ExitCode.failure
@@ -987,9 +1017,10 @@ struct PlaylistAdd: ParsableCommand {
             let (catalogRows, libraryRows) = partitionByOrigin(resolved)
             if !catalogRows.isEmpty {
                 try addSongs(catalogRows.map { CatalogSong(id: $0.catalogId, title: $0.title, artist: $0.artist, album: $0.album) },
-                             to: playlist, api: api, backend: backend)
+                             to: playlist, api: api, backend: backend, command: .playlistAdd)
             }
-            let (added, failed) = duplicateLibraryRows(libraryRows, toPlaylist: playlist, backend: backend)
+            let (added, failed) = try duplicateLibraryRows(libraryRows, toPlaylist: playlist, backend: backend,
+                                                           command: .playlistAdd)
             let total = catalogRows.count + added.count
             if json {
                 let output = OutputFormat(mode: .json)
@@ -1015,7 +1046,7 @@ struct PlaylistAdd: ParsableCommand {
             throw ExitCode.failure
         }
         if !json { print("Found: \(song.title) — \(song.artist)") }
-        try addSongs([song], to: playlist, api: api, backend: backend)
+        try addSongs([song], to: playlist, api: api, backend: backend, command: .playlistAdd)
         if json {
             let output = OutputFormat(mode: .json)
             print(output.render(["added": 1, "playlist": playlist, "track": song.title, "artist": song.artist]))
@@ -1028,18 +1059,32 @@ struct PlaylistAdd: ParsableCommand {
 /// Add catalog songs to a named playlist: one direct API call when the API can
 /// see the playlist (every user-created playlist — verified live); otherwise
 /// the legacy fallback (add to library, wait for sync, AppleScript duplicate).
-func addSongs(_ songs: [CatalogSong], to playlist: String, api: RESTAPIBackend, backend: AppleScriptBackend) throws {
+///
+/// Only an explicit command reaches this (`music add --to`, `music playlist
+/// add`); `command` names it, and each write below gets its own consent from
+/// it, for exactly that write. Adding to a playlist adds the songs to the
+/// library too, on either route, which is part of what those commands do.
+func addSongs(_ songs: [CatalogSong], to playlist: String, api: RESTAPIBackend, backend: AppleScriptBackend,
+              command: ExplicitLibraryCommand) throws {
     let ids = songs.map(\.id).filter { !$0.isEmpty }
     if let plID = try? syncRun({ try await api.playlistID(named: playlist) }) {
-        try syncRun { try await api.addTracksToPlaylist(playlistID: plID, songIDs: ids) }
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addCatalogSongsToPlaylist(playlist, ids: ids, storefront: api.storefront))
+        try syncRun {
+            try await api.addTracksToPlaylist(playlistID: plID, playlistName: playlist, songIDs: ids, consent: consent)
+        }
         return
     }
-    try syncRun { try await api.addToLibrary(songIDs: ids) }
+    let addConsent = LibraryAddConsent.explicitCommand(command, for: .addSongs(ids, storefront: api.storefront))
+    try syncRun { try await api.addToLibrary(songIDs: ids, consent: addConsent) }
     withStatus("Syncing library...") {
         _ = try? syncRun { try await Task.sleep(nanoseconds: 4_000_000_000) }
     }
     for song in songs {
-        if !duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist, toPlaylist: playlist) {
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addOwnedTrackToPlaylist(playlist, title: song.title, artist: song.artist))
+        if !(try duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist, toPlaylist: playlist,
+                                       consent: consent)) {
             print("  ✗ Couldn't add: \(song.title) — \(song.artist)")
         }
     }
@@ -1136,10 +1181,16 @@ func playlistTempViaMusicApp(items: [String]) throws {
     let name = manualTempPlaylistName()
     let backend = AppleScriptBackend()
 
-    _ = try backend.runMusicBlocking("make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}")
+    // `music playlist temp`: the person asked for this playlist of tracks they
+    // own; the command is the consent for each write, minted for exactly it.
+    try createEmptyPlaylistViaAppleScript(
+        name: name, backend: backend, consent: .explicitCommand(.playlistTemp, for: .createPlaylist(name, ids: [])))
 
     for i in stride(from: 0, to: items.count, by: 2) {
-        duplicateLibraryTrack(backend: backend, title: items[i], artist: items[i + 1], toPlaylist: name)
+        let consent = LibraryAddConsent.explicitCommand(
+            .playlistTemp, for: .addOwnedTrackToPlaylist(name, title: items[i], artist: items[i + 1]))
+        try duplicateLibraryTrack(backend: backend, title: items[i], artist: items[i + 1], toPlaylist: name,
+                                  consent: consent)
     }
 
     // Split into separate calls to avoid parameter error -50
@@ -1167,12 +1218,16 @@ struct PlaylistCreateFrom: ParsableCommand {
         if devToken == nil || userToken == nil {
             let backend = AppleScriptBackend()
             let escName = escapeAppleScriptString(name)
-            _ = try backend.runMusicBlocking("make new playlist with properties {name:\"\(escName)\"}")
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreateFrom, for: .createPlaylist(name, ids: [])))
             var added = 0
             var missing: [TitleArtist] = []
             for pair in pairs {
-                if duplicateLibraryTrack(backend: backend, title: pair.title,
-                                         artist: pair.artist, toPlaylist: name) {
+                let consent = LibraryAddConsent.explicitCommand(
+                    .playlistCreateFrom, for: .addOwnedTrackToPlaylist(name, title: pair.title, artist: pair.artist))
+                if try duplicateLibraryTrack(backend: backend, title: pair.title,
+                                             artist: pair.artist, toPlaylist: name, consent: consent) {
                     print("  + \(pair.title) — \(pair.artist)")
                     added += 1
                 } else {
@@ -1223,7 +1278,10 @@ struct PlaylistCreateFrom: ParsableCommand {
         }
 
         // Create + populate in one API call (no library detour, no sync sleep).
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: found.map(\.id)) }
+        let foundIDs = found.map(\.id)
+        let consent = LibraryAddConsent.explicitCommand(
+            .playlistCreateFrom, for: .createPlaylist(name, ids: foundIDs, storefront: api.storefront))
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: foundIDs, consent: consent) }
 
         print("Created '\(name)' with \(found.count) tracks.")
         if !failed.isEmpty {

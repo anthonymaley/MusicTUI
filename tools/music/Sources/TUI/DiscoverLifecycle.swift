@@ -309,7 +309,12 @@ func discoverToastMessage(for outcome: DiscoverPlayOutcome, title: String) -> (t
 /// `preflight`: Apple's own copy only, the rows could not be played from here
 /// (a missing or unreadable length, or a cursor outside them), so nothing was
 /// minted or sent. `busy`: another copy play holds the one slot.
-enum DiscoverRefusal: Equatable { case exiting, libraryOpsNotOffered, selectionChanged, preflight, busy }
+enum DiscoverRefusal: Equatable {
+    case exiting, libraryOpsNotOffered, selectionChanged, preflight, busy
+    /// R1: no consent to the library add the container would make. Refused
+    /// before minting; nothing was sent.
+    case needsLibraryConsent
+}
 
 enum DiscoverPlayRequestOutcome: Equatable {
     /// Refused before minting: no name, no create, no footprint in Music.
@@ -548,9 +553,22 @@ final class DiscoverLifecycleCoordinator {
     ///    failure or a completed play.
     ///
     /// The web service is never used here, and no developer key is read.
+    ///
+    /// **R1 (2026-12-20).** Making this container adds every song in it to the
+    /// library, so it needs `consent`: a yes to creating a temporary container
+    /// (`LibraryWriteDestination.temporaryContainer(prefix:
+    /// discoverPlaylistPrefix)`) seeded with exactly `catalogIDs`. Nil refuses
+    /// before anything is minted or sent. This is legacy machinery (plan
+    /// class d): no production caller passes a consent, and Phase 3 removes it.
     func requestSpanDACPlay(title: String, catalogIDs: [String], disableShuffle: Bool,
                             library: SpanDACLibraryAdding,
+                            consent: LibraryAddConsent?,
                             currentStamp: @escaping () -> MusicTUIHandoffStamp?) -> DiscoverPlayRequestOutcome {
+        guard let consent else {
+            seams.post(.outcome(.refused(libraryConsentRequiredLine(
+                discoverContainerConsentRequest(title: title, catalogIDs: catalogIDs))), title: title))
+            return .refused(.needsLibraryConsent)
+        }
         guard library.canAdd else {
             seams.post(.outcome(.refused(updateSpanDACToPlayOnMusicTUI), title: title))
             return .refused(.libraryOpsNotOffered)
@@ -562,6 +580,18 @@ final class DiscoverLifecycleCoordinator {
         }
         condition.lock()
         guard awaitAdmissionLocked() else { condition.unlock(); return .refused(.exiting) }
+        // R1: the consent must cover the ensure this request will send. A
+        // pending attempt (unknown outcome) is resumed with ITS name and
+        // tracks, so a yes given for another row does not cover it: refused,
+        // and the attempt stays pending, protected, for a matching request.
+        let wouldSend: LibraryWrite = spandacAttempt.map { .createPlaylist($0.name, ids: $0.catalogIDs) }
+            ?? .createPlaylist(discoverPlaylistPrefix, ids: catalogIDs)
+        guard consent.permits(wouldSend) else {
+            condition.unlock()
+            seams.post(.outcome(.refused(libraryConsentRequiredLine(
+                discoverContainerConsentRequest(title: title, catalogIDs: catalogIDs))), title: title))
+            return .refused(.needsLibraryConsent)
+        }
         let attempt: SpanDACAttempt
         let minted: Bool
         if let pending = spandacAttempt {
@@ -578,7 +608,7 @@ final class DiscoverLifecycleCoordinator {
         condition.unlock()
         if minted { seams.onTransition?(attempt.id, .minted(attempt.name)) }
         reconcileCopies(atLaunch: false)
-        return .completed(runSpanDAC(attempt, library: library,
+        return .completed(runSpanDAC(attempt, library: library, consent: consent,
                                      stampUnchanged: { currentStamp() == entryStamp }))
     }
 
@@ -597,13 +627,13 @@ final class DiscoverLifecycleCoordinator {
         return state
     }
 
-    private func runSpanDAC(_ attempt: SpanDACAttempt, library: SpanDACLibraryAdding,
+    private func runSpanDAC(_ attempt: SpanDACAttempt, library: SpanDACLibraryAdding, consent: LibraryAddConsent,
                             stampUnchanged: @escaping () -> Bool) -> DiscoverTransactionState {
         let id = attempt.id, name = attempt.name, title = attempt.title
 
         let ensured: (created: Bool, id: String, alias: String?)
         do {
-            ensured = try library.ensurePlaylist(name: name, catalogueIDs: attempt.catalogIDs)
+            ensured = try library.ensurePlaylist(name: name, catalogueIDs: attempt.catalogIDs, consent: consent)
         } catch SpanDACLibraryOpError.outcomeUnknown {
             // The attempt and its token stay; nothing is re-sent by itself.
             transition(id, to: .unknownOutcome(name))
@@ -622,7 +652,7 @@ final class DiscoverLifecycleCoordinator {
         // re-sent until it arrives. None in time: nothing plays, and the
         // container, now unprotected, is left for the sweep.
         let alias = ensured.alias ?? awaitAlias(name: name, catalogIDs: attempt.catalogIDs,
-                                                playlistID: ensured.id, library: library)
+                                                playlistID: ensured.id, library: library, consent: consent)
         guard let alias, let hex = persistentIDHex(fromAlias: alias) else {
             let state = finish(id, .failedBeforePlay(name, .identity))
             seams.post(.outcome(.refused(pickASpanDACOutput), title: title))
@@ -655,15 +685,19 @@ final class DiscoverLifecycleCoordinator {
     /// reply that says it made a playlist, or names a different one, ends the
     /// wait at once: that is not the playlist this attempt made. Anything
     /// else that is not the ID (a lost or refused re-send) waits for the next.
+    ///
+    /// Each re-send is `ensurePlaylistAgain`, allowed only as an identical
+    /// re-send of the ensure `consent` was spent on.
     private func awaitAlias(name: String, catalogIDs: [String], playlistID: String,
-                            library: SpanDACLibraryAdding) -> String? {
+                            library: SpanDACLibraryAdding, consent: LibraryAddConsent) -> String? {
         let scheduler = seams.scheduler
         let deadline = scheduler.now().addingTimeInterval(DiscoverScheduler.aliasWindow)
         while true {
             let next = scheduler.now().addingTimeInterval(DiscoverScheduler.aliasCadence)
             if next > deadline { return nil }
             scheduler.delay(next)
-            guard let again = try? library.ensurePlaylist(name: name, catalogueIDs: catalogIDs) else { continue }
+            guard let again = try? library.ensurePlaylistAgain(name: name, catalogueIDs: catalogIDs,
+                                                               after: consent) else { continue }
             guard !again.created, again.id == playlistID else { return nil }
             if let alias = again.alias { return alias }
         }
@@ -826,6 +860,14 @@ final class DiscoverLifecycleCoordinator {
         condition.unlock()
         // A reservation that is not the one holding the slot is not a play.
         guard let copy = seams.copy, holdsSlot else { return .refused(.busy) }
+        // R1: a copy or an album container adds to the library. Without the
+        // person's yes, refused here: before the capability read, the mint and
+        // any journal write.
+        guard request.consent != nil else {
+            seams.post(.outcome(.refused(libraryConsentRequiredLine(discoverCopyConsentRequest(request))),
+                                title: request.playlistTitle))
+            return .refused(.needsLibraryConsent)
+        }
         if request.kind == .albumContainer { return runAlbumPlay(request, copy: copy, gate: gate) }
 
         // S0a. The capability read is a socket round trip, which is why it is
@@ -888,8 +930,8 @@ final class DiscoverLifecycleCoordinator {
         let transaction = DiscoverAlbumTransaction(
             copy: copy, album: album, post: seams.post,
             transition: { [self] state in transition(id, to: state) },
-            awaitAlias: { [self] name, ids, playlistID in
-                awaitAlias(name: name, catalogIDs: ids, playlistID: playlistID, library: library)
+            awaitAlias: { [self] name, ids, playlistID, consent in
+                awaitAlias(name: name, catalogIDs: ids, playlistID: playlistID, library: library, consent: consent)
             })
         return .completed(transaction.run(name: name, txn: id.uuidString, request: request, gate: gate))
     }
@@ -994,8 +1036,11 @@ func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: Statu
             _ = try backend.runMusicBlocking(script)
         },
         create: { name, ids in
-            guard let api = makeArtworkAPI(), api.userToken != nil else { throw AuthError.userTokenRequired }
-            _ = try syncRun { try await api.createPlaylist(name: name, songIDs: ids) }
+            // The web-data container (class d, legacy): `requestPlay` has no
+            // production caller (Discover's `.shipped` path refuses, N3), and
+            // nothing here can hold the person's yes to the add it would make
+            // (R1), so it refuses before any request. Phase 3 removes it.
+            throw LibraryAddConsentError.required(discoverContainerConsentRequest(title: name, catalogIDs: ids))
         },
         readCount: { name in discoverReadPlaylistTrackCount(name: name, backend: backend) },
         play: { scripts in
@@ -1034,4 +1079,33 @@ func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: Statu
     seams.copy = copy
     seams.album = album
     return DiscoverLifecycleCoordinator(seams: seams)
+}
+
+/// What making a Discover temporary container from `catalogIDs` would add
+/// (R1): a playlist named under `discoverPlaylistPrefix`, seeded with the
+/// songs, which adds them all. The counts are the ids'; the TUI prompt
+/// recounts with `LibraryMembership` before asking.
+func discoverContainerConsentRequest(title: String, catalogIDs: [String]) -> LibraryAddConsentRequest {
+    LibraryAddConsentRequest(title: title, operation: .createPlaylist,
+                             sideEffects: [.createsPlaylist, .addsSongsToLibrary], ids: catalogIDs,
+                             destination: .temporaryContainer(prefix: discoverPlaylistPrefix),
+                             addCount: distinctCount(catalogIDs))
+}
+
+/// What a Discover copy or album-container request would add (R1). A
+/// playlist copy is Apple's library copy of the catalogue playlist; an album
+/// is a temporary container seeded from the cursor row to the end. Counts are
+/// the ids'; the prompt recounts with `LibraryMembership`.
+func discoverCopyConsentRequest(_ request: DiscoverCopyRequest) -> LibraryAddConsentRequest {
+    switch request.kind {
+    case .albumContainer:
+        let ids = request.rows.indices.contains(request.selected)
+            ? request.rows[request.selected...].map(\.id) : []
+        return discoverContainerConsentRequest(title: request.playlistTitle, catalogIDs: ids)
+    case .playlistCopy:
+        return LibraryAddConsentRequest(title: request.playlistTitle, operation: .addCatalogPlaylist,
+                                        sideEffects: [.addsPlaylistToLibrary, .addsSongsToLibrary],
+                                        ids: [request.playlistID], destination: .library,
+                                        addCount: request.rows.count)
+    }
 }

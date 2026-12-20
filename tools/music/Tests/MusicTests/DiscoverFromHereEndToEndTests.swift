@@ -190,7 +190,9 @@ struct DFH6Ops: SpanDACCatalogPlaylistOps {
         onFake("ops.copies")
         return try inner.copies(ofCatalogPlaylist: id)
     }
-    func addCatalogPlaylist(id: String) -> CatalogPlaylistAddOutcome { inner.addCatalogPlaylist(id: id) }
+    func sendAddCatalogPlaylist(id: String, consent: LibraryAddConsent) -> CatalogPlaylistAddOutcome {
+        inner.sendAddCatalogPlaylist(id: id, consent: consent)
+    }
 }
 
 /// Five rows of a playlist as SpanDAC sends them, lengths 200 s, 201 s, ...
@@ -224,8 +226,8 @@ final class DiscoverFromHereEndToEndTests: XCTestCase {
     @discardableResult
     private func play(_ world: DFH6World, _ lifecycle: DiscoverLifecycleCoordinator, rows: [DiscoverItem]? = nil,
                       selected: Int, file: StaticString = #filePath, line: UInt = #line) -> DiscoverPlayRequestOutcome? {
-        let request = DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title,
-                                          rows: rows ?? world.rows, selected: selected)
+        let request = consented(DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title,
+                                                    rows: rows ?? world.rows, selected: selected))
         guard case .reserved(let slot) = lifecycle.reserveCopyPlay(request) else {
             XCTFail("the copy play was not reserved", file: file, line: line)
             return nil

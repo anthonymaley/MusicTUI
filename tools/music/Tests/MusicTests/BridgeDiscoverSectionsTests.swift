@@ -295,6 +295,7 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
                                   api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
                                   lifecycle: lifecycle(), routing: rig.coordinator(),
                                   opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
         return Scene(scene: scene, status: status, actions: actions, web: web)
     }
 
@@ -550,9 +551,11 @@ final class BridgeDiscoverGenresTests: XCTestCase {
 
     private func scene(_ rig: SceneDataRig) -> DiscoverScene {
         let status = StatusStore()
-        return DiscoverScene(feed: SectionWebService().feed(), status: status, actions: ActionRunner(status: status),
+        let scene = DiscoverScene(feed: SectionWebService().feed(), status: status, actions: ActionRunner(status: status),
                              api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
                              lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        return scene
     }
 
     private func settle(_ s: DiscoverScene, seconds: Double = 5, until check: () -> Bool) {

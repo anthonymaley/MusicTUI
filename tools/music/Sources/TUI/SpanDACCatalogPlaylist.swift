@@ -47,12 +47,30 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
     /// be read, is false: nothing is sent to a SpanDAC that has not said it
     /// serves the ops.
     var offersCatalogPlaylist: Bool {
+        readCapabilities()?.contains(spandacCatalogPlaylistCapability) ?? false
+    }
+
+    /// The capabilities the last `slice.status` read named, so the add right
+    /// after the capability check does not ask again.
+    private final class Seen { var capabilities: [String]? }
+    private let seen = Seen()
+
+    private func readCapabilities() -> [String]? {
         guard let line = Self.encode(["op": "slice.status"]),
               let raw = try? transport(path, line),
               let reply = Self.decode(raw), reply["ok"] as? Bool == true,
               let status = reply["status"] as? [String: Any],
-              let capabilities = status["capabilities"] as? [String] else { return false }
-        return capabilities.contains(spandacCatalogPlaylistCapability)
+              let capabilities = status["capabilities"] as? [String] else { return nil }
+        seen.capabilities = capabilities
+        return capabilities
+    }
+
+    /// Whether the capability check this client made (`offersCatalogPlaylist`,
+    /// which every production play makes first) named `library.consent_v1`.
+    /// The add never reads `slice.status` itself: it sends nothing extra and
+    /// never touches the read transport. No check made: false.
+    var validatesConsent: Bool {
+        seen.capabilities?.contains(companionLibraryConsentCapability) ?? false
     }
 
     // MARK: W3, the read
@@ -81,8 +99,13 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
 
     // MARK: W4, the write
 
-    func addCatalogPlaylist(id: String) -> CatalogPlaylistAddOutcome {
-        guard let line = Self.encode(["op": "slice.libraryAddPlaylist", "id": id]) else {
+    /// Transport only: reached through `addCatalogPlaylist(id:consent:)`,
+    /// which checked and spent `consent`. The consent object travels only to
+    /// a Companion that advertises `library.consent_v1` (none does yet).
+    func sendAddCatalogPlaylist(id: String, consent: LibraryAddConsent) -> CatalogPlaylistAddOutcome {
+        var body: [String: Any] = ["op": "slice.libraryAddPlaylist", "id": id]
+        if validatesConsent { body["consent"] = consent.wireObject }
+        guard let line = Self.encode(body) else {
             return .refused("Couldn't write the request to \(companionName).")
         }
         let raw: String
