@@ -12,6 +12,12 @@ import Foundation
 //
 // One component for every tab: the shell draws the card after the active
 // scene, so Now, Discover, Search, Output and the rest all get it.
+//
+// The card is dismissed by its post id (`StatusStore.dismiss(id:)`), never by
+// its words, so Esc on an old card cannot take away a newer message that says
+// the same thing. A mouse click inside the card dismisses it, and nothing the
+// mouse does inside it reaches the tab underneath. The text is made safe to
+// print first (`terminalSafeLine`): an error can quote a title or a reply.
 
 /// Most rows the card may take, borders included.
 let errorCardMaxRows = 6
@@ -19,7 +25,7 @@ let errorCardMaxRows = 6
 /// Whether `toast` shows as a card rather than in the footer line of
 /// `footerWidth` cells: an error whose text does not fit there.
 func toastNeedsErrorCard(_ toast: StatusToast, footerWidth: Int) -> Bool {
-    toast.isError && terminalDisplayWidth(toast.text) > footerWidth
+    toast.isError && terminalDisplayWidth(terminalSafeLine(toast.text)) > footerWidth
 }
 
 /// The footer width the shell gives a toast in `frame` (the footer starts at
@@ -151,32 +157,56 @@ func renderErrorCard(_ card: ErrorCardLayout) -> String {
     return out
 }
 
+/// Whether `toast` shows as a card in `frame` (it needs one, and there is room).
+func toastShowsAsCard(_ toast: StatusToast, frame: ShellFrame) -> Bool {
+    toastNeedsErrorCard(toast, footerWidth: shellFooterWidth(frame))
+        && errorCardLayout(text: terminalSafeLine(toast.text), frame: frame) != nil
+}
+
 /// What the shell draws for a toast in the footer band: the card when the
 /// toast needs one and the frame has room, otherwise the one-line toast as
 /// before. `card` is the toast the card shows (nil for a one-line toast), and
 /// `rows` the rows it covers, for clearing once it goes.
-/// Whether `toast` shows as a card in `frame` (it needs one, and there is room).
-func toastShowsAsCard(_ toast: StatusToast, frame: ShellFrame) -> Bool {
-    toastNeedsErrorCard(toast, footerWidth: shellFooterWidth(frame))
-        && errorCardLayout(text: toast.text, frame: frame) != nil
-}
-
 struct ShellToastRender: Equatable {
     let ansi: String
     let card: StatusToast?
     let rows: ClosedRange<Int>?
+    /// The card's own cells (its border included), for mouse hits; nil for a
+    /// one-line toast.
+    var rect: ScreenRect? = nil
 }
 
 func renderShellToast(_ toast: StatusToast, frame: ShellFrame) -> ShellToastRender {
     let footerW = shellFooterWidth(frame)
+    let text = terminalSafeLine(toast.text)
     if toastNeedsErrorCard(toast, footerWidth: footerW),
-       let layout = errorCardLayout(text: toast.text, frame: frame) {
-        return ShellToastRender(ansi: renderErrorCard(layout), card: toast, rows: layout.top...layout.bottom)
+       let layout = errorCardLayout(text: text, frame: frame) {
+        return ShellToastRender(ansi: renderErrorCard(layout), card: toast, rows: layout.top...layout.bottom,
+                                rect: ScreenRect(rowStart: layout.top, rowEnd: layout.bottom,
+                                                 colStart: layout.col, colEnd: layout.col + layout.width - 1))
     }
     let color = toast.isError ? ANSICode.red : ANSICode.amber
     let ansi = ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
-        + "\(color)\(truncFooterText(toast.text, to: footerW))\(ANSICode.reset)"
+        + "\(color)\(truncFooterText(text, to: footerW))\(ANSICode.reset)"
     return ShellToastRender(ansi: ansi, card: nil, rows: nil)
+}
+
+/// What a mouse event does while a card is on screen.
+enum ErrorCardMouse: Equatable {
+    /// Not on the card: the event goes where it always went.
+    case notOnCard
+    /// On the card but not a click (the wheel): taken, nothing happens.
+    case swallow
+    /// A click on the card: it goes, as Esc would take it.
+    case dismiss
+}
+
+/// A click inside the card dismisses it; anything else inside it is taken so
+/// it never acts on the rows the card hides. Outside the card, or with no
+/// card, the event is not the card's.
+func errorCardMouse(_ event: MouseEvent, cardRect: ScreenRect?) -> ErrorCardMouse {
+    guard let rect = cardRect, rect.contains(col: event.col, row: event.row) else { return .notOnCard }
+    return event.kind == .leftClick ? .dismiss : .swallow
 }
 
 /// Esc goes to the card first: while one is on screen it dismisses the card

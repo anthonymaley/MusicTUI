@@ -137,21 +137,29 @@ final class StatusStore {
     /// it is on screen as an error card, which stays until Esc (`dismiss`) or
     /// the next post. A lasting message still goes by the state-change rules.
     func current(now: Date = Date(), holding: (StatusToast) -> Bool = { _ in false }) -> StatusToast? {
+        currentEntry(now: now, holding: holding)?.toast
+    }
+
+    /// `current`, with the post id it is: the shell keeps the id of the card
+    /// it drew, so Esc or a click dismisses that post and never a newer one
+    /// that happens to say the same thing.
+    func currentEntry(now: Date = Date(), holding: (StatusToast) -> Bool = { _ in false }) -> (id: Int, toast: StatusToast)? {
         let stampNow = switchStamp()
         lock.lock(); defer { lock.unlock() }
         if let l = lasting, l.stamp != stampNow { clearLasting() }
         guard let t = toast else { return nil }
         if let expiry = t.expiresAt, now >= expiry, !holding(t) { toast = nil; return nil }
-        return t
+        return (toastID, t)
     }
 
-    /// Esc on an error card: takes `shown` away while it is still the toast
-    /// showing. A newer message posted since the card was drawn is left
-    /// alone. Returns whether it dismissed anything.
+    /// Esc or a click on an error card: takes post `id` away while it is still
+    /// the toast showing. A newer message posted since the card was drawn is
+    /// left alone, even one with the same words. Returns whether it dismissed
+    /// anything.
     @discardableResult
-    func dismiss(_ shown: StatusToast) -> Bool {
+    func dismiss(id: Int) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard let t = toast, t == shown else { return false }
+        guard toast != nil, toastID == id else { return false }
         toast = nil
         lasting = nil
         return true

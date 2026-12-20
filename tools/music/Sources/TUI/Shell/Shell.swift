@@ -632,9 +632,13 @@ func runShell(noMouse: Bool = false) {
     var helpOverlay = HelpOverlayState()
     var helpMaxScroll = 0
     // The error card on screen as of the last frame drawn (nil when the
-    // footer shows a one-line toast or the hints), and the rows it covers.
+    // footer shows a one-line toast or the hints), the post id it is (Esc and
+    // a click dismiss that post, never a newer one), the rows it covers and
+    // its own cells for mouse hits.
     var cardShowing: StatusToast? = nil
+    var cardShowingID: Int? = nil
     var cardRows: ClosedRange<Int>? = nil
+    var cardRect: ScreenRect? = nil
     // The rows the consent prompt covered last frame (cleared before the
     // scene paints, so a dismissed or replaced prompt leaves nothing behind),
     // and the last prompt generation painted, so keys already waiting when a
@@ -682,7 +686,8 @@ func runShell(noMouse: Bool = false) {
         // Toast appearing, changing, or expiring all repaint the footer. An
         // error shown as a card does not expire on its timer: it stays until
         // Esc or the next message (ErrorCard.swift).
-        let toast = status.current(holding: { toastShowsAsCard($0, frame: frame) })
+        let toastEntry = status.currentEntry(holding: { toastShowsAsCard($0, frame: frame) })
+        let toast = toastEntry?.toast
         if renderGate.toastNeedsRender(toast) {
             needsRender = true
         }
@@ -730,7 +735,9 @@ func runShell(noMouse: Bool = false) {
                 }
             }
             cardShowing = nil
+            cardShowingID = nil
             cardRows = nil
+            cardRect = nil
             // The prompt is read once per frame, before the scene paints, so
             // a prompt that has gone lets the covers back on this same frame.
             let promptPaint = addConsentPrompt.render(frame: frame)
@@ -760,7 +767,9 @@ func runShell(noMouse: Bool = false) {
                     let rendered = renderShellToast(t, frame: frame)
                     out += rendered.ansi
                     cardShowing = rendered.card
+                    cardShowingID = rendered.card != nil ? toastEntry?.id : nil
                     cardRows = rendered.rows
+                    cardRect = rendered.rect
                 } else {
                     let globals = shellFooterGlobals(for: routing)
                     let footer = buildShellFooter(tabCount: tabs.count, sceneHint: scene.footerHint,
@@ -828,6 +837,23 @@ func runShell(noMouse: Bool = false) {
         // pending so stale pre-resize frames never hit-test, and skip redraws
         // on ignored hits.
         if case .mouse(let event) = key {
+            // An error card on screen owns its cells: a click there dismisses
+            // it, the wheel there does nothing, and neither reaches the rows
+            // the card hides (ErrorCard.swift).
+            // A resize pending means the card's cells are from a stale frame:
+            // the shell's own step below defers the event then.
+            switch errorCardMouse(event, cardRect: cardShowingID != nil && !terminalResized ? cardRect : nil) {
+            case .dismiss:
+                if let id = cardShowingID { status.dismiss(id: id) }
+                cardShowing = nil
+                cardShowingID = nil
+                needsRender = true
+                continue
+            case .swallow:
+                continue
+            case .notOnCard:
+                break
+            }
             switch decideShellMouseAction(event: event, mouseEnabled: mouseEnabled,
                                           terminalResized: terminalResized,
                                           sceneCapturing: scene.capturesAllInput,
@@ -866,9 +892,10 @@ func runShell(noMouse: Bool = false) {
         // Esc goes to an error card on screen before any scene sees it: it
         // dismisses the card and does nothing else. With no card, Esc means
         // what it always did (ErrorCard.swift).
-        if shellEscDismissesCard(key: key, cardShowing: cardShowing), let shown = cardShowing {
-            status.dismiss(shown)
+        if shellEscDismissesCard(key: key, cardShowing: cardShowing), let id = cardShowingID {
+            status.dismiss(id: id)
             cardShowing = nil
+            cardShowingID = nil
             needsRender = true
             continue
         }

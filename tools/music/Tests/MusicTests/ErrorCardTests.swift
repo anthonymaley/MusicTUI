@@ -146,24 +146,39 @@ final class ErrorCardTests: XCTestCase {
         let store = StatusStore()
         let t0 = Date()
         store.post(longError, error: true, now: t0)
-        guard let shown = store.current(now: t0) else { return XCTFail("nothing posted") }
-        XCTAssertTrue(store.dismiss(shown))
+        guard let shown = store.currentEntry(now: t0) else { return XCTFail("nothing posted") }
+        XCTAssertTrue(store.dismiss(id: shown.id))
         XCTAssertNil(store.current(now: t0))
 
         store.post(longError, error: true, now: t0)
-        guard let old = store.current(now: t0) else { return XCTFail("nothing posted") }
+        guard let old = store.currentEntry(now: t0) else { return XCTFail("nothing posted") }
         store.post("Something newer that the person has not seen yet.", error: true,
                    now: t0.addingTimeInterval(1))
-        XCTAssertFalse(store.dismiss(old), "Esc took away a message drawn after the card")
+        XCTAssertFalse(store.dismiss(id: old.id), "Esc took away a message drawn after the card")
         XCTAssertEqual(store.current(now: t0.addingTimeInterval(1))?.text,
                        "Something newer that the person has not seen yet.")
+    }
+
+    func testDismissingAnOldCardLeavesANewerMessageWithTheSameWords() {
+        // Two won't-play messages with the same words are equal as values
+        // (neither has an expiry), so only the post id tells them apart.
+        let store = StatusStore()
+        store.post(longError, error: true, untilStateChange: true)
+        guard let old = store.currentEntry() else { return XCTFail("nothing posted") }
+        store.post(longError, error: true, untilStateChange: true)   // newer, not yet seen
+        guard let newer = store.currentEntry() else { return XCTFail("nothing posted") }
+        XCTAssertEqual(old.toast, newer.toast, "the case this guards: the two are equal as values")
+        XCTAssertFalse(store.dismiss(id: old.id), "Esc on the old card took away the newer message")
+        XCTAssertEqual(store.currentEntry()?.id, newer.id)
+        XCTAssertTrue(store.dismiss(id: newer.id))
+        XCTAssertNil(store.current())
     }
 
     func testDismissAlsoClearsALastingWontPlayMessage() {
         let store = StatusStore()
         store.post(longError, error: true, untilStateChange: true)
-        guard let shown = store.current() else { return XCTFail("nothing posted") }
-        XCTAssertTrue(store.dismiss(shown))
+        guard let shown = store.currentEntry() else { return XCTFail("nothing posted") }
+        XCTAssertTrue(store.dismiss(id: shown.id))
         XCTAssertNil(store.current())
     }
 
@@ -173,14 +188,63 @@ final class ErrorCardTests: XCTestCase {
         let store = StatusStore()
         store.post(longError, error: true, ttl: 3, now: t0)
         let later = t0.addingTimeInterval(60)
-        let held = store.current(now: later, holding: { toastShowsAsCard($0, frame: frame) })
-        XCTAssertEqual(held?.text, longError, "the card expired before anyone could read it")
-        XCTAssertTrue(store.dismiss(held!))
+        let held = store.currentEntry(now: later, holding: { toastShowsAsCard($0, frame: frame) })
+        XCTAssertEqual(held?.toast.text, longError, "the card expired before anyone could read it")
+        XCTAssertTrue(store.dismiss(id: held!.id))
         XCTAssertNil(store.current(now: later, holding: { toastShowsAsCard($0, frame: frame) }))
 
         store.post("Play failed.", error: true, ttl: 3, now: t0)
         XCTAssertNil(store.current(now: later, holding: { toastShowsAsCard($0, frame: frame) }),
                      "a one-line toast stopped expiring")
+    }
+
+    // MARK: - The mouse on a card
+
+    func testTheCardReportsItsOwnCellsForMouseHits() {
+        let frame = shellLayout(width: 60, height: 30)
+        let r = renderShellToast(toast(longError), frame: frame)
+        guard let rows = r.rows, let rect = r.rect else { return XCTFail("no card") }
+        XCTAssertEqual(rect, ScreenRect(rowStart: rows.lowerBound, rowEnd: rows.upperBound,
+                                        colStart: 3, colEnd: 3 + shellFooterWidth(frame) - 1))
+        XCTAssertNil(renderShellToast(toast("Play failed."), frame: frame).rect, "a one-line toast has no card cells")
+    }
+
+    func testAClickInsideTheCardDismissesItAndNothingInsideReachesTheTabBeneath() {
+        let frame = shellLayout(width: 60, height: 30)
+        let rect = renderShellToast(toast(longError), frame: frame).rect!
+        let inside = [(rect.colStart, rect.rowStart), (rect.colEnd, rect.rowEnd),
+                      ((rect.colStart + rect.colEnd) / 2, (rect.rowStart + rect.rowEnd) / 2)]
+        for (col, row) in inside {
+            XCTAssertEqual(errorCardMouse(MouseEvent(kind: .leftClick, col: col, row: row), cardRect: rect), .dismiss)
+            XCTAssertEqual(errorCardMouse(MouseEvent(kind: .scrollUp, col: col, row: row), cardRect: rect), .swallow)
+            XCTAssertEqual(errorCardMouse(MouseEvent(kind: .scrollDown, col: col, row: row), cardRect: rect), .swallow)
+        }
+        for (col, row) in [(rect.colStart, rect.rowStart - 1), (rect.colStart - 1, rect.rowEnd),
+                           (rect.colEnd + 1, rect.rowStart)] {
+            XCTAssertEqual(errorCardMouse(MouseEvent(kind: .leftClick, col: col, row: row), cardRect: rect), .notOnCard,
+                           "a click beside the card was taken: \(col),\(row)")
+        }
+        XCTAssertEqual(errorCardMouse(MouseEvent(kind: .leftClick, col: 10, row: 28), cardRect: nil), .notOnCard)
+    }
+
+    // MARK: - Text from outside
+
+    func testControlSequencesInAnErrorNeverReachTheTerminal() {
+        let hostile = longError + " \u{1B}]0;pwned\u{07}\u{1B}[2J\u{1B}[31mred\nnext\u{9B}1m"
+        for frame in [shellLayout(width: 60, height: 30), shellLayout(width: 40, height: 6)] {
+            let r = renderShellToast(toast(hostile), frame: frame)
+            let printed = r.ansi.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "", options: .regularExpression)
+            for bad in ["pwned", "\u{1B}", "\u{07}", "\u{9B}", "\n"] {
+                XCTAssertFalse(printed.contains(bad), "\(bad.debugDescription) printed at \(frame.width)x\(frame.height)")
+            }
+            XCTAssertFalse(r.ansi.contains("\u{1B}[2J"), "a clear-screen from the error text was printed")
+        }
+        XCTAssertEqual(r(shortHostile: "Play failed.\u{1B}[2J"), "Play failed.")
+    }
+
+    private func r(shortHostile text: String) -> String? {
+        let frame = shellLayout(width: 60, height: 30)
+        return rows(renderShellToast(toast(text), frame: frame).ansi)[frame.footerY]
     }
 
     // MARK: - Labelled border
