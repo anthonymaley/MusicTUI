@@ -253,6 +253,19 @@ struct LibraryAddFence {
         return fence
     }
 
+    /// `routingForReplay` for a prompt raised AFTER its play's branch returned
+    /// (review I1: membership is read outside the coordinator's lock): the
+    /// fence binds to the reservation the branch took, never to the serial as
+    /// it stands when the prompt is raised, so a play admitted in between can
+    /// never make a stale prompt look current.
+    static func routingForReplay(_ coordinator: RoutingCoordinator,
+                                 reservation: RoutingReservation) -> LibraryAddFence {
+        var fence = routing(coordinator, minted: [reservation.epoch, reservation.dataEpoch,
+                                                  reservation.playSerial + 1])
+        fence.replayAfterPlaySerial = reservation.playSerial
+        return fence
+    }
+
     private static func routing(_ coordinator: RoutingCoordinator, minted: [Int]) -> LibraryAddFence {
         LibraryAddFence(label: "routing", minted: minted,
                         read: { [weak coordinator] in
@@ -491,6 +504,25 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
         case .batches(let earlier): sent = earlier
         }
         return (try? validateBatch(write, sent: sent)) != nil
+    }
+
+    /// Why `consumeBatch(for: write)` would refuse now, spending nothing; nil
+    /// when it would succeed. The play path says THIS reason (superseded,
+    /// already used, not what was agreed), never a stand-in (review I3).
+    func batchRefusal(_ write: LibraryWrite) -> LibraryAddConsentError? {
+        lock.lock(); defer { lock.unlock() }
+        let sent: [String]
+        switch use {
+        case .spent: return .alreadyUsed
+        case .unspent: sent = []
+        case .batches(let earlier): sent = earlier
+        }
+        do { try validateBatch(write, sent: sent) } catch let refusal as LibraryAddConsentError {
+            return refusal
+        } catch {
+            return .wrongIDs
+        }
+        return nil
     }
 
     /// The agreed songs no batch has sent yet, in agreed order, each once

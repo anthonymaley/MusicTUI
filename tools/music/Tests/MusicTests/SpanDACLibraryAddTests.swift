@@ -137,9 +137,9 @@ final class FakeAppleLibrary {
             return "1"
         }
         if script.contains("set ids to persistent ID") { return seeded.last }
-        if script.contains("repeat with idRef in {"), script.contains("if (count of hits) is 1 then") {
+        if script.contains("repeat with idRef in {"), script.contains("set hitCount to (count of hits)") {
             // The batched library check (`libraryAliasBatchVerificationScript`):
-            // `hex<US>name` for each id exactly one visible library track has.
+            // `hex<US>1|0|M` for every id: how many visible library tracks have it.
             let list = script.components(separatedBy: "repeat with idRef in {").dropFirst().first?
                 .components(separatedBy: "}").first ?? ""
             let fs = "\u{1F}"
@@ -147,7 +147,7 @@ final class FakeAppleLibrary {
             for p in list.components(separatedBy: ", ").map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }) {
                 log("batchVerify:\(p)")
                 let hits = tracks.filter { $0.pid == p && $0.visibleAfter < nameReads + 1 }
-                if hits.count == 1 { out += p + fs + hits[0].name + "\n" }
+                out += p + fs + (hits.count == 1 ? "1" : hits.isEmpty ? "0" : "M") + "\n"
             }
             batchVerifyReads += 1
             return out

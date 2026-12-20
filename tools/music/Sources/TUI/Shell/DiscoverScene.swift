@@ -988,7 +988,7 @@ final class DiscoverScene: Scene {
                             let hexes = plan.owned.compactMapValues { persistentIDHex(fromAlias: $0) }
                             let names = (try? verifyLibraryAliasesBatch(Array(Set(hexes.values)).sorted(),
                                                                         run: player.seams.run)) ?? [:]
-                            let verified = hexes.filter { names[$0.value] != nil }
+                            let verified = hexes.filter { names[$0.value] == .present }
                             if verified.count == plan.playable.count {
                                 try self.playVerified(plan, hexByID: verified, context: context)
                                 return
@@ -1075,7 +1075,7 @@ final class DiscoverScene: Scene {
         let ops = b.context.ops
         let seams = LibraryAddVerifySeams(
             arrival: LibraryArrivalSeams(lookup: { try ops.lookup(catalogueIDs: $0) },
-                                         verify: { try verifyLibraryAliasesBatch($0, run: run) },
+                                         verify: { try verifyLibraryAliasesBatch($0, timeout: $1, run: run) },
                                          clock: arrivalClock,
                                          progress: { status.post($0, ttl: 60) }),
             policy: arrivalPolicy)
@@ -1084,6 +1084,12 @@ final class DiscoverScene: Scene {
         switch outcome {
         case .refused(let why):
             throw ActionError(message: why)
+        case .stopped(let sent, let total):
+            // Only a superseded consent stops it here: nothing more was sent.
+            if sent > 0, sent < total {
+                throw ActionError(message: libraryAddStoppedLine(b.context.label, sent: sent, of: total))
+            }
+            throw ActionError(message: LibraryAddConsentError.superseded(fence: "routing").localizedDescription)
         case .complete(let hexes):
             try playUnderReservation(b, hexByID: hexes)
         case .partial(let found, let waiting):
@@ -1141,7 +1147,7 @@ final class DiscoverScene: Scene {
                                                  queue: queuePlayer) {
             throw ActionError(message: why)
         }
-        status.post(discoverPlayingLine(context.label, playing: songs.count, of: plan.playable.count,
+        status.post(discoverPlayingLine(context.label, playing: songs.count, of: plan.playableOccurrences,
                                         cantCheck: plan.cantCheck.count))
     }
 

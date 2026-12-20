@@ -120,9 +120,10 @@ func decideDiscoverMusicAppPlay(title: String, ids: [String], statuses: [String:
         return owned.isEmpty ? .unavailable("There's nothing to play.") : .playOwned(addPlan)
     case .requiresConsent:
         if !toAdd.isEmpty { return .needsConsent(addPlan, request) }
-        // Nothing new to add. Songs an earlier add sent are waited on; a song
-        // that can't be checked is never added and never played.
-        if !waiting.isEmpty, cantCheck.isEmpty { return .reconcile(addPlan) }
+        // Nothing new to add. Songs an earlier add sent are waited on,
+        // read-only, even when some others can't be checked (review I3):
+        // those are never added and never played, and the line says so.
+        if !waiting.isEmpty { return .reconcile(addPlan) }
         return .cantCheck(request)
     }
 }
@@ -159,17 +160,18 @@ func liveDiscoverQueuePlayer(backend: AppleScriptBackend, appQueue: AppQueueStor
     }
 }
 
-/// The songs to queue: `hexByID`'s, in the play's container order, each song
-/// once (a song in the container twice plays once, at its first place, as a
-/// marked set does). `rows` names them; a song with no row takes its id.
+/// The songs to queue: `hexByID`'s, in the play's container order, EVERY
+/// place kept: a song the container holds twice plays twice, where the
+/// container has it (review I5). Adding dedupes on its own (`toAdd` is
+/// distinct); playing follows the container. `rows` names them; a song with
+/// no row takes its id.
 func discoverQueueSongs(orderedIDs: [String], hexByID: [String: String], rows: [MusicRow]) -> [DiscoverQueueSong] {
     let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-    let songs = orderedIDs.compactMap { id -> DiscoverQueueSong? in
+    return orderedIDs.compactMap { id -> DiscoverQueueSong? in
         guard let hex = hexByID[id] else { return nil }
         let row = byID[id]
         return DiscoverQueueSong(hex: hex, title: row?.title ?? id, artist: row?.artist ?? "", album: row?.album)
     }
-    return firstOccurrences(songs, by: \.hex)
 }
 
 /// Said when a play by identity could not start.

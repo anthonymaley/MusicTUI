@@ -6,19 +6,30 @@
 // songs in the app queue, the Mac DAC route hands them to `MacRouteSongPlay`.
 //
 // What changed from the first version (`playAlbumOnRoute`, 2026-11):
-//   - a write-ahead record (`PendingLibraryAddsStore`) is durable BEFORE the
+//   - a write-ahead record (`PendingLibraryAddsStore`) is durable BEFORE each
 //     add, so a crash never leads to the same songs being added twice;
+//   - the add goes in batches of `companionIDsPerBatch` (Companion takes at
+//     most `companionMaxIDsPerCall` ids a call, review B5), each one marked
+//     `sending` then `sent` in the record, all under the ONE consent he gave,
+//     which is checked again before every batch (a newer play or a switch
+//     stops the rest);
 //   - lookup and verification errors are counted and said, never swallowed:
 //     after `maxConsecutiveErrors` failed polls the wait stops with the text;
+//     the local check tells "not in the library" from "couldn't read it" for
+//     every track (review I4);
 //   - Companion's lookups go in batches, and so does the local check: ONE
-//     AppleScript verifies a whole batch of persistent IDs
-//     (`libraryAliasBatchVerificationScript`) instead of one `osascript` per
-//     song per poll;
+//     AppleScript checks a whole batch of persistent IDs
+//     (`libraryAliasBatchVerificationScript`), its Apple Events bounded by
+//     the time left before the deadline;
+//   - nothing remembered is trusted: a persistent ID the record or Companion
+//     gave earlier is checked again before it counts (review I3);
 //   - the wait is monotonic (`ContinuousClock`), with a deadline of a base
 //     plus a per-song allowance, capped, and says how far it has got:
 //     "Waiting for 14 of 61 songs to appear in your library";
 //   - at the deadline nothing is skipped silently: the caller offers "Play
-//     available (47/61)" and "Check again" (D-B1).
+//     available (47/61)" and "Check again" (D-B1);
+//   - it stops as soon as `shouldStop` says the play was superseded or
+//     cancelled (review I1), before any further add.
 //
 // Nothing here runs inside the routing coordinator's boundary: the caller
 // reserves first and re-enters only for the final play.
@@ -26,42 +37,69 @@ import Foundation
 
 // MARK: - The batched local check
 
-/// ONE read for many persistent IDs: for each, whether exactly one track of
-/// the library playlist carries it, and that track's name. One line per ID
-/// that does: `hex<US>name`. An ID with no track, or more than one, prints
-/// nothing (not verified, never guessed). Addresses tracks by persistent ID
-/// only; `name` is read to return it, never to find anything by it. Each ID
-/// is read inside its own `try`, so one unreadable track cannot fail the rest.
+/// What the batched check found for one persistent ID.
+enum LibraryTrackCheck: String, Equatable {
+    /// Exactly one library track carries it.
+    case present = "1"
+    /// No library track carries it (yet).
+    case absent = "0"
+    /// More than one does: never guessed between.
+    case ambiguous = "M"
+    /// The read for it failed.
+    case unreadable = "E"
+}
+
+/// ONE read for many persistent IDs: for each, how many tracks of the library
+/// playlist carry it. One line per ID, `hex<US>code`: `1` exactly one, `0`
+/// none, `M` more than one, `E` the read failed. Only presence is returned,
+/// never a name, so no title can be mistaken for a delimiter (review I4).
+/// Addresses tracks by persistent ID only.
+///
+/// `timeout` bounds every Apple Event to the time left before the wait's
+/// deadline (`with timeout`); a timeout ends the whole script with an error,
+/// which the runner reports as a failed read, never as "absent".
 ///
 /// Variable names are the ones `persistentIDVerificationScript` has run with
-/// live (Music resolves a short name against its own dictionary first).
-func libraryAliasBatchVerificationScript(_ hexes: [String]) -> String {
+/// live, plus `hitCount`, `errText` and `errNum` (none is a Music term).
+func libraryAliasBatchVerificationScript(_ hexes: [String], timeout: Int) -> String {
     let list = hexes.map { "\"\(escapeAppleScriptString($0))\"" }.joined(separator: ", ")
     return """
     set fs to (ASCII character 31)
     set out to ""
-    repeat with idRef in {\(list)}
-        set pidText to contents of idRef
-        try
-            set hits to (every track of library playlist 1 whose persistent ID is pidText)
-            if (count of hits) is 1 then
-                set out to out & pidText & fs & (name of item 1 of hits) & linefeed
-            end if
-        end try
-    end repeat
+    with timeout of \(max(1, timeout)) seconds
+        repeat with idRef in {\(list)}
+            set pidText to contents of idRef
+            try
+                set hits to (every track of library playlist 1 whose persistent ID is pidText)
+                set hitCount to (count of hits)
+                if hitCount is 1 then
+                    set out to out & pidText & fs & "1" & linefeed
+                else if hitCount is 0 then
+                    set out to out & pidText & fs & "0" & linefeed
+                else
+                    set out to out & pidText & fs & "M" & linefeed
+                end if
+            on error errText number errNum
+                if errNum is -1712 then error errText number errNum
+                set out to out & pidText & fs & "E" & linefeed
+            end try
+        end repeat
+    end timeout
     return out
     """
 }
 
 /// Reads `libraryAliasBatchVerificationScript`'s lines: hex (uppercased) to
-/// name. A line without both fields is dropped, which can only leave a song
-/// unverified, never verify a wrong one.
-func parseLibraryAliasBatchVerification(_ raw: String) -> [String: String] {
-    var out: [String: String] = [:]
+/// what was found. A line that is not exactly a hex and a known code is
+/// dropped; an asked-for hex with no line is then `unreadable` (see
+/// `verifyLibraryAliasesBatch`), never absent and never present.
+func parseLibraryAliasBatchVerification(_ raw: String) -> [String: LibraryTrackCheck] {
+    var out: [String: LibraryTrackCheck] = [:]
     for line in raw.components(separatedBy: "\n") where !line.isEmpty {
-        let f = line.split(separator: asFieldSep, maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        guard f.count == 2, f[0].count == 16, f[0].allSatisfy(\.isHexDigit) else { continue }
-        out[f[0].uppercased()] = f[1]
+        let f = line.split(separator: asFieldSep, omittingEmptySubsequences: false).map(String.init)
+        guard f.count == 2, f[0].count == 16, f[0].allSatisfy(\.isHexDigit),
+              let check = LibraryTrackCheck(rawValue: f[1]) else { continue }
+        out[f[0].uppercased()] = check
     }
     return out
 }
@@ -69,14 +107,26 @@ func parseLibraryAliasBatchVerification(_ raw: String) -> [String: String] {
 /// Said when the batched check itself could not run.
 let libraryCheckUnreadable = "MusicTUI couldn't read your library to check the songs."
 
-/// The batched check over a script runner: hex to name for every hex that
-/// verified. Throws when the read itself failed (not "not found").
-func verifyLibraryAliasesBatch(_ hexes: [String], run: ScriptRunner) throws -> [String: String] {
+/// Said when the check ran but some tracks could not be read, or one
+/// identity was carried by more than one track.
+func libraryCheckPartlyUnreadable(_ count: Int) -> String {
+    "MusicTUI couldn't check \(count) song\(count == 1 ? "" : "s") in your library."
+}
+
+/// The batched check over a script runner, its Apple Events bounded by
+/// `timeout` seconds. Every asked-for hex gets an answer: one the reply left
+/// out is `unreadable`. Throws when the read itself failed.
+func verifyLibraryAliasesBatch(_ hexes: [String], timeout: Double = 30,
+                               run: ScriptRunner) throws -> [String: LibraryTrackCheck] {
     guard !hexes.isEmpty else { return [:] }
-    guard let raw = run(libraryAliasBatchVerificationScript(hexes)) else {
+    let seconds = Int(max(1, timeout.rounded(.up)))
+    guard let raw = run(libraryAliasBatchVerificationScript(hexes, timeout: seconds)) else {
         throw PendingLibraryAddsError(message: libraryCheckUnreadable)
     }
-    return parseLibraryAliasBatchVerification(raw)
+    let parsed = parseLibraryAliasBatchVerification(raw)
+    var out: [String: LibraryTrackCheck] = [:]
+    for hex in hexes { out[hex.uppercased()] = parsed[hex.uppercased()] ?? .unreadable }
+    return out
 }
 
 // MARK: - The wait
@@ -106,7 +156,7 @@ struct LibraryArrivalPolicy: Equatable {
     var perSong: Double = 0.5
     var cap: Double = 120
     var interval: Double = 1
-    var lookupBatch = 50
+    var lookupBatch = companionIDsPerBatch
     var verifyBatch = 100
     var maxConsecutiveErrors = 3
 
@@ -126,46 +176,57 @@ enum LibraryArrivalResult: Equatable {
     case partial(found: [String: String], waiting: [String])
     /// `maxConsecutiveErrors` polls in a row failed; the last error's text.
     case failed(String)
+    /// `shouldStop` said the play was superseded or cancelled.
+    case stopped
 }
 
-/// The two reads the wait makes, and where it says how it is going.
+/// The two reads the wait makes, where it says how it is going, and when to
+/// stop early.
 struct LibraryArrivalSeams {
     /// Companion's `slice.libraryLookup` for a batch: id to alias, nil when
     /// not (yet) in the library.
     var lookup: ([String]) throws -> [String: String?]
-    /// The batched local check: hex to name for each hex that verified.
-    var verify: ([String]) throws -> [String: String]
+    /// The batched local check, its Apple Events bounded by the seconds
+    /// given (the time left before the deadline).
+    var verify: (_ hexes: [String], _ timeout: Double) throws -> [String: LibraryTrackCheck]
     var clock: LibraryArrivalClock
     var progress: (String) -> Void = { _ in }
+    /// True once the play this wait serves was superseded or cancelled: the
+    /// wait returns `.stopped` at its next look, and no further add is sent.
+    var shouldStop: () -> Bool = { false }
 }
 
-/// Polls until every id in `ids` (distinct, the songs the play needs) is
-/// verified, the deadline passes, or the reads keep failing.
+/// Polls until every id in `ids` (the songs the play needs; repeats are
+/// looked at once) is verified, the deadline passes, the reads keep failing,
+/// or `shouldStop`.
 ///
-/// `aliases`: aliases already known (membership, the record); they are
-/// verified first, without a lookup. `verified`: ids already verified.
+/// `hints`: a persistent ID (hex) per id from membership or the record. It is
+/// a hint only: it counts once the check finds exactly one track with it, and
+/// a hint the check finds on no track is dropped so Companion is asked again.
 /// `record`: called after every poll with what changed, so the write-ahead
 /// record keeps up; a record that cannot be written counts as a failed poll.
-func waitForLibraryArrival(ids: [String], aliases known: [String: String], verified alreadyVerified: [String: String],
+func waitForLibraryArrival(ids: [String], hints: [String: String],
                            seams: LibraryArrivalSeams, policy: LibraryArrivalPolicy = LibraryArrivalPolicy(),
                            record: ([String: PendingLibraryAddSong]) throws -> Void = { _ in }) throws
     -> LibraryArrivalResult {
     let wanted = orderedDistinct(ids)
-    var aliases = known
-    var verified = alreadyVerified.filter { wanted.contains($0.key) }
+    var hexByID = hints.filter { wanted.contains($0.key) }
+    var verified: [String: String] = [:]
     let deadline = seams.clock.now() + policy.deadline(songs: wanted.count)
     var consecutiveErrors = 0
     while true {
+        if seams.shouldStop() { return .stopped }
         var changed: [String: PendingLibraryAddSong] = [:]
         var failure: String?
 
-        // 1. Companion: an alias for every song that has none, in batches.
-        let needAlias = wanted.filter { verified[$0] == nil && aliases[$0] == nil }
+        // 1. Companion: an alias for every song with no persistent ID to check.
+        let needAlias = wanted.filter { verified[$0] == nil && hexByID[$0] == nil }
         for chunk in needAlias.chunked(policy.lookupBatch) {
             do {
                 for (id, alias) in try seams.lookup(chunk) {
-                    guard let alias = alias ?? nil, aliases[id] == nil else { continue }
-                    aliases[id] = alias
+                    guard let alias = alias ?? nil, let hex = persistentIDHex(fromAlias: alias),
+                          hexByID[id] == nil else { continue }
+                    hexByID[id] = hex
                     changed[id, default: PendingLibraryAddSong()].companionAlias = alias
                 }
             } catch {
@@ -174,20 +235,32 @@ func waitForLibraryArrival(ids: [String], aliases known: [String: String], verif
             }
         }
 
-        // 2. AppleScript: every alias not yet verified, in batches.
+        // 2. AppleScript: every persistent ID not yet verified, in batches,
+        //    each bounded by the time left.
         if failure == nil {
             var hexToID: [String: [String]] = [:]
             for id in wanted where verified[id] == nil {
-                guard let alias = aliases[id], let hex = persistentIDHex(fromAlias: alias) else { continue }
+                guard let hex = hexByID[id] else { continue }
                 hexToID[hex, default: []].append(id)
             }
+            var unreadable = 0
             for chunk in Array(hexToID.keys).sorted().chunked(policy.verifyBatch) {
                 do {
-                    let names = try seams.verify(chunk)
-                    for hex in chunk where names[hex] != nil {
-                        for id in hexToID[hex] ?? [] {
-                            verified[id] = hex
-                            changed[id, default: PendingLibraryAddSong()].verifiedHex = hex
+                    let left = max(1, deadline - seams.clock.now())
+                    let checks = try seams.verify(chunk, left)
+                    for hex in chunk {
+                        switch checks[hex] ?? .unreadable {
+                        case .present:
+                            for id in hexToID[hex] ?? [] {
+                                verified[id] = hex
+                                changed[id, default: PendingLibraryAddSong()].verifiedHex = hex
+                            }
+                        case .absent:
+                            // Not (or no longer) a library track: ask Companion
+                            // again rather than trust the old identity.
+                            for id in hexToID[hex] ?? [] { hexByID[id] = nil }
+                        case .ambiguous, .unreadable:
+                            unreadable += hexToID[hex]?.count ?? 0
                         }
                     }
                 } catch {
@@ -195,6 +268,7 @@ func waitForLibraryArrival(ids: [String], aliases known: [String: String], verif
                     break
                 }
             }
+            if failure == nil, unreadable > 0 { failure = libraryCheckPartlyUnreadable(unreadable) }
         }
 
         if !changed.isEmpty {
@@ -233,7 +307,7 @@ extension Array {
 // MARK: - The add, written ahead
 
 /// What a consented add-and-verify works from: the decision the caller made
-/// with `LibraryMembership` and the record, inside the boundary.
+/// with `LibraryMembership` and the record.
 struct LibraryAddPlan: Equatable {
     let title: String
     /// The play's catalogue ids, container order, duplicates kept.
@@ -256,6 +330,13 @@ struct LibraryAddPlan: Equatable {
         let wanted = Set(owned.keys).union(toAdd).union(waiting)
         return orderedDistinct(orderedIDs).filter(wanted.contains)
     }
+
+    /// How many places of the container the play fills: a song the
+    /// container holds twice counts twice (review I5).
+    var playableOccurrences: Int {
+        let wanted = Set(playable)
+        return orderedIDs.filter(wanted.contains).count
+    }
 }
 
 /// What the add-and-verify came to.
@@ -267,6 +348,10 @@ enum LibraryAddVerifyOutcome: Equatable {
     case partial(found: [String: String], waiting: [String])
     /// Nothing was added, or the wait stopped on errors; the sentence says.
     case refused(String)
+    /// The play was superseded or cancelled (review I1): no further batch was
+    /// sent and nothing plays. `sent` songs had been sent before it stopped;
+    /// they stay on their way, in the record.
+    case stopped(sent: Int, of: Int)
 }
 
 /// Stops the transaction right after `phase`'s durable write: a test's
@@ -278,111 +363,127 @@ struct LibraryAddVerifySeams {
     var arrival: LibraryArrivalSeams
     var policy = LibraryArrivalPolicy()
     var newTxnID: () -> String = { UUID().uuidString }
+    /// Ids per `slice.libraryAdd` (at most `companionMaxIDsPerCall`).
+    var addBatch = companionIDsPerBatch
     /// Called after each phase's durable write; throws to stop there (tests).
     var checkpoint: (PendingLibraryAddPhase) throws -> Void = { _ in }
 }
 
-/// Adds `plan.toAdd` (with `consent`), writing ahead, then waits for every
-/// playable song. `toAdd` empty: a read-only reconcile, no consent needed.
+/// Said when an add stopped part-way on a confirmed failure: some batches
+/// were sent, a later one was refused.
+func libraryAddPartlyFailedLine(_ title: String, sent: Int, of total: Int, why: String) -> String {
+    "\(companionName) stopped adding '\(title)' after \(sent) of \(total) songs, so nothing was played. \(why) "
+        + "The songs it took stay in your library."
+}
+
+/// Said when a play was superseded after some of its songs were sent.
+func libraryAddStoppedLine(_ title: String, sent: Int, of total: Int) -> String {
+    "Stopped adding '\(title)' after \(sent) of \(total) songs because something changed, so nothing played. "
+        + "The songs already sent stay in your library."
+}
+
+/// Adds `plan.toAdd` (with `consent`), in batches, writing ahead, then waits
+/// for every playable song. `toAdd` empty: a read-only reconcile, no consent
+/// needed.
 ///
-/// Never re-adds an id any pending transaction submitted: the caller already
-/// excluded them, and this re-checks against the record before writing.
+/// Never re-adds an id any pending transaction submitted: every batch is
+/// filtered against the record inside the same locked write that marks it
+/// `sending` (`PendingLibraryAddsStore.beginBatch`).
 func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, library: SpanDACLibraryAdding,
                          store: PendingLibraryAddsStore, seams: LibraryAddVerifySeams) throws -> LibraryAddVerifyOutcome {
     let txn = seams.newTxnID()
-    var toAdd = plan.toAdd
+    let toAdd = orderedDistinct(plan.toAdd)
+    var recorded = false
+    var sent = 0
     if !toAdd.isEmpty {
-        guard consent != nil else {
+        guard let consent else {
             return .refused(libraryConsentRequiredLine(.addSongs(title: plan.title, ids: toAdd)))
         }
-        // The record decides: an id an earlier transaction may have sent is
-        // never sent again, whatever the caller thought.
-        let submitted: Set<String>
-        do { submitted = try store.unverifiedSubmittedIDs() } catch { return .refused(error.localizedDescription) }
-        toAdd = toAdd.filter { !submitted.contains($0) }
-    }
-    if !toAdd.isEmpty, let consent {
-        guard consent.permits(.addSongs(toAdd)) else {
-            return .refused(LibraryAddConsentError.wrongIDs.localizedDescription)
+        // The consent's own reason, before anything is written (review I3).
+        if let refusal = consent.batchRefusal(.addSongs(toAdd, storefront: plan.storefront)) {
+            if case .superseded = refusal { return .stopped(sent: 0, of: toAdd.count) }
+            return .refused(refusal.localizedDescription)
         }
-
-        // 1. The transaction, before anything is sent.
         let entry = PendingLibraryAdd(
             txn: txn, title: plan.title, storefront: plan.storefront, account: plan.account,
             destination: LibraryWriteDestination.library.description, orderedIDs: plan.orderedIDs,
             preexisting: orderedDistinct(plan.orderedIDs).filter { plan.owned[$0] != nil },
             authorized: toAdd, batches: [],
             songs: plan.owned.mapValues { PendingLibraryAddSong(companionAlias: $0, verifiedHex: nil) })
-        do { try store.update { $0.append(entry) } } catch { return .refused(error.localizedDescription) }
-        try seams.checkpoint(.recorded)
 
-        do {
-            // 2. The batch, as sending, before it leaves.
-            let batch = toAdd
-            do {
-                try store.update { adds in
-                    guard let i = adds.firstIndex(where: { $0.txn == txn }) else { return }
-                    adds[i].batches.append(PendingLibraryAddBatch(ids: batch, outcome: .sending))
-                }
-            } catch {
-                try? store.update { $0.removeAll { $0.txn == txn } }
-                return .refused(error.localizedDescription)
+        for chunk in toAdd.chunked(min(seams.addBatch, companionMaxIDsPerCall)) {
+            // Superseded or cancelled: no further add (review I1).
+            if seams.arrival.shouldStop() { return .stopped(sent: sent, of: toAdd.count) }
+            if let refusal = consent.batchRefusal(.addSongs(chunk, storefront: plan.storefront)) {
+                if case .superseded = refusal { return .stopped(sent: sent, of: toAdd.count) }
+                let why = refusal.localizedDescription
+                return .refused(sent == 0 ? why : libraryAddPartlyFailedLine(plan.title, sent: sent,
+                                                                             of: toAdd.count, why: why))
             }
+
+            // 1. Check, record and mark sending, in one locked write.
+            let batch: [String]
+            do {
+                batch = try store.beginBatch(txn: txn, ids: chunk, recording: recorded ? nil : entry)
+            } catch {
+                let why = error.localizedDescription
+                return .refused(sent == 0 ? why : libraryAddPartlyFailedLine(plan.title, sent: sent,
+                                                                             of: toAdd.count, why: why))
+            }
+            guard !batch.isEmpty else { continue }   // all already on their way
+            recorded = true
             try seams.checkpoint(.batchSending)
 
-            // 3. The add, then its outcome.
+            // 2. The add, then its outcome.
             var outcome: PendingLibraryAddBatch.Outcome = .sent
-            var confirmedFailure: String?
+            // A confirmed failure: the whole sentence (nothing sent yet), and
+            // the bare reason (for the part-way sentence).
+            var confirmedFailure: (sentence: String, reason: String)?
+            var superseded = false
             do {
-                try library.add(catalogueIDs: batch, consent: consent)
+                try library.addBatch(catalogueIDs: batch, consent: consent, storefront: plan.storefront)
             } catch let refusal as LibraryAddConsentError {
-                confirmedFailure = refusal.localizedDescription
+                if case .superseded = refusal { superseded = true }
+                confirmedFailure = (refusal.localizedDescription, refusal.localizedDescription)
             } catch SpanDACLibraryOpError.outcomeUnknown {
                 outcome = .unknown
             } catch SpanDACLibraryOpError.notOffered {
-                confirmedFailure = updateSpanDACToPlayOnMusicTUI
+                confirmedFailure = (updateSpanDACToPlayOnMusicTUI, updateSpanDACToPlayOnMusicTUI)
             } catch {
-                confirmedFailure = "\(companionName) couldn't add '\(plan.title)' to your library, so nothing was "
-                    + "played. " + error.localizedDescription
+                confirmedFailure = ("\(companionName) couldn't add '\(plan.title)' to your library, so nothing was "
+                    + "played. " + error.localizedDescription, error.localizedDescription)
             }
             if let confirmedFailure {
-                // Nothing was added: the batch, and the transaction, go.
-                try? store.update { $0.removeAll { $0.txn == txn } }
-                return .refused(confirmedFailure)
+                // Nothing of this batch was added: it goes (and the
+                // transaction, when it was the only one).
+                try? store.dropBatch(txn: txn, ids: batch)
+                if superseded { return .stopped(sent: sent, of: toAdd.count) }
+                return .refused(sent == 0 ? confirmedFailure.sentence
+                    : libraryAddPartlyFailedLine(plan.title, sent: sent, of: toAdd.count, why: confirmedFailure.reason))
             }
-            try? store.update { adds in
-                guard let i = adds.firstIndex(where: { $0.txn == txn }),
-                      let b = adds[i].batches.lastIndex(where: { $0.ids == batch }) else { return }
-                adds[i].batches[b].outcome = outcome
-            }
+            sent += batch.count
+            // A record that cannot take the outcome still says `sending`:
+            // the ids stay submitted, which is the safe side.
+            try? store.finishBatch(txn: txn, ids: batch, outcome: outcome)
             try seams.checkpoint(.batchSent)
         }
     }
 
-    // 4. The wait, recording what it learns.
+    // 3. The wait, recording what it learns. Every identity is a hint to
+    //    check again, never proof (review I3).
     let playable = plan.playable
     let known: [String: PendingLibraryAddSong]
     do { known = try store.knownSongs(playable) } catch { return .refused(error.localizedDescription) }
-    var aliases = plan.owned
-    var verified: [String: String] = [:]
-    for (id, song) in known {
-        if aliases[id] == nil, let alias = song.companionAlias { aliases[id] = alias }
-        if let hex = song.verifiedHex { verified[id] = hex }
+    var hints: [String: String] = [:]
+    for (id, alias) in plan.owned { hints[id] = persistentIDHex(fromAlias: alias) }
+    for (id, song) in known where hints[id] == nil {
+        hints[id] = song.verifiedHex ?? song.companionAlias.flatMap { persistentIDHex(fromAlias: $0) }
     }
     var reachedVerifying = false
     let result = try waitForLibraryArrival(
-        ids: playable, aliases: aliases, verified: verified, seams: seams.arrival, policy: seams.policy,
+        ids: playable, hints: hints, seams: seams.arrival, policy: seams.policy,
         record: { changed in
-            try store.update { adds in
-                for i in adds.indices {
-                    for (id, song) in changed where adds[i].submittedIDs.contains(id) || adds[i].songs[id] != nil {
-                        var merged = adds[i].songs[id] ?? PendingLibraryAddSong()
-                        merged.companionAlias = song.companionAlias ?? merged.companionAlias
-                        merged.verifiedHex = song.verifiedHex ?? merged.verifiedHex
-                        adds[i].songs[id] = merged
-                    }
-                }
-            }
+            try store.recordSongs(changed)
             if !reachedVerifying {
                 reachedVerifying = true
                 try seams.checkpoint(.verifying)
@@ -391,13 +492,15 @@ func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, li
 
     switch result {
     case .complete(let hexes):
-        // 5. Every song of every transaction that is now verified is done.
-        try? store.update { adds in adds.removeAll { $0.unverifiedSubmittedIDs.isEmpty } }
+        // 4. This transaction, and any other whose songs are all verified.
+        try? store.complete(txn: recorded ? txn : nil)
         try seams.checkpoint(.complete)
         return .complete(hexes)
     case .partial(let found, let waiting):
         return .partial(found: found, waiting: waiting)
     case .failed(let text):
         return .refused("Stopped waiting for '\(plan.title)': \(text)")
+    case .stopped:
+        return .stopped(sent: sent, of: toAdd.count)
     }
 }
