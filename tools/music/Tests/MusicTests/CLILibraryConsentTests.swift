@@ -49,13 +49,18 @@ final class CLILibraryConsentTests: XCTestCase {
         XCTAssertTrue(consent.permits(.addSongs([song.id], storefront: "us")))
         XCTAssertFalse(consent.permits(.addSongs(["other"], storefront: "us")))
 
-        // Unknown membership: refused without the flag (never treated as owned),
-        // added only with it.
-        guard case .refuseNeedsConsent(let unknown) = cliCatalogPlayDecision(
-            song: song, surface: .cliPlayIndex, membership: summary(.cantCheck("x")), policy: .none, storefront: nil)
-        else { return XCTFail("unknown must refuse") }
-        XCTAssertEqual(unknown.addCount, 0)
-        XCTAssertEqual(unknown.cantCheck, 1)
+        // Unknown membership: refused without the flag (never treated as owned)
+        // AND with it (review B2): a play adds only a song confirmed absent.
+        for status in [LibraryMembershipStatus.cantCheck("x"), .ownedUnresolved, .ambiguous] {
+            for policy in [CLILibraryAddPolicy.none, CLILibraryAddPolicy(addToLibrary: true)] {
+                guard case .refuseNeedsConsent(let unknown) = cliCatalogPlayDecision(
+                    song: song, surface: .cliPlayIndex, membership: summary(status), policy: policy, storefront: nil)
+                else { return XCTFail("\(status) with \(policy) must refuse") }
+                XCTAssertEqual(unknown.addCount, 0)
+                XCTAssertEqual(unknown.cantCheck, 1)
+                XCTAssertEqual(cliLibraryConsentRetry(unknown), "music add --id \(song.id)")
+            }
+        }
 
         XCTAssertEqual(cliCatalogPlayDecision(song: song, surface: .cliPlayIndex, membership: summary(.absent),
                                               policy: CLILibraryAddPolicy(listenOnMac: true), storefront: nil),
@@ -76,6 +81,55 @@ final class CLILibraryConsentTests: XCTestCase {
         XCTAssertEqual(json["flag"] as? String, "--add-to-library")
     }
 
+    /// Review I6: a one-song refusal names the song's own id and a retry bound
+    /// to it (its song link), so a result cache that changed before the retry
+    /// cannot make `--add-to-library` add a different song.
+    func testAOneSongRefusalBindsItsRetryToThatExactSong() throws {
+        let request = LibraryAddConsentRequest.addSongs(title: "Ratio (Edit)", ids: [song.id], addCount: 1,
+                                                        storefront: "ie")
+        let link = "https://music.apple.com/ie/song/\(song.id)"
+        XCTAssertEqual(cliSongLink(catalogueID: song.id, storefront: "ie"), link)
+        XCTAssertEqual(appleMusicSongID(from: link), song.id, "music play reads the link back to the same id")
+        XCTAssertEqual(appleMusicSongID(from: cliSongLink(catalogueID: song.id, storefront: nil)), song.id)
+        XCTAssertEqual(cliSongLink(catalogueID: "1", storefront: "x/y"), "https://music.apple.com/us/song/1",
+                       "a storefront that is not two letters is not put in the link")
+        XCTAssertEqual(cliLibraryConsentRefusal(request), """
+            'Ratio (Edit)' isn't in your library. Playing it would add 1 song to your library (0 already there).
+            Nothing was added and nothing played.
+            To add it to your library and play it, run: music play "\(link)" --add-to-library
+            """)
+        let json = cliLibraryConsentRefusalJSON(request)
+        XCTAssertEqual(json["catalogueID"] as? String, song.id)
+        XCTAssertEqual(json["songLink"] as? String, link)
+        XCTAssertEqual(json["retry"] as? String, "music play \"\(link)\" --add-to-library")
+        XCTAssertEqual(json["membershipConfirmed"] as? Bool, true)
+
+        // The retry parses as a play of exactly that song with the flag.
+        let retry = try Play.parse([link, "--add-to-library"])
+        XCTAssertEqual(retry.args, [link])
+        XCTAssertTrue(retry.addToLibrary)
+    }
+
+    /// Review B2: a song whose membership could not be proven is never added
+    /// by a play; the refusal says so and names the explicit `music add`.
+    func testAnUncheckableRefusalNamesMusicAddNotTheFlag() {
+        let request = LibraryAddConsentRequest.addSongs(title: "Ratio (Edit)", ids: [song.id], addCount: 0,
+                                                        cantCheck: 1, storefront: "us")
+        let link = "https://music.apple.com/us/song/\(song.id)"
+        let text = cliLibraryConsentRefusal(request)
+        XCTAssertEqual(text, """
+            MusicTUI couldn't check whether 'Ratio (Edit)' is in your library, so it won't add it to play it.
+            Nothing was added and nothing played.
+            To add it to your library yourself, run: music add --id \(song.id)
+            Then play it with: music play "\(link)"
+            """)
+        XCTAssertFalse(text.contains("--add-to-library"), text)
+        let json = cliLibraryConsentRefusalJSON(request)
+        XCTAssertTrue(json["flag"] is NSNull, "the flag cannot help")
+        XCTAssertEqual(json["membershipConfirmed"] as? Bool, false)
+        XCTAssertEqual(json["retry"] as? String, "music add --id \(song.id)")
+    }
+
     // MARK: The web-API path, counted by the tripwire
 
     func testWithoutTheFlagANonLibrarySongExitsSevenAndNothingRuns() {
@@ -92,6 +146,26 @@ final class CLILibraryConsentTests: XCTestCase {
         }
         XCTAssertEqual((thrown as? ExitCode)?.rawValue, 7)
         XCTAssertEqual(calls, [], "nothing reached AppleScript or the network")
+    }
+
+    /// Review B2 on the web-API path: --add-to-library on a song whose
+    /// membership could not be read refuses (exit 7) and nothing runs.
+    func testWithTheFlagAnUncheckableSongExitsSevenAndNothingRuns() {
+        let api = RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us")
+        for status in [LibraryMembershipStatus.cantCheck("offline"), .ownedUnresolved, .ambiguous] {
+            var thrown: Error?
+            let (_, calls) = withTripwire { () -> Void in
+                let captured = captureStdout {
+                    _ = try playCatalogSongGated(api: api, backend: AppleScriptBackend(), song: self.song,
+                                                 surface: .cliPlayIndex, policy: CLILibraryAddPolicy(addToLibrary: true),
+                                                 membership: FixedMembership(status: status))
+                }
+                thrown = captured.error
+                XCTAssertTrue(captured.output.contains("music add --id \(self.song.id)"), captured.output)
+            }
+            XCTAssertEqual((thrown as? ExitCode)?.rawValue, 7, "\(status)")
+            XCTAssertEqual(calls, [], "\(status): something reached AppleScript or the network")
+        }
     }
 
     func testAnOwnedSongPlaysWithNoAdd() {
@@ -129,7 +203,8 @@ final class CLILibraryConsentTests: XCTestCase {
 
     // MARK: The Companion path (`music play N` of a SpanDAC catalogue row)
 
-    private func spandacPlay(policy: CLILibraryAddPolicy, owned: Bool) throws
+    private func spandacPlay(policy: CLILibraryAddPolicy, owned: Bool,
+                             membership status: LibraryMembershipStatus? = nil) throws
         -> (error: Error?, out: [String], adds: Int, seeded: Int) {
         let lib = FakeAppleLibrary()
         lib.catalogue["1440857999"] = ("Teardrop", "Massive Attack", "Mezzanine")
@@ -139,7 +214,7 @@ final class CLILibraryConsentTests: XCTestCase {
         var env = h.env
         env.cataloguePlay = SpanDACCLICataloguePlay(seams: lib.seams, showPlaying: { _ in },
                                                     library: { _ in mac.client },
-                                                    membership: { _ in FixedMembership(status: owned ? .owned(alias: nil) : .absent) })
+                                                    membership: { _ in FixedMembership(status: status ?? (owned ? .owned(alias: nil) : .absent)) })
         try h.env.cache.writeSongs([SongResult(index: 1, title: "Teardrop", artist: "Massive Attack", album: "",
                                                catalogId: "", origin: .bridgeCatalog, bridgeID: "1440857999")])
         var thrown: Error?
@@ -166,6 +241,19 @@ final class CLILibraryConsentTests: XCTestCase {
         XCTAssertNil(r.error)
         XCTAssertEqual(r.adds, 1)
         XCTAssertEqual(r.seeded, 1)
+    }
+
+    /// Review B2 on the Companion path: with --add-to-library, membership is
+    /// read FIRST, and a song Companion could not confirm absent is refused
+    /// (exit 7, naming `music add --id`) with nothing added and nothing played.
+    func testCompanionPlayNWithTheFlagButUncheckableMembershipAddsNothing() throws {
+        for status in [LibraryMembershipStatus.cantCheck("old Companion"), .ownedUnresolved, .ambiguous] {
+            let r = try spandacPlay(policy: CLILibraryAddPolicy(addToLibrary: true), owned: false, membership: status)
+            XCTAssertEqual((r.error as? ExitCode)?.rawValue, 7, "\(status)")
+            XCTAssertEqual(r.adds, 0, "\(status): added a song whose membership was not proven")
+            XCTAssertEqual(r.seeded, 0, "\(status): played")
+            XCTAssertTrue(r.out.last?.contains("music add --id 1440857999") == true, "\(r.out)")
+        }
     }
 
     func testCompanionPlayNOfAnOwnedSongPlaysWithNoAddAndNoFlag() throws {

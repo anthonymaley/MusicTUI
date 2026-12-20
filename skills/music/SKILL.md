@@ -24,7 +24,14 @@ Never add songs, albums or playlists to the user's library unless the user expli
 - Never run `music add`, or `music playlist add` / `create` / `create-from` / `mix` with catalogue songs, as a workaround for playing something. Those commands add the songs to the library.
 - A request to play or listen is not a request to add.
 
-**When a play is refused for this reason** (exit code **7**; the message ends "run the same command with --add-to-library"), nothing was added and nothing played. Ask the user, in one question, whether to add it, naming the count from the message: "'Kid A' isn't in your library. Add its 1 song to your library and play it, or cancel?" Only on their yes, rerun the same command with `--add-to-library`. On no, stop. (`--listen-on-mac` is reserved: listening on this Mac without adding arrives with Companion's next update, and the flag is refused until then.)
+**When a play is refused for this reason** (exit code **7**), nothing was added and nothing played. There are two forms; both name the exact command to retry (with `--json`: the `retry` field, and the song's `catalogueID`).
+
+- **"... isn't in your library. Playing it would add N songs ... run: music play "https://music.apple.com/.../song/<id>" --add-to-library"**: the song is confirmed not in the library. Ask the user, in one question, whether to add it, naming the count from the message: "'Kid A' isn't in your library. Add its 1 song to your library and play it, or cancel?" Only on their yes, run **exactly the command the message names** (the song link with `--add-to-library`), never `music play N --add-to-library` again: the last search's results may have changed, and the link is bound to the one song they agreed to. On no, stop.
+- **"MusicTUI couldn't check whether ... is in your library, so it won't add it to play it. ... run: music add --id <id>"**: membership couldn't be proven either way. `--add-to-library` cannot help here and is refused for it too. Tell the user, and only if they ask to add it, run the `music add --id <id>` it names, then the `music play "<link>"` it names.
+
+(`--listen-on-mac` is reserved: listening on this Mac without adding arrives with Companion's next update, and the flag is refused until then.)
+
+**Making a playlist from catalogue songs** (`music playlist create` with catalogue results, `create-from`, `mix`) is an explicit add: those songs are added to the library too, and the output says so ("... (songs also added to your library)"). Run it only when the user asked for that playlist, and pass that note on to them.
 
 ## Fast path: play requests
 
@@ -165,7 +172,7 @@ music play                                    # resume (shows now playing + spea
 music play "Working Vibes"                    # play a playlist by name
 music play "Working Vibes" shuffle            # play with shuffle
 music play 3                                  # play result #3 from last search (in the library; else exit 7, see the standing rule)
-music play 3 --add-to-library                 # ONLY after the user said yes: add it to the library, then play
+music play "https://music.apple.com/us/song/1581424482" --add-to-library  # ONLY after the user said yes, exactly as the exit-7 message names it
 music play "Working Vibes" kitchen 20         # play on Kitchen speaker (only) at vol 20
 music play "Working Vibes" kitchen 20 shuffle # routed + shuffled
 music play kid a in the kitchen and living room at 60  # multi-room: filler words OK, group volume
@@ -450,7 +457,8 @@ Always use `--json` when you need to parse the output programmatically.
 
 ## Error Handling
 
-- **Exit code 7, "... isn't in your library. Playing it would add N songs to your library (M already there). ... run the same command with --add-to-library."**: Nothing was added and nothing played. Ask the user whether to add the N songs and play, or cancel (standing rule at the top). Rerun with `--add-to-library` only on their yes. "MusicTUI couldn't check whether ... is in your library" is the same refusal when membership couldn't be read.
+- **Exit code 7, "... isn't in your library. Playing it would add N songs to your library (M already there). ... run: music play "<song link>" --add-to-library"**: Nothing was added and nothing played. Ask the user whether to add the N songs and play, or cancel (standing rule at the top). On their yes, run exactly the command it names (the song link, not `play N` again).
+- **Exit code 7, "MusicTUI couldn't check whether ... is in your library, so it won't add it to play it."**: membership couldn't be read, so no play will add it, `--add-to-library` included. Only if the user asks to add it: the `music add --id <id>` it names, then `music play "<song link>"`.
 - **"Listening on this Mac without adding arrives with Companion's next update."**: `--listen-on-mac` is reserved; drop it.
 - **"Config not found"**: Run `music auth setup`
 - **"User token required"**: Run `music auth`

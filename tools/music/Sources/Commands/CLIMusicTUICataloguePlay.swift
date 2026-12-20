@@ -60,7 +60,8 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
     /// command's own data client socket. A test hands in a fake.
     var library: ((CLIBridgeEnv) -> SpanDACLibraryAdding)? = nil
     /// Membership (R1's counts). Nil in production: Companion's relations
-    /// read over the command's data client. A test hands in a fake.
+    /// read over the library ops' own transport (the command's data client).
+    /// A test hands in a fake.
     var membership: ((CLIBridgeEnv) -> LibraryMembership)? = nil
 
     func play(_ request: CLIMusicTUICataloguePlayRequest, env: CLIBridgeEnv) throws {
@@ -69,14 +70,40 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
         let player = SpanDACCataloguePlayer(seams: seams)
         let ops = library?(env)
             ?? env.routing.dataClient().libraryWrites()
-        // R1. With --add-to-library the consent is minted for exactly this
-        // song and the shipped add-then-play runs (a song already owned plays
-        // by its identity and the consent goes unused). Without it, the play
-        // goes ahead only for a song the player proves owned; anything else
-        // refuses with exit 7, counted by the planner from membership.
-        let consent: LibraryAddConsent? = request.policy.addToLibrary
-            ? .fromAddToLibraryFlag(.addSongs(title: request.title ?? unnamedSongTitle, ids: [request.catalogueID]))
-            : nil
+        let catalogSong = CatalogSong(id: request.catalogueID, title: request.title ?? unnamedSongTitle,
+                                      artist: request.artist ?? "", album: request.album ?? "")
+        let surface: PlaybackSurface = request.resultNumber == nil ? .cliSongLink : .cliPlayIndex
+        // Membership over the SAME transport the writes use, so the read and
+        // the add ask the same Companion (as `discoverLibraryMembership(ops:)`).
+        func readMembership() -> LibraryMembershipSummary {
+            let source = membership?(env)
+                ?? (ops as? SpanDACLibraryAdd).map {
+                    CompanionLibraryMembership(relations: SpanDACLibraryRelations(path: $0.path, transport: $0.transport))
+                }
+                ?? env.routing.dataClient().libraryMembership()
+            return LibraryMembershipSummary(ids: [request.catalogueID], membership: source)
+        }
+        // R1. Without --add-to-library the play goes ahead only for a song the
+        // player proves owned; anything else refuses with exit 7, counted by
+        // the planner from membership. With it (review B2), membership is read
+        // FIRST: the consent is minted only for a song Companion CONFIRMS
+        // absent, bound to that one song; one it could not check refuses
+        // anyway and names `music add --id`. A song already owned plays by its
+        // identity and the consent goes unused.
+        var consent: LibraryAddConsent?
+        if request.policy.addToLibrary {
+            switch cliCatalogPlayDecision(song: catalogSong, surface: surface, membership: readMembership(),
+                                          policy: request.policy, storefront: nil) {
+            case .addThenPlay(let minted):
+                consent = minted
+            case .playOwned:
+                consent = nil
+            case .refuseNeedsConsent(let consentRequest):
+                try refuseForLibraryConsent(consentRequest, json: request.json, out: env.out)
+            case .refuse(let why):
+                throw ActionError(message: why)
+            }
+        }
         switch player.play(song, library: ops, consent: consent) {
         case .playing(_, let note):
             // The note is the shipped one; `--json` keeps stdout a document.
@@ -87,16 +114,10 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
         case .outcomeUnknown(let title):
             throw ActionError(message: cliSpanDACAddOutcomeUnknown(title))
         case .needsConsent:
-            // Not proven owned, and no --add-to-library: nothing was added.
-            // The planner, over membership (Companion's relations, never a
-            // title match), says how to refuse and with what counts.
-            let source = membership?(env) ?? env.routing.dataClient().libraryMembership()
-            let catalogSong = CatalogSong(id: request.catalogueID, title: request.title ?? unnamedSongTitle,
-                                          artist: request.artist ?? "", album: request.album ?? "")
-            switch cliCatalogPlayDecision(song: catalogSong,
-                                          surface: request.resultNumber == nil ? .cliSongLink : .cliPlayIndex,
-                                          membership: LibraryMembershipSummary(ids: [request.catalogueID],
-                                                                               membership: source),
+            // Not proven owned, and no usable consent: nothing was added. The
+            // planner, over membership (Companion's relations, never a title
+            // match), says how to refuse and with what counts.
+            switch cliCatalogPlayDecision(song: catalogSong, surface: surface, membership: readMembership(),
                                           policy: .none, storefront: nil) {
             case .refuseNeedsConsent(let consentRequest):
                 try refuseForLibraryConsent(consentRequest, json: request.json, out: env.out)

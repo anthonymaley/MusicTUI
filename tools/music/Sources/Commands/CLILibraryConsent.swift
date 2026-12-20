@@ -5,10 +5,16 @@
 // that was not in the library and then play it. Now they consult the
 // `PlaybackPlanner`:
 //   - in the library: plays as before, with no add;
-//   - not (or not provably) in the library: refuses with exit code 7 and names
-//     `--add-to-library`, saying how many songs it would add and how many are
-//     already there;
-//   - `--add-to-library`: mints the consent and runs today's add-then-play;
+//   - CONFIRMED absent: refuses with exit code 7, saying how many songs it
+//     would add and how many are already there, and names the retry bound to
+//     that exact song: `music play "<song link>" --add-to-library` (review I6:
+//     a retry of `play N` could otherwise read a result cache that changed);
+//   - not provably either (can't be checked, owned but unresolved, ambiguous):
+//     refuses with exit code 7 WITH OR WITHOUT `--add-to-library`, and names
+//     the explicit `music add --id <id>` instead (review B2): a play never
+//     adds a song whose membership it could not prove;
+//   - `--add-to-library` on a confirmed-absent song: mints the consent, bound
+//     to that one song, and runs today's add-then-play;
 //   - `--listen-on-mac`: accepted, refused until Phase 2.
 import ArgumentParser
 import Foundation
@@ -45,31 +51,86 @@ func quotedSongTitle(_ title: String) -> String {
     title == unnamedSongTitle ? title : "'\(title)'"
 }
 
+/// The Apple Music song link a refusal names for its retry, so the retry is
+/// bound to this exact catalogue id (review I6): `music play` parses it back
+/// to the id (`appleMusicSongID`), whatever the result cache holds by then.
+/// The storefront only fills the link's shape; the id is what is read.
+func cliSongLink(catalogueID: String, storefront: String?) -> String {
+    let sf = storefront.flatMap { $0.count == 2 && $0.allSatisfy { $0.isASCII && $0.isLetter } ? $0.lowercased() : nil }
+    return "https://music.apple.com/\(sf ?? "us")/song/\(catalogueID)"
+}
+
+/// The one song a CLI play request names (the CLI plays one song at a time).
+private func requestedSongID(_ request: LibraryAddConsentRequest) -> String? {
+    orderedDistinct(request.ids).count == 1 ? request.ids.first : nil
+}
+
+/// Whether the request's song is CONFIRMED absent (the only case
+/// `--add-to-library` may add).
+func cliRequestIsConfirmedAbsent(_ request: LibraryAddConsentRequest) -> Bool { request.addCount > 0 }
+
+/// The exact retry a refusal names (pure): `music play "<link>" --add-to-library`
+/// for a confirmed-absent song; `music add --id <id>` for one whose membership
+/// could not be proven (a play never adds it). Nil when the request names no
+/// single song.
+func cliLibraryConsentRetry(_ request: LibraryAddConsentRequest) -> String? {
+    guard let id = requestedSongID(request) else { return nil }
+    return cliRequestIsConfirmedAbsent(request)
+        ? "music play \"\(cliSongLink(catalogueID: id, storefront: request.storefront))\" --add-to-library"
+        : "music add --id \(id)"
+}
+
 /// The refusal printed with exit code 7 (pure).
 func cliLibraryConsentRefusal(_ request: LibraryAddConsentRequest) -> String {
     let songs = request.addCount == 1 ? "1 song" : "\(request.addCount) songs"
+    let confirmed = cliRequestIsConfirmedAbsent(request)
     var lines: [String] = []
-    if request.addCount == 0 {
-        lines.append("MusicTUI couldn't check whether \(quotedSongTitle(request.title)) is in your library, "
-                     + "and playing it here could add it.")
-    } else {
+    if confirmed {
         lines.append("\(quotedSongTitle(request.title)) isn't in your library. Playing it would add \(songs) to your library "
                      + "(\(request.alreadyOwned) already there).")
+    } else {
+        lines.append("MusicTUI couldn't check whether \(quotedSongTitle(request.title)) is in your library, "
+                     + "so it won't add it to play it.")
     }
-    if request.cantCheck > 0 {
+    if request.cantCheck > 0, request.cantCheck != distinctCount(request.ids) || confirmed {
         let n = request.cantCheck == 1 ? "1 song" : "\(request.cantCheck) songs"
         lines.append("\(n) couldn't be checked.")
     }
     lines.append("Nothing was added and nothing played.")
-    lines.append("To add it to your library and play it, run the same command with --add-to-library.")
+    let id = requestedSongID(request)
+    switch (confirmed, cliLibraryConsentRetry(request)) {
+    case (true, let retry?):
+        lines.append("To add it to your library and play it, run: \(retry)")
+    case (false, let retry?):
+        lines.append("To add it to your library yourself, run: \(retry)")
+        if let id {
+            lines.append("Then play it with: music play \"\(cliSongLink(catalogueID: id, storefront: request.storefront))\"")
+        }
+    case (true, nil):
+        lines.append("To add it to your library and play it, run the same command with --add-to-library.")
+    case (false, nil):
+        lines.append("Add it to your library with music add first, then play it.")
+    }
     return lines.joined(separator: "\n")
 }
 
-/// The same refusal as one JSON document (`--json`), pure.
+/// The same refusal as one JSON document (`--json`), pure. `catalogueID` and
+/// `retry` bind a retry to this exact song; `flag` is null when the flag
+/// cannot help (membership not proven).
 func cliLibraryConsentRefusalJSON(_ request: LibraryAddConsentRequest) -> [String: Any] {
-    ["played": false, "needsLibraryConsent": true, "title": request.title, "addCount": request.addCount,
-     "alreadyInLibrary": request.alreadyOwned, "cantCheck": request.cantCheck, "flag": "--add-to-library",
-     "exitCode": Int(libraryConsentRequiredExitCode)]
+    let confirmed = cliRequestIsConfirmedAbsent(request)
+    var out: [String: Any] = [
+        "played": false, "needsLibraryConsent": true, "title": request.title, "addCount": request.addCount,
+        "alreadyInLibrary": request.alreadyOwned, "cantCheck": request.cantCheck,
+        "membershipConfirmed": confirmed,
+        "flag": confirmed ? "--add-to-library" as Any : NSNull(),
+        "exitCode": Int(libraryConsentRequiredExitCode)]
+    if let id = requestedSongID(request) {
+        out["catalogueID"] = id
+        out["songLink"] = cliSongLink(catalogueID: id, storefront: request.storefront)
+    }
+    if let retry = cliLibraryConsentRetry(request) { out["retry"] = retry }
+    return out
 }
 
 /// Prints the refusal and throws exit code 7.
@@ -101,13 +162,16 @@ func cliCatalogPlayDecision(song: CatalogSong, surface: PlaybackSurface, members
     case .playExisting:
         return .playOwned
     case .requiresConsent(let addCount, let owned, let cantCheck):
-        // The add sends the song's own id: one song, whatever the counts say
-        // (a song that cannot be checked is added only on --add-to-library,
-        // which is the person's explicit yes to adding it).
+        // The add sends the song's own id. Only a song membership CONFIRMED
+        // absent may be added from a play, and only on --add-to-library (B2);
+        // the consent is bound to `addCount`, so it can add nothing else. One
+        // that could not be checked refuses even with the flag and names the
+        // explicit `music add --id` instead.
         let request = LibraryAddConsentRequest.addSongs(title: song.title, ids: [song.id], addCount: max(addCount, 0),
                                                         alreadyOwned: owned, cantCheck: cantCheck,
                                                         storefront: storefront)
-        guard policy.addToLibrary else { return .refuseNeedsConsent(request) }
+        guard policy.addToLibrary, cliRequestIsConfirmedAbsent(request),
+              membership.statuses[song.id] == .absent else { return .refuseNeedsConsent(request) }
         return .addThenPlay(.fromAddToLibraryFlag(request))
     case .playCompanion:
         return .refuse(pickASpanDACOutput)
