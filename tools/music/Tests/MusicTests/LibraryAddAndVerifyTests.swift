@@ -193,13 +193,91 @@ final class LibraryAddAndVerifyTests: XCTestCase {
     }
 
     /// A hex the reply left out is unreadable, never absent (I4); the
-    /// timeout given reaches the script, rounded up.
+    /// timeout given reaches the script, rounded DOWN so it never exceeds the
+    /// budget (review round 2, I2).
     func testAHexTheReplyLeftOutIsUnreadableAndTheTimeoutReachesTheScript() throws {
         var seen = ""
-        let checks = try verifyLibraryAliasesBatch(["00000000000000A1", "00000000000000A2"], timeout: 4.2,
+        let checks = try verifyLibraryAliasesBatch(["00000000000000A1", "00000000000000A2"], timeout: 4.9,
                                                    run: { seen = $0; return "00000000000000A1\u{1F}0\n" })
         XCTAssertEqual(checks, ["00000000000000A1": .absent, "00000000000000A2": .unreadable])
-        XCTAssertTrue(seen.contains("with timeout of 5 seconds"), seen)
+        XCTAssertTrue(seen.contains("with timeout of 4 seconds"), seen)
+    }
+
+    // MARK: - Review round 2, I2: the deadline is enforced around every read
+
+    private func arrival(clock: FakeArrivalClock,
+                         lookup: @escaping ([String]) throws -> [String: String?],
+                         verify: @escaping ([String], Double) throws -> [String: LibraryTrackCheck])
+        -> LibraryArrivalSeams {
+        LibraryArrivalSeams(lookup: lookup, verify: verify, clock: clock.clock)
+    }
+
+    /// The verification gets the whole seconds left, never more.
+    func testTheVerificationIsGivenOnlyTheWholeSecondsLeft() throws {
+        let clock = FakeArrivalClock()
+        var timeouts: [Double] = []
+        let hex = FakeCompanion.hexOf("9001")
+        let result = try waitForLibraryArrival(
+            ids: ["9001"], hints: ["9001": hex],
+            seams: arrival(clock: clock, lookup: { _ in XCTFail("no lookup needed"); return [:] },
+                           verify: { hexes, left in timeouts.append(left); return [hexes[0]: .present] }))
+        XCTAssertEqual(result, .complete(["9001": hex]))
+        XCTAssertEqual(timeouts, [10], "a 10.5 s budget gives a 10 s check, not 10.5 or 11")
+    }
+
+    /// A lookup that runs past the deadline: no verification starts after it,
+    /// and the wait ends partial at once, with no further look.
+    func testAReadThatRunsPastTheDeadlineStartsNoOtherRead() throws {
+        let clock = FakeArrivalClock()
+        var lookups = 0
+        var verifies = 0
+        let result = try waitForLibraryArrival(
+            ids: ["9001", "9002"], hints: ["9002": FakeCompanion.hexOf("9002")],
+            seams: arrival(clock: clock,
+                           lookup: { ids in lookups += 1; clock.advance(30)
+                               return Dictionary(uniqueKeysWithValues: ids.map { ($0, FakeCompanion.aliasOf($0)) }) },
+                           verify: { _, _ in verifies += 1; return [:] }))
+        XCTAssertEqual(result, LibraryArrivalResult.partial(found: [:], waiting: ["9001", "9002"]))
+        XCTAssertEqual(lookups, 1)
+        XCTAssertEqual(verifies, 0, "a check started after the deadline")
+        XCTAssertTrue(clock.sleeps.isEmpty, "it waited past the deadline")
+    }
+
+    /// Several verification batches: once the deadline passes, the next batch
+    /// is not started, and a batch is never started with under a second left.
+    func testNoVerificationBatchStartsWithoutAWholeSecondLeft() throws {
+        let clock = FakeArrivalClock()
+        let all = ["9001", "9002", "9003"]
+        var hints: [String: String] = [:]
+        for id in all { hints[id] = FakeCompanion.hexOf(id) }
+        var policy = LibraryArrivalPolicy()
+        policy.verifyBatch = 1
+        var started: [[String]] = []
+        // 11.5 s budget: the first check takes 10.8 s, leaving 0.7 s.
+        let result = try waitForLibraryArrival(
+            ids: all, hints: hints,
+            seams: arrival(clock: clock, lookup: { _ in XCTFail("no lookup needed"); return [:] },
+                           verify: { hexes, _ in started.append(hexes); clock.advance(10.8)
+                               return [hexes[0]: .present] }),
+            policy: policy)
+        XCTAssertEqual(started.count, 1, "a check started with under a second left")
+        guard case .partial(let found, let waiting) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(waiting.count, 2)
+    }
+
+    /// The look that would start at the deadline reads nothing: after the last
+    /// sleep runs the budget out, the wait ends partial without another read.
+    func testNoLookStartsOnceTheBudgetIsSpent() throws {
+        let clock = FakeArrivalClock()
+        var lookups = 0
+        let result = try waitForLibraryArrival(
+            ids: ["9001"], hints: [:],
+            seams: arrival(clock: clock, lookup: { ids in lookups += 1; return [ids[0]: String?.none] },
+                           verify: { _, _ in XCTFail("nothing to check"); return [:] }))
+        XCTAssertEqual(result, LibraryArrivalResult.partial(found: [:], waiting: ["9001"]))
+        XCTAssertGreaterThanOrEqual(clock.now, 10.5)
+        XCTAssertEqual(lookups, 11, "one look per second from 0 to 10; none at 10.5, the deadline")
     }
 
     // MARK: - The wait

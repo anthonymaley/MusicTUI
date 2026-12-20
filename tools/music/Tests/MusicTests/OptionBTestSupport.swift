@@ -11,6 +11,8 @@ final class FakeArrivalClock {
     private var t = 0.0
     private(set) var sleeps: [Double] = []
     var now: Double { lock.lock(); defer { lock.unlock() }; return t }
+    /// Time a read takes (a test's stand-in for a slow Companion or osascript).
+    func advance(_ seconds: Double) { lock.lock(); t += seconds; lock.unlock() }
     var clock: LibraryArrivalClock {
         LibraryArrivalClock(now: { [self] in now },
                             sleep: { [self] s in lock.lock(); t += max(s, 0.001); sleeps.append(s); lock.unlock() })

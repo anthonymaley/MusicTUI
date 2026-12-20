@@ -116,10 +116,14 @@ func libraryCheckPartlyUnreadable(_ count: Int) -> String {
 /// The batched check over a script runner, its Apple Events bounded by
 /// `timeout` seconds. Every asked-for hex gets an answer: one the reply left
 /// out is `unreadable`. Throws when the read itself failed.
+///
+/// The timeout is rounded DOWN to whole seconds (review round 2, I2), so the
+/// script never gets more time than it was given; AppleScript's floor is one
+/// second, and the wait never asks with less than that left.
 func verifyLibraryAliasesBatch(_ hexes: [String], timeout: Double = 30,
                                run: ScriptRunner) throws -> [String: LibraryTrackCheck] {
     guard !hexes.isEmpty else { return [:] }
-    let seconds = Int(max(1, timeout.rounded(.up)))
+    let seconds = Int(max(1, timeout.rounded(.down)))
     guard let raw = run(libraryAliasBatchVerificationScript(hexes, timeout: seconds)) else {
         throw PendingLibraryAddsError(message: libraryCheckUnreadable)
     }
@@ -215,14 +219,25 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
     var hexByID = hints.filter { wanted.contains($0.key) }
     var verified: [String: String] = [:]
     let deadline = seams.clock.now() + policy.deadline(songs: wanted.count)
+    /// Whether the budget is spent (review round 2, I2).
+    func expired() -> Bool { seams.clock.now() >= deadline }
     var consecutiveErrors = 0
     while true {
         var changed: [String: PendingLibraryAddSong] = [:]
         var failure: String?
+        // Review round 2, I2: the deadline is checked before and after every
+        // read. A read starts only with budget left (a look that would start
+        // already expired reads nothing), a verification is given only the
+        // whole seconds left (never rounded up past the budget), and a look the
+        // deadline cuts short ends the wait with what it has. A song counts as
+        // verified only from a read that started within the budget.
+        var cutShort = expired()
 
         // 1. Companion: an alias for every song with no persistent ID to check.
         let needAlias = wanted.filter { verified[$0] == nil && hexByID[$0] == nil }
-        for chunk in needAlias.chunked(policy.lookupBatch) {
+        for chunk in needAlias.chunked(policy.lookupBatch) where !cutShort {
+            if expired() { cutShort = true; break }
+            defer { if expired() { cutShort = true } }
             do {
                 for (id, alias) in try seams.lookup(chunk) {
                     guard let alias = alias ?? nil, let hex = persistentIDHex(fromAlias: alias),
@@ -245,9 +260,13 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
                 hexToID[hex, default: []].append(id)
             }
             var unreadable = 0
-            for chunk in Array(hexToID.keys).sorted().chunked(policy.verifyBatch) {
+            for chunk in Array(hexToID.keys).sorted().chunked(policy.verifyBatch) where !cutShort {
+                // Whole seconds left, rounded down; under one second there is
+                // no budget for an Apple Event (AppleScript's floor is one).
+                let left = (deadline - seams.clock.now()).rounded(.down)
+                if left < 1 { cutShort = true; break }
+                defer { if expired() { cutShort = true } }
                 do {
-                    let left = max(1, deadline - seams.clock.now())
                     let checks = try seams.verify(chunk, left)
                     for hex in chunk {
                         switch checks[hex] ?? .unreadable {
@@ -295,7 +314,7 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
         // read-only and kept, so the record learns what arrived (review I1:
         // reconciliation after a submitted write is never skipped).
         if seams.shouldStop() { return .stopped }
-        if seams.clock.now() >= deadline { return .partial(found: verified, waiting: waiting) }
+        if cutShort || expired() { return .partial(found: verified, waiting: waiting) }
         seams.progress(libraryArrivalProgressLine(waiting: waiting.count, of: wanted.count))
         seams.clock.sleep(min(policy.interval, max(0, deadline - seams.clock.now())))
     }
