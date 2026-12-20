@@ -1,0 +1,231 @@
+// tools/music/Sources/TUI/DiscoverLibraryPlay.swift
+//
+// A Discover or search play on a MusicTUI output (AirPlay, this Mac, the Mac
+// DAC route) with Companion's data, Option B (plan §1.1, B4):
+//
+//   1. Membership first (`LibraryMembership`): which songs are his, which are
+//      confirmed absent, which can't be checked, and which an earlier add
+//      already sent (the write-ahead record): those are waited on, never
+//      added again.
+//   2. `PlaybackPlanner` decides: play what he owns, ask before adding, or
+//      refuse.
+//   3. Every play is by library identity: the verified persistent IDs, in
+//      container order, go to the app queue (`persistentIDQueueSource`) or,
+//      on the Mac DAC route, to `MacRouteSongPlay`. No temporary playlist is
+//      made for any of them, so Up Next jumps work through the app queue at
+//      once. The legacy Discover copy machinery and its journal recovery stay
+//      for old entries (Phase 3 retires them); new plays never reach them.
+import Foundation
+
+// MARK: - Membership for a play
+
+/// Membership for a Discover play: Companion's relations read
+/// (`CompanionLibraryMembership`), with Companion's lookup standing in where
+/// the relations read could not say. The lookup can only PROVE OWNERSHIP (an
+/// alias it returns is a library track, verified again before anything
+/// plays); its "no alias" is never read as absent, so a song the relations
+/// read could not check stays `cantCheck`.
+struct DiscoverLibraryMembership: LibraryMembership {
+    let primary: LibraryMembership
+    let lookup: SpanDACLibraryAdding?
+
+    func membership(of catalogueIDs: [String]) -> [String: LibraryMembershipStatus] {
+        var out = primary.membership(of: catalogueIDs)
+        let unsure = orderedDistinct(catalogueIDs).filter {
+            switch out[$0] {
+            case .cantCheck?, .ownedUnresolved?, nil: return true
+            default: return false
+            }
+        }
+        guard !unsure.isEmpty, let lookup, let found = try? lookup.lookup(catalogueIDs: unsure) else { return out }
+        for id in unsure {
+            if case .some(.some(let alias)) = found[id] { out[id] = .owned(alias: alias) }
+        }
+        return out
+    }
+}
+
+/// The membership a play over `ops` reads: Companion's relations over the
+/// SAME transport its writes use, so it asks the same Companion.
+func discoverLibraryMembership(ops: SpanDACLibraryAdding) -> LibraryMembership {
+    let primary: LibraryMembership
+    if let client = ops as? SpanDACLibraryAdd {
+        primary = CompanionLibraryMembership(relations: SpanDACLibraryRelations(path: client.path,
+                                                                                transport: client.transport))
+    } else {
+        primary = UncheckableLibraryMembership(reason: "MusicTUI can't check your library from here.")
+    }
+    return DiscoverLibraryMembership(primary: primary, lookup: ops)
+}
+
+// MARK: - The decision
+
+/// What a Discover play on a MusicTUI output does next.
+enum DiscoverMusicAppDecision: Equatable {
+    /// Nothing to add and nothing on its way: play what he owns.
+    case playOwned(LibraryAddPlan)
+    /// Nothing new to add, but an earlier add's songs are still on their way:
+    /// wait for them read-only (no consent: nothing is written).
+    case reconcile(LibraryAddPlan)
+    /// Songs confirmed absent: ask first (the prompt's [A], or the test seam).
+    case needsConsent(LibraryAddPlan, LibraryAddConsentRequest)
+    /// Nothing can be proven absent and something can't be checked: the
+    /// prompt offers only [Esc] and names `music add`.
+    case cantCheck(LibraryAddConsentRequest)
+    case unavailable(String)
+}
+
+/// Pure: from the membership read and the write-ahead record's submitted ids.
+/// `pending` are ids an earlier transaction may have sent and has not
+/// verified: never added again, waited on instead.
+func decideDiscoverMusicAppPlay(title: String, ids: [String], statuses: [String: LibraryMembershipStatus],
+                                pending: Set<String>, surface: PlaybackSurface, kind: PlaybackItemKind,
+                                output: PlaybackOutputKind) -> DiscoverMusicAppDecision {
+    let summary = LibraryMembershipSummary(ids: ids, statuses: statuses)
+    let plan = PlaybackPlanner.plan(PlaybackPlanInput(surface: surface, kind: kind, membership: summary,
+                                                      output: output, companion: .free))
+    var owned: [String: String] = [:]
+    var cantCheck: [String] = []
+    for id in orderedDistinct(ids) {
+        switch summary.statuses[id] {
+        case .owned(let alias?)?: owned[id] = alias
+        case .absent?: break
+        default: cantCheck.append(id)
+        }
+    }
+    let absent = summary.absentIDs
+    let toAdd = absent.filter { !pending.contains($0) }
+    let waiting = absent.filter { pending.contains($0) }
+    let addPlan = LibraryAddPlan(title: title, orderedIDs: ids, owned: owned, toAdd: toAdd, waiting: waiting,
+                                 cantCheck: cantCheck)
+    let request = LibraryAddConsentRequest.addSongs(title: title, ids: toAdd, addCount: toAdd.count,
+                                                    alreadyOwned: summary.ownedCount,
+                                                    cantCheck: summary.cantCheckCount)
+    switch plan {
+    case .unavailable(let why):
+        return .unavailable(why)
+    case .playCompanion:
+        return .unavailable(pickASpanDACOutput)
+    case .playExisting:
+        return owned.isEmpty ? .unavailable("There's nothing to play.") : .playOwned(addPlan)
+    case .requiresConsent:
+        if !toAdd.isEmpty { return .needsConsent(addPlan, request) }
+        // Nothing new to add. Songs an earlier add sent are waited on; a song
+        // that can't be checked is never added and never played.
+        if !waiting.isEmpty, cantCheck.isEmpty { return .reconcile(addPlan) }
+        return .cantCheck(request)
+    }
+}
+
+// MARK: - The play, by identity
+
+/// One song of the play, verified.
+struct DiscoverQueueSong: Equatable {
+    let hex: String
+    let title: String
+    let artist: String
+    let album: String?
+}
+
+/// Plays verified songs off the route: the app queue, by persistent ID. False
+/// when nothing started (no queue is left behind).
+typealias DiscoverQueuePlaying = (_ label: String, _ songs: [DiscoverQueueSong]) -> Bool
+
+/// The live app-queue player: the queue `MarkedSetPlay` and the hand-off use,
+/// so the poller's advance, next/previous and Up Next jumps play by identity.
+func liveDiscoverQueuePlayer(backend: AppleScriptBackend, appQueue: AppQueueStore) -> DiscoverQueuePlaying {
+    { label, songs in
+        let entries = songs.compactMap {
+            persistentIDQueueEntry(persistentID: $0.hex, name: $0.title, artist: $0.artist, album: $0.album)
+        }
+        guard !entries.isEmpty, entries.count == songs.count else { return false }
+        let queue = AppQueue(playlistName: persistentIDQueueSource, tracks: entries, currentIndex: 1,
+                             displayName: label)
+        appQueue.set(queue)
+        let played = playRequestedQueueTrack(backend: backend, appQueue: appQueue, playlist: persistentIDQueueSource,
+                                             position: queue.currentSourcePosition, title: label)
+        if !played { appQueue.clear() }
+        return played
+    }
+}
+
+/// The songs to queue: `hexByID`'s, in the play's container order, each song
+/// once (a song in the container twice plays once, at its first place, as a
+/// marked set does). `rows` names them; a song with no row takes its id.
+func discoverQueueSongs(orderedIDs: [String], hexByID: [String: String], rows: [MusicRow]) -> [DiscoverQueueSong] {
+    let byID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    let songs = orderedIDs.compactMap { id -> DiscoverQueueSong? in
+        guard let hex = hexByID[id] else { return nil }
+        let row = byID[id]
+        return DiscoverQueueSong(hex: hex, title: row?.title ?? id, artist: row?.artist ?? "", album: row?.album)
+    }
+    return firstOccurrences(songs, by: \.hex)
+}
+
+/// Said when a play by identity could not start.
+func discoverQueueNotStarted(_ label: String) -> String { "Couldn't play '\(label)'." }
+
+/// The footer line once the play started. `leftOut`: songs that are not
+/// played (can't be checked, or not arrived when he chose to play what was
+/// there).
+func discoverPlayingLine(_ label: String, playing: Int, of total: Int, cantCheck: Int) -> String {
+    var line = "Playing \(label)"
+    if playing < total { line += " (\(playing) of \(total) songs)" }
+    if cantCheck > 0 { line += ". \(cantCheck) can't be checked, left out" }
+    return line
+}
+
+/// The output's name as the Output tab shows it, for the prompt. Off the
+/// route: the AirPlay speakers Music is playing to, "Kitchen + Office" (one
+/// read-only AppleScript); on the route: the DAC Companion reports.
+func selectedAirPlayNamesScript() -> String {
+    """
+    set fs to (ASCII character 31)
+    set out to ""
+    try
+        set selNames to name of (every AirPlay device whose selected is true)
+        repeat with i from 1 to (count of selNames)
+            if out is not "" then set out to out & fs
+            set out to out & (item i of selNames)
+        end repeat
+    end try
+    return out
+    """
+}
+
+/// "Kitchen + Office" from the script's answer; nil when it named none.
+func parseSelectedAirPlayNames(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let names = raw.split(separator: asFieldSep).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty }
+    return names.isEmpty ? nil : names.joined(separator: " + ")
+}
+
+// MARK: - What the scene carries across the boundary
+
+/// What a play needs after the boundary: its label and rows, the library ops
+/// and the record.
+struct DiscoverLibraryPlayContext {
+    let label: String
+    let rows: [MusicRow]
+    let ops: SpanDACLibraryAdding
+    let store: PendingLibraryAddsStore
+}
+
+/// An add-and-verify (or a read-only reconcile) reserved inside the boundary,
+/// to run after it.
+struct DiscoverLibraryPhaseB {
+    let plan: LibraryAddPlan
+    let consent: LibraryAddConsent?
+    let context: DiscoverLibraryPlayContext
+    let reservation: RoutingReservation
+
+    /// The same play, read-only: what was to be added is now on its way.
+    func reconcileOnly() -> DiscoverLibraryPhaseB {
+        let p = plan
+        let again = LibraryAddPlan(title: p.title, orderedIDs: p.orderedIDs, owned: p.owned, toAdd: [],
+                                   waiting: orderedDistinct(p.waiting + p.toAdd), cantCheck: p.cantCheck,
+                                   storefront: p.storefront, account: p.account)
+        return DiscoverLibraryPhaseB(plan: again, consent: nil, context: context, reservation: reservation)
+    }
+}

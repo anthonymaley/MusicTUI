@@ -94,6 +94,9 @@ final class RoutingCoordinator {
     private let store: PlaybackModeStore
     /// The Mac DAC route choice, beside this coordinator's mode file (P8).
     var macRouteStore: MacRouteStore { MacRouteStore(beside: store) }
+    /// The write-ahead record of library adds on their way (Option B §1.3),
+    /// beside this coordinator's mode file.
+    var pendingLibraryAddsStore: PendingLibraryAddsStore { PendingLibraryAddsStore(beside: store) }
     /// Builds the client for a source-backed mode: the Mac's own SpanDAC for
     /// `.source`, the paired network link for `.networkSource`.
     private let makeSource: (PlaybackMode) -> SourceAppClient
