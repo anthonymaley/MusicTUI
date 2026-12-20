@@ -145,7 +145,7 @@ MusicTUI tracks **data source** and **playback output** as two independent selec
 
 - **Data source** (`MusicTUI` open/web vs. `MusicTUI Companion` on this Mac): controls where catalog search, Discover, library lookups, and playlist reads come from. Choosing an iPhone or iPad endpoint requires MusicTUI Companion on this Mac first.
 - **Playback output**:
-  - **MusicTUI** (local `Music.app` + AirPlay speakers) — `music now --json` reports local output; playing a catalog song not already matched in your library can add it to Music's library first (a verified existing library match plays without adding, Discover playlists use a no-song-add copy path, and Discover album cleanup removes only provably added songs on stop).
+  - **MusicTUI** (local `Music.app` + AirPlay speakers) — `music now --json` reports local output. Songs already in your library play as they are, with nothing added. A Discover or search play that includes songs not in your library asks first, over whichever tab is showing: `[A]` adds exactly the songs MusicTUI can confirm are missing (they stay in your library) and plays, and `[Esc]` adds nothing and plays nothing. The prompt also says how many songs are already yours and how many can't be checked; those are never added, and `music search` then `music add N` adds a song yourself.
   - **Mac USB DAC route** (`MusicTUI Companion on this Mac`) — plays through local `Music.app` while Companion switches the connected DAC's hardware sample rate per song (does *not* report `"output": "bridge"`).
   - **MusicTUI Companion iPhone/iPad output** — plays catalog/Discover songs without adding them to your library; `music now --json` reports `"output": "bridge"` (wire-level field kept stable for scripts).
 

@@ -32,4 +32,3 @@ final class DiscoverQueueRecorder {
     var hexes: [[String]] { lock.lock(); defer { lock.unlock() }; return plays.map { $0.songs.map(\.hex) } }
     var labels: [String] { lock.lock(); defer { lock.unlock() }; return plays.map(\.label) }
 }
-

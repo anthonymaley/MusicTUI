@@ -460,9 +460,12 @@ func runShell(noMouse: Bool = false) {
             // Play (Enter/p) needs the same both-tokens REST backend the artwork
             // fallback uses — makeArtworkAPI() nil means no dev token, same gate
             // makeDiscoverFeed() applies to `feed`.
-            // Only a track-level Enter moves. `p` (Play all) keeps building a
-            // container in Music.app, on his ruling: the wire has no queue, so
-            // an album cannot honestly be sent to the source app yet.
+            // Enter on a track and `p` (Play all) go through the same
+            // `DiscoverScene.route`. On a MusicTUI output that is membership,
+            // the consent prompt for songs not in his library, then a play by
+            // identity on the app queue or the Mac DAC route (Option B Phase
+            // 1): neither builds a container in Music.app any more. A Companion
+            // iPhone/iPad output queues on its own player.
             let scene = DiscoverScene(feed: makeDiscoverFeed(), status: status, actions: actions,
                                       api: makeArtworkAPI(), lifecycle: discoverLifecycle,
                                       // Always available; whether it is USED follows
