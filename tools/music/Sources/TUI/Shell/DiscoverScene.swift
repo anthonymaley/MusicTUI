@@ -1137,24 +1137,39 @@ final class DiscoverScene: Scene {
         case .complete(let hexes):
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
             try onActionQueue { try self.playUnderReservation(b, hexByID: hexes) }
-        case .partial(let found, let waiting):
+        case .partial(let found, _):
             // A superseded play asks nothing (review I1).
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
-            let total = found.count + waiting.count
-            let prompt = ArrivalPrompt(title: b.context.label, available: found.count, total: total)
-            let inline = libraryWorker.isInline
+            // Counted by playback places, as the playing line counts them
+            // (review round 2, I5).
+            let counts = arrivalPromptCounts(plan: b.plan, found: found)
+            let total = counts.total
+            let prompt = ArrivalPrompt(title: b.context.label, available: counts.available, total: total)
+            let noneYet = "None of the songs of '\(b.context.label)' are in your library yet, so nothing played."
             let answer: (ArrivalChoice) throws -> Void = { [weak self] choice in
                 guard let self else { return }
                 switch choice {
                 case .playAvailable:
-                    guard !found.isEmpty else {
-                        throw ActionError(message: "None of the songs of '\(b.context.label)' are in your library yet, so nothing played.")
+                    guard !found.isEmpty else { throw ActionError(message: noneYet) }
+                    // Checked again against Music now: the choice may come long
+                    // after the last look (review round 2, I5). One batched,
+                    // read-only check; only songs still there play.
+                    let still: [String: String]
+                    do {
+                        still = try revalidatedPlayAvailable(found, verify: {
+                            try verifyLibraryAliasesBatch($0, timeout: 10, run: run)
+                        })
+                    } catch {
+                        throw ActionError(message: "\(libraryCheckUnreadable) Nothing played.")
                     }
-                    try self.playUnderReservation(b, hexByID: found)
+                    guard !still.isEmpty else { throw ActionError(message: noneYet) }
+                    try self.playUnderReservation(b, hexByID: still)
                 case .checkAgain:
-                    // Read-only: nothing is added again. Back on the worker.
-                    if inline { try self.runPhaseB(b.reconcileOnly(), shouldStop: shouldStop) }
-                    else { self.startPhaseB(b.reconcileOnly()) }
+                    // Read-only: nothing is added again. Back on the worker, as
+                    // a job of its own: "Check again" is his newer action, so it
+                    // takes its own mark (review round 2, I3) rather than this
+                    // job's, which that very action superseded.
+                    self.startPhaseB(b.reconcileOnly())
                 case .cancel:
                     status.post(arrivalCancelledLine(b.context.label))
                 }
@@ -1170,7 +1185,7 @@ final class DiscoverScene: Scene {
                 let actions = self.actions
                 center.present(prompt, onChoice: { choice in actions.run("Play") { try answer(choice) } })
             } else {
-                throw ActionError(message: "Only \(found.count) of \(total) songs of '\(b.context.label)' are in your library so far, so nothing played.")
+                throw ActionError(message: "Only \(counts.available) of \(total) songs of '\(b.context.label)' are in your library so far, so nothing played.")
             }
         }
     }

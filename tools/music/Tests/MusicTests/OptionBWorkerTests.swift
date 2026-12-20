@@ -367,4 +367,85 @@ final class OptionBWorkerTests: XCTestCase {
         XCTAssertEqual(r.queue.hexes, [ids.map(hex)], "the repeat was dropped or moved")
         XCTAssertEqual(r.status.current()?.text, "Playing Kid B")
     }
+
+    // MARK: - Review round 2, I5: "Play available" is counted and checked as it plays
+
+    /// [A, B, A] with only A there: the choice counts playback places exactly
+    /// as the playing line does, 2 of 3, never 1 of 2.
+    func testThePartialChoiceCountsPlaybackPlacesAsThePlayingLineDoes() throws {
+        let r = try rig(inline: true)
+        r.scene.arrivalClock = FakeArrivalClock().clock
+        r.scene.libraryAddConsent = pressesA
+        r.lib.catalogue["902"] = nil          // B never arrives
+        var asked: [ArrivalPrompt] = []
+        r.scene.arrivalChoice = { asked.append($0); return .playAvailable }
+        let ids = ["901", "902", "901"]
+        playAlbum(r, ids: ids)
+        drain(r.actions)
+
+        XCTAssertEqual(asked, [ArrivalPrompt(title: "Kid B", available: 2, total: 3)])
+        let a = try XCTUnwrap(r.lib.owned["901"])
+        XCTAssertEqual(r.queue.hexes, [[a, a]])
+        XCTAssertEqual(r.status.current()?.text, "Playing Kid B (2 of 3 songs)")
+    }
+
+    /// The choice is answered after a song it found was removed: that song is
+    /// checked again against Music and left out; the rest play.
+    func testPlayAvailableChecksTheSongsAgainBeforePlaying() throws {
+        let r = try rig(inline: true)
+        r.scene.arrivalClock = FakeArrivalClock().clock
+        r.scene.libraryAddConsent = pressesA
+        r.lib.catalogue["903"] = nil          // never arrives
+        let lib = r.lib
+        var asked: [ArrivalPrompt] = []
+        r.scene.arrivalChoice = { prompt in
+            asked.append(prompt)
+            lib.remove(catalogueID: "902")    // gone by the time he answers
+            return .playAvailable
+        }
+        playAlbum(r)
+        drain(r.actions)
+
+        XCTAssertEqual(asked, [ArrivalPrompt(title: "Kid B", available: 2, total: 3)])
+        let a = try XCTUnwrap(r.lib.owned["901"])
+        XCTAssertEqual(r.queue.hexes, [[a]], "a song no longer in the library was queued")
+        XCTAssertEqual(r.status.current()?.text, "Playing Kid B (1 of 3 songs)")
+    }
+
+    /// Every song it found is gone by the answer: nothing plays, and it says so.
+    func testPlayAvailableWithEverySongGonePlaysNothing() throws {
+        let r = try rig(inline: true)
+        r.scene.arrivalClock = FakeArrivalClock().clock
+        r.scene.libraryAddConsent = pressesA
+        r.lib.catalogue["903"] = nil
+        let lib = r.lib
+        r.scene.arrivalChoice = { _ in
+            lib.remove(catalogueID: "901"); lib.remove(catalogueID: "902")
+            return .playAvailable
+        }
+        playAlbum(r)
+        drain(r.actions)
+
+        XCTAssertEqual(r.queue.plays.count, 0)
+        XCTAssertEqual(r.status.current()?.text,
+                       "None of the songs of 'Kid B' are in your library yet, so nothing played.")
+    }
+
+    /// The pure parts: counts by places, and the re-check keeps only songs
+    /// still exactly one library track; a check that cannot run throws.
+    func testTheCountsAndTheRecheckArePure() throws {
+        let plan = LibraryAddPlan(title: "T", orderedIDs: ["a", "b", "a", "c"], owned: [:], toAdd: ["a", "b"],
+                                  waiting: [], cantCheck: ["c"])
+        XCTAssertTrue(arrivalPromptCounts(plan: plan, found: ["a": "00000000000000A1"]) == (2, 3))
+        XCTAssertTrue(arrivalPromptCounts(plan: plan, found: [:]) == (0, 3))
+
+        let found = ["a": "00000000000000A1", "b": "00000000000000a2", "c": "00000000000000A3"]
+        let kept = try revalidatedPlayAvailable(found, verify: { hexes in
+            XCTAssertEqual(hexes, ["00000000000000A1", "00000000000000A2", "00000000000000A3"])
+            return ["00000000000000A1": .present, "00000000000000A2": .ambiguous]
+        })
+        XCTAssertEqual(kept, ["a": "00000000000000A1"])
+        XCTAssertThrowsError(try revalidatedPlayAvailable(found, verify: { _ in throw ActionError(message: "x") }))
+        XCTAssertEqual(try revalidatedPlayAvailable([:], verify: { _ in XCTFail("read"); return [:] }), [:])
+    }
 }

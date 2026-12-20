@@ -112,6 +112,15 @@ final class FakeAppleLibrary {
         })
     }
 
+    /// He removed the song from his library: its track goes, and it is no
+    /// longer owned.
+    func remove(catalogueID id: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let pid = owned[id] else { return }
+        tracks.removeAll { $0.pid == pid }
+        owned[id] = nil
+    }
+
     func lookupAlias(_ id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard aliasVisible, let pid = owned[id] else { return nil }

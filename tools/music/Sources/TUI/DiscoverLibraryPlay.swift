@@ -174,6 +174,30 @@ func discoverQueueSongs(orderedIDs: [String], hexByID: [String: String], rows: [
     }
 }
 
+/// The partial-arrival choice's counts, by PLAYBACK occurrences (review round
+/// 2, I5): what "Play available (n/m)" would play, and of how many places,
+/// counted exactly as the playing line counts them afterwards. A song the
+/// container holds twice counts twice on both sides, so [A, B, A] with only A
+/// there says 2 of 3, never 1 of 2. Pure.
+func arrivalPromptCounts(plan: LibraryAddPlan, found: [String: String]) -> (available: Int, total: Int) {
+    let playable = Set(plan.playable)
+    let places = plan.orderedIDs.filter(playable.contains)
+    return (places.filter { found[$0] != nil }.count, places.count)
+}
+
+/// "Play available", checked again against Music just before it plays
+/// (review round 2, I5): the choice can be answered long after the last look,
+/// so each found song's persistent ID is verified once more (one batched,
+/// read-only check) and only those still exactly one library track play.
+/// Throws when the check itself could not run; nothing plays then.
+func revalidatedPlayAvailable(_ found: [String: String],
+                              verify: ([String]) throws -> [String: LibraryTrackCheck]) throws -> [String: String] {
+    let hexes = orderedDistinct(found.values.map { $0.uppercased() }).sorted()
+    guard !hexes.isEmpty else { return [:] }
+    let checks = try verify(hexes)
+    return found.filter { checks[$0.value.uppercased()] == .present }
+}
+
 /// Said when a play by identity could not start.
 func discoverQueueNotStarted(_ label: String) -> String { "Couldn't play '\(label)'." }
 
