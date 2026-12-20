@@ -848,7 +848,7 @@ struct LRCLIBClient {
 
         var req = URLRequest(url: url)
         req.httpMethod = "GET"
-        req.setValue("MusicTUI/3.29.0 (https://github.com/anthonymaley/musictui)", forHTTPHeaderField: "User-Agent")
+        req.setValue("MusicTUI/\(Music.configuration.version) (https://github.com/anthonymaley/musictui)", forHTTPHeaderField: "User-Agent")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
         let task = session.dataTask(with: req)

@@ -127,24 +127,30 @@ Run bare `music` in a real terminal (requires a TTY). Cover art renders as true 
 | `<` / `>` | Previous / next track |
 | `z` | Shuffle-play the current context |
 | `+` / `-` | Master volume ±5 |
+| `?` | Toggle keybinding cheatsheet overlay (`Esc` / `?` / `q` to close) |
+| `T` | Cycle color theme (`default`, `auto` dynamic cover-art accent, `catppuccin`, `gruvbox`, `nord`, `tokyo-night`; config in `~/.config/music/theme.json`) |
 | `q` | Quit (when not typing in a text field) |
 | `Ctrl-C` | Quit cleanly from anywhere, including inside search, filter, and DJ inputs |
 
+Mouse support (SGR 1006: click tabs, select/activate list rows, wheel scroll, click the Now progress bar to seek) is enabled in interactive TUI sessions and can be disabled with `music --no-mouse`, `MUSIC_NO_MOUSE=1`, or `{"mouse": false}` in `~/.config/music/tui.json`.
+
 ### Now Tab
 
-Three-column layout: album art, playback metadata + live **control grid** (Shuffle / Order / Repeat / Genius), and a right pane showing Up Next or a pinned playlist. Below sits the **Apple Music DJ** box (on-device `FoundationModels` on macOS 26+ with Apple Intelligence enabled): press `↓` past the bottom row to focus it and enter a request. The DJ currently supports two request types: **unheard genre mixes** from your library (e.g., *"jazz I haven't heard lately"*) and **catalog artist mixes** (e.g., *"Radiohead mix"*, which requires Companion data and Companion output — not MusicTUI or the Mac DAC route).
+Three-column layout: album art, playback metadata + live **control grid** (Shuffle / Order / Repeat / Genius), and a right pane toggling between **Up Next** (or a pinned playlist) and **synchronized lyrics** via LRCLIB (`y`, zero auth, cached locally with static fallback). Below sits the **Apple Music DJ** box (on-device `FoundationModels` on macOS 26+ with Apple Intelligence enabled): press `↓` past the bottom row to focus it and enter a request with full cursor editing (`←`/`→`, `Home`/`End`, `Ctrl-A`/`E`/`U`/`K`/`W`). The DJ supports **single & multi-genre mixes** (1–5 genres, e.g. *"jazz, fusion, rock"*), **specific album mixes** (e.g. *"mix radiohead in rainbows and king of limbs"*), **era/decade mixes** (*"90s trip hop"*), **mood mixes** (*"chill late night jazz"*), **unheard genre mixes**, and **single & multi-artist catalog mixes** (catalog artist mixes require Companion data and Companion output).
 
 | Key | Action |
 |-----|--------|
 | `↑` / `↓`, `PgUp`/`PgDn`/`Home`/`End` | Navigate the track pane, control rows, or move into the DJ box |
-| `Enter` | Play selected track, cycle focused control, or submit DJ request |
+| `Enter` | Play selected track, cycle focused control, resume lyrics follow, or submit DJ request |
 | `←` / `→` | Focus the control grid / return to Up Next |
 | `[` / `]` | Seek ±30s |
+| `y` | Toggle synchronized lyrics pane (LRCLIB, zero auth) |
+| `a` / `b` | Quick-jump to the current track's **Artist** or **Album** in Library |
 | `s` / `m` | Shuffle on/off / cycle order (Songs → Albums → Groupings) |
 | `r` / `g` | Cycle repeat (Off → All → One) / Genius Shuffle |
 | `l` | Favorite the current track |
 | `n` | Next-up options (shuffle / playlist / quiet) |
-| `Esc` | Back / dismiss menu / leave DJ box |
+| `Esc` | Back / close lyrics / dismiss menu / leave DJ box |
 
 ![Now Playing](media/nowplaying.png)
 
@@ -200,6 +206,7 @@ Three sub-views — **Favorites · Live · Personal** — switched with `[`/`]`.
 | `music shuffle` / `music repeat off\|one\|all` | Shuffle and repeat modes |
 | `music seek +30` / `music seek 1:30` | Relative or absolute seek |
 | `music love` / `music unlove` | Favorite / unfavorite current track |
+| `music scrobble auth\|status\|off\|discord` | Opt-in Last.fm scrobbling & Discord Rich Presence (off by default) |
 | `music sync-plays` | Sync completed Companion library plays into Music.app play counts |
 
 **Speakers & Volume:**
