@@ -691,7 +691,7 @@ func runShell(noMouse: Bool = false) {
         // Esc or the next message (ErrorCard.swift).
         let toastEntry = status.currentEntry(holding: { toastShowsAsCard($0, frame: frame) })
         let toast = toastEntry?.toast
-        if renderGate.toastNeedsRender(toast) {
+        if renderGate.toastNeedsRender(toastEntry) {
             needsRender = true
         }
         guard let scene = ensureScene(router.active) ?? scenes[.nowPlaying] else { continue }

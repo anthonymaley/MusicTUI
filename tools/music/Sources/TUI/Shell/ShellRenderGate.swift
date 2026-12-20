@@ -14,6 +14,7 @@ struct ShellRenderGate {
     private var lastGeneration = -1
     private var lastSeen: NowPlayingSnapshot?
     private var lastToast: StatusToast?
+    private var lastToastID: Int?
 
     /// Call once per loop pass with the store's latest read. Compares against
     /// the last snapshot SEEN (not last painted), so an elapsed-only change that
@@ -27,10 +28,16 @@ struct ShellRenderGate {
         return !previous.equalIgnoringElapsed(snapshot)
     }
 
-    /// A toast appearing, changing or expiring repaints the footer.
-    mutating func toastNeedsRender(_ toast: StatusToast?) -> Bool {
-        guard toast != lastToast else { return false }
-        lastToast = toast
+    /// A toast appearing, changing or expiring repaints the footer, and so
+    /// does a new post with the same words (`id` is the store's post id): two
+    /// identical lasting errors in a row are two posts, and the frame that
+    /// draws the second is what binds Esc and a click to it (review O1).
+    /// Without the id the second post painted nothing, the shell kept the
+    /// first post's id, and Esc dismissed nothing.
+    mutating func toastNeedsRender(_ entry: (id: Int, toast: StatusToast)?) -> Bool {
+        guard entry?.toast != lastToast || entry?.id != lastToastID else { return false }
+        lastToast = entry?.toast
+        lastToastID = entry?.id
         return true
     }
 }
