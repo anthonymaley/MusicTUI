@@ -136,9 +136,15 @@ struct Add: ParsableCommand {
             for pl in to {
                 try addSongs([CatalogSong(id: catalogID, title: "(id \(catalogID))", artist: "", album: "")],
                              to: pl, api: api, backend: backend, command: .add)
-                print("Added to '\(pl)'.")
+                // D1: the same note as `playlist create`.
+                if !json { print(addedToPlaylistLine(pl, catalogSongs: 1)) }
             }
-            print(json ? "{\"added\":\"\(catalogID)\"}" : "Added (id: \(catalogID)).")
+            if json, !to.isEmpty {
+                print(OutputFormat(mode: .json).render(["added": catalogID, "playlists": to,
+                                                        catalogSongsAlsoAddedKey: true]))
+            } else {
+                print(json ? "{\"added\":\"\(catalogID)\"}" : "Added (id: \(catalogID)).")
+            }
             return
         } else if let song = cachedRow {
             // The row read above, not a second read of the same index.
@@ -171,7 +177,7 @@ struct Add: ParsableCommand {
         }
 
         if let song = songToAdd {
-            print("Found: \(song.title) — \(song.artist) [\(song.album)]")
+            if !json { print("Found: \(song.title) — \(song.artist) [\(song.album)]") }
             // `music add <query|N>`: the command IS the consent, for this one add.
             let consent = LibraryAddConsent.explicitCommand(.add, for: .addSongs([song.id], storefront: api.storefront))
             try syncRun { try await api.addToLibrary(songIDs: [song.id], consent: consent) }
@@ -193,7 +199,13 @@ struct Add: ParsableCommand {
                 // Catalog ID known: direct API add per playlist (no sync sleep).
                 for pl in to {
                     try addSongs([song], to: pl, api: api, backend: backend, command: .add)
-                    print("Added to '\(pl)'.")
+                    // D1: the same note as `playlist create`.
+                    if !json { print(addedToPlaylistLine(pl, catalogSongs: 1)) }
+                }
+                if json {
+                    print(OutputFormat(mode: .json).render(
+                        ["added": true, "track": song.title, "artist": song.artist, "id": song.id,
+                         "playlists": to, catalogSongsAlsoAddedKey: true]))
                 }
             } else if let title = trackTitle, let artist = trackArtist {
                 // Current track (no catalog ID): it's already in the library, so

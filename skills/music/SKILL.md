@@ -31,7 +31,7 @@ Never add songs, albums or playlists to the user's library unless the user expli
 
 (`--listen-on-mac` is reserved: listening on this Mac without adding arrives with Companion's next update, and the flag is refused until then.)
 
-**Making a playlist from catalogue songs** (`music playlist create` with catalogue results, `create-from`, `mix`) is an explicit add: those songs are added to the library too, and the output says so ("... (songs also added to your library)"). Run it only when the user asked for that playlist, and pass that note on to them.
+**Making a playlist from catalogue songs, or adding catalogue songs to a playlist** (`music playlist create` with catalogue results, `create-from`, `mix`, `music playlist add`, `music add ... --to`) is an explicit add: those songs are added to the library too, and the output says so ("... (songs also added to your library)"; `songsAlsoAddedToLibrary` in `--json`). Run it only when the user asked for that playlist or that add, and pass that note on to them.
 
 ## Fast path: play requests
 

@@ -775,6 +775,23 @@ func withCatalogSongsAddedNote(_ sentence: String, catalogSongs: Int) -> String 
     return "\(base) (\(catalogSongsAlsoAddedNote))."
 }
 
+/// The JSON key that carries R-3's note: true when catalogue songs went into
+/// the playlist, and so into the library too.
+let catalogSongsAlsoAddedKey = "songsAlsoAddedToLibrary"
+
+/// Anthony's D1 (2026-12-20): adding catalogue songs to an EXISTING playlist
+/// (`playlist add`, `add --to`) adds them to the library too, so it says so
+/// exactly as `playlist create` does. "Added to 'X'." (pure).
+func addedToPlaylistLine(_ playlist: String, catalogSongs: Int) -> String {
+    withCatalogSongsAddedNote("Added to '\(playlist)'.", catalogSongs: catalogSongs)
+}
+
+/// "Added 3 track(s) to 'X'." with D1's note when any were catalogue songs
+/// (pure).
+func addedTracksToPlaylistLine(_ total: Int, playlist: String, catalogSongs: Int) -> String {
+    withCatalogSongsAddedNote("Added \(total) track(s) to '\(playlist)'.", catalogSongs: catalogSongs)
+}
+
 /// The script `createEmptyPlaylistViaAppleScript` runs. Pure, so it is pinned.
 func createEmptyPlaylistScript(name: String) -> String {
     "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}"
@@ -896,7 +913,7 @@ struct PlaylistCreate: ParsableCommand {
                     + added.map { ["title": $0.title, "artist": $0.artist] },
                 "failed": failed.map { ["title": $0.title, "artist": $0.artist] },
                 // R-3: the catalogue songs were added to the library too.
-                "songsAlsoAddedToLibrary": !songs.isEmpty
+                catalogSongsAlsoAddedKey: !songs.isEmpty
             ]))
             return
         }
@@ -1043,13 +1060,15 @@ struct PlaylistAdd: ParsableCommand {
             let total = catalogRows.count + added.count
             if json {
                 let output = OutputFormat(mode: .json)
-                print(output.render(["added": total, "playlist": playlist]))
+                // D1: catalogue songs added to a playlist are added to the library too.
+                print(output.render(["added": total, "playlist": playlist,
+                                     catalogSongsAlsoAddedKey: !catalogRows.isEmpty]))
                 return
             }
             for song in catalogRows { print("  + \(song.title) — \(song.artist)") }
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
-            print("Added \(total) track(s) to '\(playlist)'.")
+            print(addedTracksToPlaylistLine(total, playlist: playlist, catalogSongs: catalogRows.count))
             return
         }
 
@@ -1068,9 +1087,10 @@ struct PlaylistAdd: ParsableCommand {
         try addSongs([song], to: playlist, api: api, backend: backend, command: .playlistAdd)
         if json {
             let output = OutputFormat(mode: .json)
-            print(output.render(["added": 1, "playlist": playlist, "track": song.title, "artist": song.artist]))
+            print(output.render(["added": 1, "playlist": playlist, "track": song.title, "artist": song.artist,
+                                 catalogSongsAlsoAddedKey: true]))
         } else {
-            print("Added to '\(playlist)'.")
+            print(addedToPlaylistLine(playlist, catalogSongs: 1))
         }
     }
 }
