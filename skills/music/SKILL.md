@@ -16,6 +16,16 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/install.sh"   # from the plugin
 # or, in the repo: scripts/install.sh
 ```
 
+## Standing rule: never add to the library unless asked
+
+Never add songs, albums or playlists to the user's library unless the user explicitly asked for that add in this conversation ("add this to my library", "make a playlist of these", "put it in my workout playlist"). That means:
+
+- Never pass `--add-to-library` on your own, not even to make a play work.
+- Never run `music add`, or `music playlist add` / `create` / `create-from` / `mix` with catalogue songs, as a workaround for playing something. Those commands add the songs to the library.
+- A request to play or listen is not a request to add.
+
+**When a play is refused for this reason** (exit code **7**; the message ends "run the same command with --add-to-library"), nothing was added and nothing played. Ask the user, in one question, whether to add it, naming the count from the message: "'Kid A' isn't in your library. Add its 1 song to your library and play it, or cancel?" Only on their yes, rerun the same command with `--add-to-library`. On no, stop. (`--listen-on-mac` is reserved: listening on this Mac without adding arrives with Companion's next update, and the flag is refused until then.)
+
 ## Fast path: play requests
 
 For any request shaped like "play X [on/in speakers] [at volume%] [shuffle]", forward the user's words to `music play` in ONE bash call: strip only the leading "play" and any % sign. The CLI's parser deterministically extracts speaker names (including several at once), volume, filler words ("in", "the", "and", "at", "on"), and a trailing "shuffle":
@@ -154,13 +164,14 @@ Bridge is the selected output.
 music play                                    # resume (shows now playing + speakers)
 music play "Working Vibes"                    # play a playlist by name
 music play "Working Vibes" shuffle            # play with shuffle
-music play 3                                  # play result #3 from last search
+music play 3                                  # play result #3 from last search (in the library; else exit 7, see the standing rule)
+music play 3 --add-to-library                 # ONLY after the user said yes: add it to the library, then play
 music play "Working Vibes" kitchen 20         # play on Kitchen speaker (only) at vol 20
 music play "Working Vibes" kitchen 20 shuffle # routed + shuffled
 music play kid a in the kitchen and living room at 60  # multi-room: filler words OK, group volume
 music play deck and pool                      # resume on Deck + Pool (exactly those)
-music play "Gypsy Woman" "Tom Misch"          # song + artist; catalog fallback if authenticated
-music play "https://music.apple.com/...?...i=1581424482" # catalog song URL; quote it in zsh
+music play "Gypsy Woman" "Tom Misch"          # song + artist; a catalog song not in the library: exit 7
+music play "https://music.apple.com/...?...i=1581424482" # catalog song URL; quote it in zsh; not in the library: exit 7
 music play --playlist "Working Vibes"         # explicit playlist flag
 music play "Gypsy Woman (Quarantine Sessions)" # play matching local Library album/song
 music play --album "Kid A" --artist "Radiohead" # explicit local Library album + artist; also `music play "X"` when X resolves to an album
@@ -286,6 +297,8 @@ music search "query" --json                   # structured results with catalog 
 
 ## Add to Library (requires user token)
 
+Only when the user asked to add (see the standing rule at the top). These commands are themselves the user's consent for the add they name, so run exactly the one asked for.
+
 ```bash
 music add "Get It Done" "Fouk"                # search + add top result
 music add 3                                   # add result #3 from last search
@@ -397,7 +410,7 @@ music auth set-token <TOKEN>                  # save user token from browser
 music play Working Vibes in the kitchen at 60 shuffle
 ```
 
-For "find house tracks and make a playlist":
+For "find house tracks and make a playlist" (the user asked for a playlist, so building it is the add they asked for; catalogue songs put in it join their library too):
 
 ```bash
 # Step 1: search to find tracks (results cached automatically)
@@ -437,6 +450,8 @@ Always use `--json` when you need to parse the output programmatically.
 
 ## Error Handling
 
+- **Exit code 7, "... isn't in your library. Playing it would add N songs to your library (M already there). ... run the same command with --add-to-library."**: Nothing was added and nothing played. Ask the user whether to add the N songs and play, or cancel (standing rule at the top). Rerun with `--add-to-library` only on their yes. "MusicTUI couldn't check whether ... is in your library" is the same refusal when membership couldn't be read.
+- **"Listening on this Mac without adding arrives with Companion's next update."**: `--listen-on-mac` is reserved; drop it.
 - **"Config not found"**: Run `music auth setup`
 - **"User token required"**: Run `music auth`
 - **"API request failed with status 401/403"**: Token expired, run `music auth` again
