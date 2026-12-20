@@ -448,4 +448,22 @@ final class OptionBWorkerTests: XCTestCase {
         XCTAssertThrowsError(try revalidatedPlayAvailable(found, verify: { _ in throw ActionError(message: "x") }))
         XCTAssertEqual(try revalidatedPlayAvailable([:], verify: { _ in XCTFail("read"); return [:] }), [:])
     }
+
+    // MARK: - D2 on the scene: a record that cannot be kept is said
+
+    /// The record cannot take the add's outcome: the scene says so with the
+    /// counts, and nothing plays.
+    func testARecordThatCannotTakeTheOutcomeIsSaidOnTheScene() throws {
+        let r = try rig(inline: true)
+        r.scene.arrivalClock = FakeArrivalClock().clock
+        r.scene.libraryAddConsent = pressesA
+        let store = try XCTUnwrap(r.scene.pendingAdds)
+        r.mac.onAdd = { _ in store.sync = { _ in -1 } }   // the disk stops keeping writes mid-add
+        playAlbum(r)
+        drain(r.actions)
+        XCTAssertEqual(r.queue.plays.count, 0)
+        XCTAssertEqual(r.status.current()?.text,
+                       libraryAddRecordFailedLine("Kid B", sent: 3, of: 3, why: pendingAddsUnwritable))
+        XCTAssertEqual(r.status.current()?.isError, true)
+    }
 }

@@ -367,6 +367,11 @@ struct LibraryAddPlan: Equatable {
 enum LibraryAddVerifyOutcome: Equatable {
     /// Every playable song verified: hex per catalogue id.
     case complete([String: String])
+    /// Every playable song verified, but the record could not be told the
+    /// add is finished (D2: said, never swallowed). The songs play; the
+    /// sentence says the record keeps the finished add until it expires (it
+    /// blocks nothing: every song in it is verified).
+    case completeRecordKept([String: String], why: String)
     /// The deadline passed (D-B1: the caller asks "Play available" or
     /// "Check again"; never a silent skip).
     case partial(found: [String: String], waiting: [String])
@@ -398,6 +403,25 @@ struct LibraryAddVerifySeams {
 func libraryAddPartlyFailedLine(_ title: String, sent: Int, of total: Int, why: String) -> String {
     "\(companionName) stopped adding '\(title)' after \(sent) of \(total) songs, so nothing was played. \(why) "
         + "The songs it took stay in your library."
+}
+
+/// Said when the record could not take a batch's outcome (D2): the batch's
+/// songs were sent and stay marked as on their way (the safe side), and
+/// nothing more is sent while the record cannot be kept.
+func libraryAddRecordFailedLine(_ title: String, sent: Int, of total: Int, why: String) -> String {
+    "Sent \(sent) of \(total) songs of '\(title)' to your library, but MusicTUI couldn't update its record of "
+        + "them, so nothing more was added and nothing played. \(why)"
+}
+
+/// Said beside a refusal when the record could not drop a batch Companion
+/// refused (D2): its songs stay marked as on their way until they expire.
+func libraryAddRecordNotClearedNote(_ why: String) -> String {
+    "MusicTUI also couldn't clear its record of that try, so those songs won't be offered again for a day. \(why)"
+}
+
+/// Said after a finished play when the record could not be told (D2).
+func libraryAddRecordKeptNote(_ why: String) -> String {
+    "MusicTUI couldn't clear its record of the added songs. \(why)"
 }
 
 /// Said when a play was superseded after some of its songs were sent.
@@ -479,16 +503,28 @@ func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, li
             }
             if let confirmedFailure {
                 // Nothing of this batch was added: it goes (and the
-                // transaction, when it was the only one).
-                try? store.dropBatch(txn: txn, ids: batch)
+                // transaction, when it was the only one). A record that cannot
+                // drop it keeps the ids as on their way (the safe side) and
+                // says so (D2).
+                var recordNote = ""
+                do { try store.dropBatch(txn: txn, ids: batch) } catch {
+                    recordNote = " " + libraryAddRecordNotClearedNote(error.localizedDescription)
+                }
                 if superseded { return .stopped(sent: sent, of: toAdd.count) }
-                return .refused(sent == 0 ? confirmedFailure.sentence
+                return .refused((sent == 0 ? confirmedFailure.sentence
                     : libraryAddPartlyFailedLine(plan.title, sent: sent, of: toAdd.count, why: confirmedFailure.reason))
+                    + recordNote)
             }
             sent += batch.count
-            // A record that cannot take the outcome still says `sending`:
-            // the ids stay submitted, which is the safe side.
-            try? store.finishBatch(txn: txn, ids: batch, outcome: outcome)
+            // A record that cannot take the outcome still says `sending`: the
+            // ids stay submitted, which is the safe side. It is said, and
+            // nothing more is sent while the record cannot be kept (D2).
+            do {
+                try store.finishBatch(txn: txn, ids: batch, outcome: outcome)
+            } catch {
+                return .refused(libraryAddRecordFailedLine(plan.title, sent: sent, of: toAdd.count,
+                                                           why: error.localizedDescription))
+            }
             try seams.checkpoint(.batchSent)
         }
     }
@@ -516,8 +552,13 @@ func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, li
 
     switch result {
     case .complete(let hexes):
-        // 4. This transaction, and any other whose songs are all verified.
-        try? store.complete(txn: recorded ? txn : nil)
+        // 4. This transaction, and any other whose songs are all verified. A
+        //    record that cannot be told is said (D2); the songs still play.
+        do {
+            try store.complete(txn: recorded ? txn : nil)
+        } catch {
+            return .completeRecordKept(hexes, why: error.localizedDescription)
+        }
         try seams.checkpoint(.complete)
         return .complete(hexes)
     case .partial(let found, let waiting):

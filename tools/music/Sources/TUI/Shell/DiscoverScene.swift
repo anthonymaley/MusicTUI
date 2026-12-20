@@ -1137,6 +1137,12 @@ final class DiscoverScene: Scene {
         case .complete(let hexes):
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
             try onActionQueue { try self.playUnderReservation(b, hexByID: hexes) }
+        case .completeRecordKept(let hexes, let why):
+            // D2: the record could not be told; the songs play and it is said.
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+            try onActionQueue {
+                try self.playUnderReservation(b, hexByID: hexes, note: libraryAddRecordKeptNote(why))
+            }
         case .partial(let found, _):
             // A superseded play asks nothing (review I1).
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
@@ -1215,10 +1221,11 @@ final class DiscoverScene: Scene {
     /// The final play, back inside the boundary: only while nothing has moved
     /// since the reservation (an output or data-source switch, or another
     /// play). The songs that were added stay either way.
-    private func playUnderReservation(_ b: DiscoverLibraryPhaseB, hexByID: [String: String]) throws {
+    private func playUnderReservation(_ b: DiscoverLibraryPhaseB, hexByID: [String: String],
+                                      note: String? = nil) throws {
         var thrown: Error?
         let check = try routing.whileReserved(b.reservation) {
-            do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context) } catch { thrown = error }
+            do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context, note: note) } catch { thrown = error }
         }
         if let thrown { throw thrown }
         switch check {
@@ -1238,7 +1245,7 @@ final class DiscoverScene: Scene {
     /// in container order either way (the app queue never asks Music to
     /// shuffle it). A whole-container play leaves Music's shuffle as it is.
     private func playVerified(_ plan: LibraryAddPlan, hexByID: [String: String],
-                              context: DiscoverLibraryPlayContext) throws {
+                              context: DiscoverLibraryPlayContext, note: String? = nil) throws {
         let songs = discoverQueueSongs(orderedIDs: plan.orderedIDs, hexByID: hexByID, rows: context.rows)
         if context.disableShuffle, !songs.isEmpty {
             // Best effort, as the shipped script was: a refusal plays in order anyway.
@@ -1248,8 +1255,14 @@ final class DiscoverScene: Scene {
                                                  queue: queuePlayer) {
             throw ActionError(message: why)
         }
-        status.post(discoverPlayingLine(context.label, playing: songs.count, of: plan.playableOccurrences,
-                                        cantCheck: plan.cantCheck.count))
+        let line = discoverPlayingLine(context.label, playing: songs.count, of: plan.playableOccurrences,
+                                       cantCheck: plan.cantCheck.count)
+        if let note {
+            // D2: a record that could not be told is said with the play.
+            status.post(line + ". " + note, error: true, untilStateChange: true)
+        } else {
+            status.post(line)
+        }
     }
 
     /// Enter on a station row. The same station op Radio's Enter reaches.

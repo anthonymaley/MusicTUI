@@ -31,14 +31,16 @@
 //      transaction that has submitted nothing yet is never removed by
 //      another's completion.
 //
-// Expiry (Anthony's ruling R-1, 2026-12-20): an id whose batch is still
-// `sending` or `unknown` 24 hours after its transaction was recorded stops
-// counting as on its way. Nothing retries it by itself (recovery stays
-// read-only); a FRESH yes may add it again, and only when Companion's
-// relations read still confirms it absent (the play path decides that from a
-// new membership read). An id whose batch Companion confirmed `sent` does not
-// expire. An entry from before `createdAt` existed is stamped the first time
-// the record is rewritten, so it expires 24 hours after that.
+// Expiry (Anthony's ruling R-1, 2026-12-20, extended by his D2 the same day):
+// an id still unverified 24 hours after its transaction was recorded stops
+// counting as on its way, whatever its batch says (`sending`, `unknown`, or
+// `sent` by Companion's word but never seen in the library). Nothing retries
+// it by itself (recovery stays read-only); a FRESH yes may add it again, and
+// only when Companion's relations read still confirms it absent (the play path
+// decides that from a new membership read). An entry from before `createdAt`
+// existed is stamped the first time the record is LOADED (D2), with the
+// record file's modification time: no later than when it was written, so it
+// expires on time, and the stamp is written back at once.
 //
 // Concurrency (review B4): every read and every read-modify-write holds an
 // exclusive `flock` on a sibling lock file (`pending-adds.json.lock`), so two
@@ -106,20 +108,19 @@ struct PendingLibraryAdd: Codable, Equatable {
     }
 
     /// Whether `expiry` has passed since it was recorded. An entry with no
-    /// `createdAt` has not (it is stamped when the record is next written).
+    /// `createdAt` has not; the store stamps every such entry as it loads
+    /// the record (D2), so none is ever seen here without one.
     func isExpired(now: Date, expiry: TimeInterval) -> Bool {
         guard let createdAt else { return false }
         return now.timeIntervalSince(createdAt) >= expiry
     }
 
     /// The ids that still stop a re-add at `now`: every unverified submitted
-    /// id, except, once the entry has expired, those whose batches were never
-    /// confirmed sent (`sending` or `unknown`, R-1).
+    /// id until the entry expires, then none (R-1 for `sending`/`unknown`,
+    /// D2 for `sent`: a song Companion said it added but that never appeared
+    /// is not blocked forever either).
     func blockingIDs(now: Date, expiry: TimeInterval) -> Set<String> {
-        let unverified = unverifiedSubmittedIDs
-        guard isExpired(now: now, expiry: expiry) else { return unverified }
-        let confirmed = Set(batches.filter { $0.outcome == .sent }.flatMap(\.ids))
-        return unverified.intersection(confirmed)
+        isExpired(now: now, expiry: expiry) ? [] : unverifiedSubmittedIDs
     }
 }
 
@@ -180,7 +181,7 @@ final class PendingLibraryAddsStore {
     /// Every pending transaction. No file: none. A file that cannot be read
     /// throws (fail closed).
     func load() throws -> [PendingLibraryAdd] {
-        try locked { try loadLocked() }
+        try locked { try loadMigratingLocked() }
     }
 
     /// Every id any pending transaction may have sent, has not verified, and
@@ -216,7 +217,7 @@ final class PendingLibraryAddsStore {
     /// block nothing any more are dropped (R-1).
     func update(_ body: (inout [PendingLibraryAdd]) throws -> Void) throws {
         try locked {
-            var adds = try loadLocked()
+            var adds = try loadMigratingLocked()
             try body(&adds)
             try writeLocked(tidy(adds))
         }
@@ -300,8 +301,26 @@ final class PendingLibraryAddsStore {
 
     // MARK: Inside the lock
 
-    /// Stamps entries that have no `createdAt`, and drops expired entries
-    /// that no longer block anything (R-1).
+    /// `loadLocked`, with D2's migration: an entry with no `createdAt` (written
+    /// before R-1) is stamped with the record file's modification time (when
+    /// it cannot be read, now), and the stamp is written back before anything
+    /// else reads or changes the record. The file's time is never earlier than
+    /// the entry's creation, so the entry expires no sooner than it should,
+    /// and no later than 24 hours after its record was last written. A
+    /// migration that cannot be written is reported (thrown): the store fails
+    /// closed rather than keep an entry that could block adds forever.
+    private func loadMigratingLocked() throws -> [PendingLibraryAdd] {
+        var adds = try loadLocked()
+        guard adds.contains(where: { $0.createdAt == nil }) else { return adds }
+        let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        let stamp = modified ?? now()
+        for i in adds.indices where adds[i].createdAt == nil { adds[i].createdAt = stamp }
+        try writeLocked(adds)
+        return adds
+    }
+
+    /// Stamps entries that have no `createdAt` (a belt: loading already
+    /// stamped them), and drops expired entries, which block nothing (R-1, D2).
     private func tidy(_ adds: [PendingLibraryAdd]) -> [PendingLibraryAdd] {
         let at = now()
         return adds.compactMap { add in

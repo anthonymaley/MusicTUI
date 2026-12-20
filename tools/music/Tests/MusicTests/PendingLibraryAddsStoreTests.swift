@@ -172,7 +172,10 @@ final class PendingLibraryAddsStoreTests: XCTestCase {
         func advance(hours: Double) { date += hours * 3600 }
     }
 
-    func testAnUnconfirmedSubmissionStopsBlockingAfter24HoursButASentOneDoesNot() throws {
+    /// R-1, extended by Anthony's D2 (2026-12-20): every unverified submission
+    /// stops blocking a re-add after 24 hours, a CONFIRMED `sent` one that
+    /// never appeared included.
+    func testEveryUnverifiedSubmissionStopsBlockingAfter24HoursSentIncluded() throws {
         let store = PendingLibraryAddsStore(path: path)
         let clock = WallClock()
         store.now = { clock.date }
@@ -180,36 +183,131 @@ final class PendingLibraryAddsStoreTests: XCTestCase {
         _ = try store.beginBatch(txn: "B", ids: ["2"], recording: entry("B", ["2"]))
         try store.finishBatch(txn: "B", ids: ["2"], outcome: .unknown)                       // stuck unknown
         _ = try store.beginBatch(txn: "C", ids: ["3"], recording: entry("C", ["3"]))
-        try store.finishBatch(txn: "C", ids: ["3"], outcome: .sent)                          // confirmed sent
+        try store.finishBatch(txn: "C", ids: ["3"], outcome: .sent)                          // sent, never appeared
 
         clock.advance(hours: 23.9)
         XCTAssertEqual(try store.unverifiedSubmittedIDs(), ["1", "2", "3"])
 
         clock.advance(hours: 0.2)
-        XCTAssertEqual(try store.unverifiedSubmittedIDs(), ["3"],
-                       "only sending/unknown expire; a confirmed send keeps blocking")
+        XCTAssertEqual(try store.unverifiedSubmittedIDs(), [],
+                       "a song Companion said it sent but that never appeared blocked a re-add past a day")
         XCTAssertEqual(try store.load().first?.createdAt, Date(timeIntervalSince1970: 1_800_000_000))
 
-        // The next write drops the two expired entries: they block nothing.
+        // The next write drops all three: they block nothing.
         try store.update { _ in }
-        XCTAssertEqual(try store.load().map(\.txn), ["C"])
+        XCTAssertEqual(try store.load(), [])
     }
 
-    func testAnEntryFromBeforeCreatedAtIsStampedAndExpiresADayLater() throws {
+    private let legacyRecord = #"{"adds":[{"authorized":["1"],"batches":[{"ids":["1"],"outcome":"sent"}],"destination":"library","orderedIDs":["1"],"preexisting":[],"songs":{},"title":"GTA VI","txn":"old"}],"version":1}"#
+
+    private func writeLegacy(modified: Date) throws {
+        try Data(legacyRecord.utf8).write(to: URL(fileURLWithPath: path))
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: path)
+    }
+
+    /// D2: an entry from before `createdAt` existed is stamped the moment the
+    /// record is LOADED, with the file's modification time, and the stamp is
+    /// written back, so a record that is only ever read cannot keep it
+    /// blocking forever.
+    func testAnEntryFromBeforeCreatedAtIsStampedOnLoadFromTheFilesTime() throws {
         let store = PendingLibraryAddsStore(path: path)
         let clock = WallClock()
         store.now = { clock.date }
-        // Written by an earlier build: no createdAt in the file.
-        let legacy = #"{"adds":[{"authorized":["1"],"batches":[{"ids":["1"],"outcome":"sending"}],"destination":"library","orderedIDs":["1"],"preexisting":[],"songs":{},"title":"GTA VI","txn":"old"}],"version":1}"#
-        try Data(legacy.utf8).write(to: URL(fileURLWithPath: path))
-        XCTAssertNil(try store.load().first?.createdAt)
-        clock.advance(hours: 48)
-        XCTAssertEqual(try store.unverifiedSubmittedIDs(), ["1"], "an unstamped entry expired at once")
+        let written = clock.date - 2 * 3600
+        try writeLegacy(modified: written)
 
-        try store.update { _ in }   // the first rewrite stamps it
-        XCTAssertEqual(try store.load().first?.createdAt, clock.date)
-        clock.advance(hours: 24)
+        XCTAssertEqual(try store.unverifiedSubmittedIDs(), ["1"], "a two-hour-old entry stopped blocking")
+        // Stamped and written back: another store reading the file sees the stamp.
+        let raw = try String(contentsOfFile: path, encoding: .utf8)
+        XCTAssertTrue(raw.contains("createdAt"), raw)
+        XCTAssertEqual(try PendingLibraryAddsStore(path: path).load().first?.createdAt, written)
+
+        clock.advance(hours: 22.1)
+        XCTAssertEqual(try store.unverifiedSubmittedIDs(), [], "it did not expire a day after it was written")
+    }
+
+    /// A legacy record last written more than a day ago expires on its first
+    /// read, and is gone at the next write.
+    func testALegacyEntryWrittenOverADayAgoExpiresOnItsFirstRead() throws {
+        let store = PendingLibraryAddsStore(path: path)
+        let clock = WallClock()
+        store.now = { clock.date }
+        try writeLegacy(modified: clock.date - 30 * 3600)
         XCTAssertEqual(try store.unverifiedSubmittedIDs(), [])
+        try store.update { _ in }
+        XCTAssertEqual(try store.load(), [])
+    }
+
+    /// A migration that cannot be written is reported, not swallowed: the
+    /// store fails closed.
+    func testAMigrationThatCannotBeWrittenIsReported() throws {
+        let store = PendingLibraryAddsStore(path: path)
+        try writeLegacy(modified: Date())
+        store.sync = { _ in -1 }
+        XCTAssertThrowsError(try store.unverifiedSubmittedIDs())
+        store.sync = { fsync($0) }
+        XCTAssertNotNil(try store.load().first?.createdAt)
+    }
+
+    // MARK: - D2: a journal transition that fails is said, never swallowed
+
+    private func addSeams(_ companion: LibraryAddAndVerifyTests.FakeCompanion, failWritesAfter phase: PendingLibraryAddPhase,
+                          store: PendingLibraryAddsStore) -> LibraryAddVerifySeams {
+        let check = LibraryAddAndVerifyTests.FakeCheck(companion)
+        return LibraryAddVerifySeams(
+            arrival: LibraryArrivalSeams(lookup: { try companion.lookup(catalogueIDs: $0) },
+                                         verify: { try check.verify($0, $1) }, clock: FakeArrivalClock().clock),
+            checkpoint: { reached in if reached == phase { store.sync = { _ in -1 } } })
+    }
+
+    /// The batch's outcome cannot be recorded: the add stops there and says
+    /// so; nothing more is sent, nothing plays, and the record still holds
+    /// the batch as on its way (the safe side).
+    func testAnOutcomeTheRecordCannotTakeStopsTheAddAndIsSaid() throws {
+        let store = PendingLibraryAddsStore(path: path)
+        let companion = LibraryAddAndVerifyTests.FakeCompanion()
+        let all = (1...60).map { String(9000 + $0) }
+        let plan = LibraryAddPlan(title: "GTA VI", orderedIDs: all, owned: [:], toAdd: all, waiting: [], cantCheck: [])
+        let outcome = try libraryAddAndVerify(plan, consent: testAddConsent(all, title: "GTA VI"), library: companion,
+                                              store: store, seams: addSeams(companion, failWritesAfter: .batchSending,
+                                                                            store: store))
+        XCTAssertEqual(outcome, .refused(libraryAddRecordFailedLine("GTA VI", sent: 50, of: 60,
+                                                                    why: pendingAddsUnwritable)))
+        XCTAssertEqual(companion.adds.map(\.count), [50], "a second batch went out")
+        store.sync = { fsync($0) }
+        XCTAssertEqual(try store.load().first?.batches.map(\.outcome), [.sending])
+    }
+
+    /// A refused batch the record cannot drop: the refusal says the songs
+    /// stay marked as on their way.
+    func testABatchTheRecordCannotDropIsSaidWithTheRefusal() throws {
+        let store = PendingLibraryAddsStore(path: path)
+        let companion = LibraryAddAndVerifyTests.FakeCompanion()
+        companion.addError = SpanDACLibraryOpError.failed("Companion said no.")
+        let plan = LibraryAddPlan(title: "GTA VI", orderedIDs: ["9001"], owned: [:], toAdd: ["9001"], waiting: [],
+                                  cantCheck: [])
+        let outcome = try libraryAddAndVerify(plan, consent: testAddConsent(["9001"], title: "GTA VI"),
+                                              library: companion, store: store,
+                                              seams: addSeams(companion, failWritesAfter: .batchSending, store: store))
+        guard case .refused(let why) = outcome else { return XCTFail("\(outcome)") }
+        // Dropping the only batch removes the file, so the failing sync is the
+        // directory's: "couldn't make sure ... was saved".
+        XCTAssertTrue(why.hasSuffix(libraryAddRecordNotClearedNote(pendingAddsNotDurable)), why)
+    }
+
+    /// Every song verified but the record cannot be told: the songs still
+    /// play, and the outcome carries why.
+    func testAFinishTheRecordCannotTakeStillPlaysAndIsSaid() throws {
+        let store = PendingLibraryAddsStore(path: path)
+        let companion = LibraryAddAndVerifyTests.FakeCompanion()
+        let plan = LibraryAddPlan(title: "GTA VI", orderedIDs: ["9001"], owned: [:], toAdd: ["9001"], waiting: [],
+                                  cantCheck: [])
+        let outcome = try libraryAddAndVerify(plan, consent: testAddConsent(["9001"], title: "GTA VI"),
+                                              library: companion, store: store,
+                                              seams: addSeams(companion, failWritesAfter: .verifying, store: store))
+        guard case .completeRecordKept(let hexes, let why) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertEqual(Set(hexes.keys), ["9001"])
+        XCTAssertEqual(why, pendingAddsNotDurable, "the finished record's removal could not be made durable")
     }
 
     /// After expiry: the automatic path stays read-only (no consent, nothing
