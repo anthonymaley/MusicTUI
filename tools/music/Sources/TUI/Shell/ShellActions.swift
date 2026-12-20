@@ -196,6 +196,8 @@ func require(_ ok: Bool, _ message: String) throws {
 /// reflects the effect on its next tick.
 final class ActionRunner {
     private let queue = DispatchQueue(label: "music.shell.actions")
+    /// Set on `queue`, so `supersedingMark()` can tell it is running there.
+    private let queueKey = DispatchSpecificKey<Bool>()
     private let status: StatusStore
     private let onSuperseding: (() -> Void)?
     /// The Mac route's note of SpanDAC refusing to make the DAC the Mac's output
@@ -216,6 +218,7 @@ final class ActionRunner {
         self.status = status
         self.onSuperseding = onSuperseding
         self.routeRefusal = routeRefusal
+        queue.setSpecific(key: queueKey, value: true)
     }
 
     /// Blocks until every action queued so far has run. Tests only.
@@ -243,6 +246,24 @@ final class ActionRunner {
         supersedingLock.lock()
         defer { supersedingLock.unlock() }
         return supersedingEpoch != activeSupersedingEpoch
+    }
+
+    /// A mark for work the CURRENT action hands off the queue (review round
+    /// 2, I3): the superseding epoch the running action was enqueued at. Off
+    /// the queue it is the latest epoch. `isSuperseded(since:)` then says
+    /// whether the person pressed anything that starts, pauses, skips, jumps,
+    /// shuffles or switches after that action.
+    func supersedingMark() -> Int {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return DispatchQueue.getSpecific(key: queueKey) != nil ? activeSupersedingEpoch : supersedingEpoch
+    }
+
+    /// True once a superseding action was enqueued after `mark`.
+    func isSuperseded(since mark: Int) -> Bool {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return supersedingEpoch != mark
     }
 
     /// Called on `queue` when a multi-step native jump cancels while holding a

@@ -1077,17 +1077,37 @@ final class DiscoverScene: Scene {
     /// The job stops at its next look once the play is superseded (another
     /// play, a switch) or a newer job starts; only the final play goes back
     /// on the action queue, in its turn, and re-enters under the reservation.
+    ///
+    /// Review round 2, I3: the job also stops once the person presses anything
+    /// newer that starts, pauses, skips, jumps, shuffles or switches (the
+    /// action runner's superseding actions, marked as of the action that
+    /// started this play), so a wait never ends by playing over his Pause or
+    /// Skip. Stopping is the supersession stop: no further add is sent, the
+    /// next look is still read-only and recorded (adds already sent stay
+    /// reconciled), and nothing plays or asks. Once stale, the job's progress
+    /// and errors are not posted either; a data-source switch still says so.
     private func startPhaseB(_ b: DiscoverLibraryPhaseB) {
         let routing = self.routing
         let status = self.status
+        let actions = self.actions
+        let mark = actions.supersedingMark()
         libraryWorker.start { [weak self] job in
-            let shouldStop = { job.isCancelled || routing.reservationCheck(b.reservation) != .holds }
+            /// Superseded by something newer: nothing more of this job speaks.
+            let stale = {
+                job.isCancelled || actions.isSuperseded(since: mark)
+                    || routing.reservationCheck(b.reservation) == .superseded
+            }
+            let shouldStop = { stale() || routing.reservationCheck(b.reservation) != .holds }
+            /// Whether an error may still be said: not once stale, except the
+            /// switch's own sentence (an Output switch is itself a superseding
+            /// action, and he should still hear why nothing played).
+            let speaks = { !stale() || routing.reservationCheck(b.reservation) == .sourceChanged }
             do {
                 try self?.runPhaseB(b, shouldStop: shouldStop)
             } catch let error as ActionError {
-                status.post(error.message, error: true, untilStateChange: true)
+                if speaks() { status.post(error.message, error: true, untilStateChange: true) }
             } catch {
-                status.post("Play failed.", error: true, untilStateChange: true)
+                if speaks() { status.post("Play failed.", error: true, untilStateChange: true) }
             }
         }
     }
@@ -1103,7 +1123,8 @@ final class DiscoverScene: Scene {
             arrival: LibraryArrivalSeams(lookup: { try ops.lookup(catalogueIDs: $0) },
                                          verify: { try verifyLibraryAliasesBatch($0, timeout: $1, run: run) },
                                          clock: arrivalClock,
-                                         progress: { status.post($0, ttl: 60) },
+                                         // A superseded wait's progress is not posted (review round 2, I3).
+                                         progress: { line in if !shouldStop() { status.post(line, ttl: 60) } },
                                          shouldStop: shouldStop),
             policy: arrivalPolicy)
         let outcome = try libraryAddAndVerify(b.plan, consent: b.consent, library: ops, store: b.context.store,

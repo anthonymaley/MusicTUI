@@ -121,10 +121,11 @@ final class OptionBWorkerTests: XCTestCase {
 
     // MARK: - Off the action queue
 
-    /// A wait in progress does not hold up a transport action: Pause, queued
-    /// while the album's songs are still on their way, runs at once; the
-    /// album plays once they arrive.
-    func testATransportActionIsNotBlockedByAPendingWait() throws {
+    /// A wait in progress does not hold up the action queue: an action queued
+    /// while the album's songs are still on their way (Volume, which starts
+    /// nothing) runs at once; the album plays once they arrive. (Pause, which
+    /// review round 2 I3 makes cancel the autoplay, is below.)
+    func testAnActionIsNotBlockedByAPendingWait() throws {
         let r = try rig()
         r.scene.libraryAddConsent = pressesA
         r.lib.aliasVisible = false            // the songs have not appeared yet
@@ -133,10 +134,10 @@ final class OptionBWorkerTests: XCTestCase {
         XCTAssertEqual(r.clock.waiting.wait(timeout: .now() + 10), .success, "the wait never started")
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "the add went before the wait")
 
-        var paused = false
-        r.actions.run("Pause") { paused = true }
+        var ran = false
+        r.actions.run("Volume") { ran = true }
         drain(r.actions, 2)
-        XCTAssertTrue(paused, "Pause was held up behind the wait")
+        XCTAssertTrue(ran, "the action was held up behind the wait")
         XCTAssertEqual(r.queue.plays.count, 0, "played before the songs were there")
 
         r.lib.aliasVisible = true
@@ -145,6 +146,106 @@ final class OptionBWorkerTests: XCTestCase {
         drain(r.actions)
         XCTAssertEqual(r.queue.plays.count, 1, "the album never played")
         XCTAssertEqual(r.queue.hexes.first, rows.compactMap { r.lib.owned[$0.id] })
+    }
+
+    // MARK: - Review round 2, I3: newer transport and queue actions cancel the autoplay
+
+    /// Pause, Skip, an Up Next jump (a "Play" action) or Shuffle pressed during
+    /// the wait runs at once AND cancels the album's autoplay: nothing plays
+    /// over it when the songs arrive, nothing is added again, the look after it
+    /// still records what arrived (read-only reconciliation), and nothing is
+    /// said over his action.
+    func testATransportOrQueueActionDuringTheWaitCancelsTheAutoplay() throws {
+        for label in ["Pause", "Skip", "Play", "Shuffle"] {
+            let r = try rig()
+            r.scene.libraryAddConsent = pressesA
+            r.lib.aliasVisible = false
+            playAlbum(r)
+            drain(r.actions)
+            XCTAssertEqual(r.clock.waiting.wait(timeout: .now() + 10), .success, "\(label): the wait never started")
+
+            var ran = false
+            r.actions.run(label) { ran = true }
+            drain(r.actions, 2)
+            XCTAssertTrue(ran, "\(label) was held up behind the wait")
+
+            let store = try XCTUnwrap(r.scene.pendingAdds)
+            XCTAssertEqual(try store.unverifiedSubmittedIDs(), Set(rows.map(\.id)), "\(label): the add is on its way")
+            let looksBefore = r.mac.ops("slice.libraryLookup").count
+            r.lib.aliasVisible = true
+            r.clock.release()
+            r.scene.libraryWorker.waitUntilIdle()
+            drain(r.actions)
+
+            XCTAssertEqual(r.queue.plays.count, 0, "\(label): the wait played over the person's action")
+            XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "\(label): added again")
+            XCTAssertGreaterThan(r.mac.ops("slice.libraryLookup").count, looksBefore,
+                                 "\(label): no read-only look after the cancel")
+            XCTAssertEqual(try store.unverifiedSubmittedIDs(), [],
+                           "\(label): the look after the cancel did not reconcile what arrived")
+            XCTAssertNotEqual(r.status.current()?.isError, true, "\(label): \(r.status.current()?.text ?? "")")
+        }
+    }
+
+    /// An action that starts nothing (Seek) does not cancel it.
+    func testAnActionThatStartsNothingKeepsTheAutoplay() throws {
+        let r = try rig()
+        r.scene.libraryAddConsent = pressesA
+        r.lib.aliasVisible = false
+        playAlbum(r)
+        drain(r.actions)
+        XCTAssertEqual(r.clock.waiting.wait(timeout: .now() + 10), .success)
+        r.actions.run("Seek") {}
+        drain(r.actions, 2)
+        r.lib.aliasVisible = true
+        r.clock.release()
+        r.scene.libraryWorker.waitUntilIdle()
+        drain(r.actions)
+        XCTAssertEqual(r.queue.plays.count, 1)
+    }
+
+    /// An error the job meets after the person moved on is not said over his
+    /// action: here Companion refuses the add while he presses Pause.
+    func testAnErrorAfterTheJobWasSupersededIsNotPosted() throws {
+        let r = try rig()
+        r.scene.libraryAddConsent = pressesA
+        r.mac.adds = [.refuse("Companion is busy.")]
+        let actions = r.actions
+        r.mac.onAdd = { _ in actions.run("Pause") {} }
+        playAlbum(r)
+        drain(r.actions)
+        r.scene.libraryWorker.waitUntilIdle()
+        drain(r.actions)
+        XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1)
+        XCTAssertEqual(r.queue.plays.count, 0)
+        XCTAssertNotEqual(r.status.current()?.isError, true, r.status.current()?.text ?? "")
+
+        // The control: the same refusal with no newer action is said.
+        let c = try rig()
+        c.scene.libraryAddConsent = pressesA
+        c.mac.adds = [.refuse("Companion is busy.")]
+        playAlbum(c)
+        drain(c.actions)
+        c.scene.libraryWorker.waitUntilIdle()
+        drain(c.actions)
+        XCTAssertEqual(c.status.current()?.isError, true, "the control's refusal was not said")
+    }
+
+    /// The mark: work handed off by the running action is superseded only by
+    /// actions enqueued after THAT action, not by one that starts nothing.
+    func testTheSupersedingMarkIsTheRunningActionsOwn() {
+        let actions = ActionRunner(status: StatusStore())
+        var mark = -1
+        let marked = DispatchSemaphore(value: 0)
+        actions.run("Play") { mark = actions.supersedingMark(); marked.signal() }
+        XCTAssertEqual(marked.wait(timeout: .now() + 5), .success)
+        XCTAssertFalse(actions.isSuperseded(since: mark))
+        actions.run("Volume") {}
+        drain(actions)
+        XCTAssertFalse(actions.isSuperseded(since: mark), "an action that starts nothing superseded it")
+        actions.run("Pause") {}
+        drain(actions)
+        XCTAssertTrue(actions.isSuperseded(since: mark))
     }
 
     /// A newer play during the wait supersedes it: nothing plays, and no
