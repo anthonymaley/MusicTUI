@@ -868,6 +868,17 @@ final class RoutingCoordinator {
         return RoutingReservation(epoch: _epoch, dataEpoch: _dataEpoch, playSerial: _playSerial)
     }
 
+    /// Whether `reservation` still holds, read without entering the ordering
+    /// boundary (only `state`): for work running OUTSIDE it (the library reads,
+    /// the add and the wait, review I1) to stop early. The same answers as
+    /// `whileReserved`, in the same order; only `whileReserved` may act on it.
+    func reservationCheck(_ reservation: RoutingReservation) -> RoutingReservationCheck {
+        state.lock(); defer { state.unlock() }
+        guard case .consistent(.spandacMac, .musicApp) = composedSelection(),
+              (_epoch, _dataEpoch) == (reservation.epoch, reservation.dataEpoch) else { return .sourceChanged }
+        return _playSerial == reservation.playSerial ? .holds : .superseded
+    }
+
     /// PHASE B's gate. Enters the ordering boundary with the same re-entry
     /// guard as `perform`, and runs `body` ONLY IF MusicTUI still has SpanDAC
     /// data on its own output, both epochs equal the reservation's, and no

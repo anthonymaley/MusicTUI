@@ -192,13 +192,15 @@ struct LibraryArrivalSeams {
     var clock: LibraryArrivalClock
     var progress: (String) -> Void = { _ in }
     /// True once the play this wait serves was superseded or cancelled: the
-    /// wait returns `.stopped` at its next look, and no further add is sent.
+    /// wait returns `.stopped` after its next look (read-only, recorded), and
+    /// no further add is sent.
     var shouldStop: () -> Bool = { false }
 }
 
 /// Polls until every id in `ids` (the songs the play needs; repeats are
 /// looked at once) is verified, the deadline passes, the reads keep failing,
-/// or `shouldStop`.
+/// or `shouldStop` (checked after each look, so the look that follows a
+/// supersession still reconciles the record).
 ///
 /// `hints`: a persistent ID (hex) per id from membership or the record. It is
 /// a hint only: it counts once the check finds exactly one track with it, and
@@ -215,7 +217,6 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
     let deadline = seams.clock.now() + policy.deadline(songs: wanted.count)
     var consecutiveErrors = 0
     while true {
-        if seams.shouldStop() { return .stopped }
         var changed: [String: PendingLibraryAddSong] = [:]
         var failure: String?
 
@@ -290,6 +291,10 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
 
         let waiting = wanted.filter { verified[$0] == nil }
         if waiting.isEmpty { return .complete(verified) }
+        // Superseded or cancelled: stop after this look. The look itself is
+        // read-only and kept, so the record learns what arrived (review I1:
+        // reconciliation after a submitted write is never skipped).
+        if seams.shouldStop() { return .stopped }
         if seams.clock.now() >= deadline { return .partial(found: verified, waiting: waiting) }
         seams.progress(libraryArrivalProgressLine(waiting: waiting.count, of: wanted.count))
         seams.clock.sleep(min(policy.interval, max(0, deadline - seams.clock.now())))

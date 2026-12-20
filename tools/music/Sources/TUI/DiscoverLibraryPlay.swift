@@ -216,16 +216,18 @@ func parseSelectedAirPlayNames(_ raw: String?) -> String? {
 // MARK: - What the scene carries across the boundary
 
 /// What a play needs after the boundary: its label and rows, the library ops
-/// and the record.
+/// and the record, and whether it plays from a chosen row (`disableShuffle`,
+/// see `DiscoverScene.playVerified`).
 struct DiscoverLibraryPlayContext {
     let label: String
     let rows: [MusicRow]
     let ops: SpanDACLibraryAdding
     let store: PendingLibraryAddsStore
+    var disableShuffle = false
 }
 
-/// An add-and-verify (or a read-only reconcile) reserved inside the boundary,
-/// to run after it.
+/// An add-and-verify (or a read-only reconcile, or the check of what he
+/// owns) reserved inside the boundary, to run after it.
 struct DiscoverLibraryPhaseB {
     let plan: LibraryAddPlan
     let consent: LibraryAddConsent?
@@ -241,3 +243,54 @@ struct DiscoverLibraryPhaseB {
         return DiscoverLibraryPhaseB(plan: again, consent: nil, context: context, reservation: reservation)
     }
 }
+
+// MARK: - The worker the waits run on (review I1)
+
+/// Runs a Discover play's slow part (the add, the wait for the songs to
+/// appear, the check of what he owns) OFF the shell's serial action queue, so
+/// Play, Pause, Skip, Output and Esc are never queued behind a wait of up to
+/// two minutes. One job at a time: a newer job cancels the one before it,
+/// which stops at its next look (each poll, and before every add).
+///
+/// `inline` runs each job on the caller's thread, at once: for tests that
+/// drive a whole play through the action queue and then assert.
+final class LibraryPlayWorker {
+    /// One job's cancellation flag.
+    final class Job {
+        private let lock = NSLock()
+        private var cancelled = false
+        var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return cancelled }
+        func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+    }
+
+    let isInline: Bool
+    private let queue = DispatchQueue(label: "music.shell.library-play")
+    private let lock = NSLock()
+    private var current: Job?
+
+    init(inline: Bool = false) { isInline = inline }
+
+    /// Cancels the running job (if any) and runs `body` with a new one.
+    @discardableResult
+    func start(_ body: @escaping (Job) -> Void) -> Job {
+        let job = Job()
+        lock.lock()
+        current?.cancel()
+        current = job
+        lock.unlock()
+        if isInline { body(job) } else { queue.async { body(job) } }
+        return job
+    }
+
+    /// Cancels the running job, if any.
+    func cancelCurrent() {
+        lock.lock(); current?.cancel(); lock.unlock()
+    }
+
+    /// Blocks until every job started so far has finished. Tests only.
+    func waitUntilIdle() { queue.sync {} }
+}
+
+/// Turns Music's shuffle off before a play from a chosen row (review I5): the
+/// same command the shipped Discover play sent, as its own script.
+let discoverShuffleOffScript = "set shuffle enabled to false"

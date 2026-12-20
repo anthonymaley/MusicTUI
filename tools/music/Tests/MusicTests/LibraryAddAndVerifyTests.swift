@@ -570,8 +570,9 @@ final class LibraryAddAndVerifyTests: XCTestCase {
         XCTAssertEqual(try store.load(), [])
     }
 
-    /// A wait that is cancelled stops at its next look and plays nothing.
-    func testACancelledWaitStopsAtItsNextLook() throws {
+    /// A wait that is cancelled stops after its next look and plays nothing;
+    /// that look is read-only and recorded (review I1).
+    func testACancelledWaitStopsAfterItsNextLookAndRecordsIt() throws {
         let companion = FakeCompanion()
         companion.defaultLag = 50
         let clock = FakeArrivalClock()
@@ -581,6 +582,20 @@ final class LibraryAddAndVerifyTests: XCTestCase {
                                               library: companion, store: store, seams: s)
         XCTAssertEqual(outcome, .stopped(sent: 2, of: 2))
         XCTAssertLessThan(clock.sleeps.count, 5, "it kept waiting after it was cancelled")
+        XCTAssertEqual(companion.adds.count, 1)
+    }
+
+    /// Superseded after the add: the songs that arrived are still recorded
+    /// and the finished transaction removed, though nothing plays.
+    func testASupersededWaitStillReconcilesWhatArrived() throws {
+        let companion = FakeCompanion()
+        let check = FakeCheck(companion)
+        var s = seams(companion, check, clock: FakeArrivalClock())
+        s.arrival.shouldStop = { !companion.adds.isEmpty }   // superseded right after the add
+        let outcome = try libraryAddAndVerify(plan(ids(2), companion: companion), consent: consent(ids(2)),
+                                              library: companion, store: store, seams: s)
+        guard case .complete = outcome else { return XCTFail("\(outcome)") }   // the caller checks before playing
+        XCTAssertEqual(try store.load(), [], "the record kept a finished add")
     }
 
     // MARK: - The consent's own reason (review I3)

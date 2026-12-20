@@ -204,6 +204,33 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
 
     /// R1 sweep: Enter on an album song with no one to say yes: nothing is
     /// added, nothing plays, and the line says what would have been added.
+    /// Review I5, decided 2026-12-20: Enter on a row (play from here) turns
+    /// Music's shuffle off before the play, as the shipped Discover play did,
+    /// because he chose an order; `p` on the whole album leaves it alone. Both
+    /// queue in container order.
+    func testPlayFromHereTurnsShuffleOffAndPlayAllLeavesIt() {
+        for fromHere in [true, false] {
+            let f = fixture()
+            let scripts = ScriptLog()
+            var seams = f.lib.seams
+            let inner = seams.run
+            seams.run = { scripts.add($0); return inner($0) }
+            f.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: seams)
+            if fromHere {
+                drillIn(f)
+                enter(f, row: 1)
+            } else {
+                loadRails(f)
+                f.scene.playAllFromRail(f.scene.rails[0].items[0])
+                drain(f.actions)
+            }
+            let slice = fromHere ? Array(rows[1...]) : rows
+            XCTAssertEqual(f.queue.hexes, [slice.compactMap { f.lib.owned[$0.id] }], "in container order")
+            XCTAssertEqual(scripts.all.filter { $0 == discoverShuffleOffScript }.count, fromHere ? 1 : 0,
+                           fromHere ? "play from here kept Music's shuffle" : "play all touched Music's shuffle")
+        }
+    }
+
     func testR1WithoutConsentAnAlbumSongAddsNothing() {
         let f = fixture()
         f.scene.libraryAddConsent = nil
@@ -290,4 +317,12 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         assertAlbumPathUntouched(f)
         assertNoContainer(f)
     }
+}
+
+/// The scripts a test's runner was handed, in order.
+final class ScriptLog {
+    private let lock = NSLock()
+    private var scripts: [String] = []
+    func add(_ s: String) { lock.lock(); scripts.append(s); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return scripts }
 }

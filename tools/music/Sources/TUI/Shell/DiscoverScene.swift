@@ -222,7 +222,7 @@ final class DiscoverScene: Scene {
     var libraryOps: SpanDACLibraryAdding?
 
     /// R1 (2026-12-20): a TEST's stand-in for the person answering the consent
-    /// prompt. Asked, synchronously and inside the routing boundary, only when
+    /// prompt. Asked, synchronously and after the routing boundary, only when
     /// a play would add songs, with exactly the songs it would add; it answers
     /// a consent minted for that request or nil (Cancel). NIL IN PRODUCTION:
     /// the shell's `promptCenter` asks instead, off the boundary.
@@ -249,6 +249,11 @@ final class DiscoverScene: Scene {
     /// The write-ahead record of adds on their way. Nil: the one beside
     /// mode.json (`RoutingCoordinator.pendingLibraryAddsStore`).
     var pendingAdds: PendingLibraryAddsStore?
+
+    /// Where a play's add, wait and identity check run (review I1): a
+    /// background worker off the action queue. Tests that drive a whole play
+    /// through the action queue hand in an inline one (`wireOptionB`).
+    var libraryWorker = LibraryPlayWorker()
 
     /// The wait's monotonic clock and policy (tests hand in a fake clock).
     var arrivalClock = LibraryArrivalClock.live
@@ -885,13 +890,12 @@ final class DiscoverScene: Scene {
         func libraryOps() -> SpanDACLibraryAdding {
             injectedOps ?? routing.dataClient().libraryWrites()
         }
-        // What the boundary decided, for the work after it: a prompt to show,
-        // or an add-and-verify (and its reservation) to run.
-        // The prompt's fence is minted HERE, inside the branch that raises it
-        // (review B3): a switch or any newer play between the prompt and the
-        // [A] replay's write supersedes the yes.
-        var promptToShow: (request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence)?
-        var phaseB: DiscoverLibraryPhaseB?
+        // What the boundary decided, for the work after it: the label, the
+        // kind, whether the route is on, and the reservation the branch took.
+        // The prompt's fence is minted from THAT reservation after the
+        // boundary (review B3, I1): a switch or any newer play between the
+        // branch and the [A] replay's write supersedes the yes.
+        var phaseA: (label: String, kind: PlaybackItemKind, routeOn: Bool, reservation: RoutingReservation)?
         // The [A] path re-runs this same play with the minted consent.
         let replay: (LibraryAddConsent) throws -> Void = { [weak self] consent in
             try self?.route(action, catalogIDs: catalogIDs, disableShuffle: disableShuffle,
@@ -940,62 +944,17 @@ final class DiscoverScene: Scene {
                                 throw ActionError(message: pickASpanDACOutput)
                             }
                         }
+                        // Inside the boundary only what is cheap: the label, the
+                        // kind, whether the Mac DAC route is on, and the
+                        // reservation. Companion's capability and membership
+                        // reads, the record and the check of what he owns run
+                        // after it (review I1), so a slow read never holds
+                        // the coordinator's lock.
                         let label = path == .add ? (track?.title ?? musicAppTitle) : musicAppTitle
-                        let ops = libraryOps()
-                        guard ops.canAdd else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
-                        let membership = self.membershipSource ?? discoverLibraryMembership(ops: ops)
-                        let store = self.pendingAdds ?? routing.pendingLibraryAddsStore
-                        let pending: Set<String>
-                        do { pending = try store.unverifiedSubmittedIDs() } catch {
-                            throw ActionError(message: error.localizedDescription)
-                        }
-                        let routeOn = player.seams.route?.isOn() ?? false
                         let kind: PlaybackItemKind = path == .add ? .song
                             : (albumTitle != nil || copy?.kind == .albumContainer ? .album : .playlist)
-                        let decision = decideDiscoverMusicAppPlay(
-                            title: label, ids: catalogIDs, statuses: membership.membership(of: catalogIDs),
-                            pending: pending, surface: searchOrigin ? .searchRow : .discoverRail, kind: kind,
-                            output: routeOn ? .macDACRoute : .musicAppAirPlay)
-                        let context = DiscoverLibraryPlayContext(label: label, rows: nowRows ?? [], ops: ops,
-                                                                 store: store)
-                        switch decision {
-                        case .unavailable(let why):
-                            throw ActionError(message: why)
-                        case .cantCheck(let request):
-                            promptToShow = (request, routeOn, LibraryAddFence.routingForReplay(routing))
-                        case .needsConsent(let plan, let request):
-                            guard let consent = given ?? askConsent?(request) else {
-                                promptToShow = (request, routeOn, LibraryAddFence.routingForReplay(routing))
-                                return
-                            }
-                            // Exactly the songs he agreed to, under the fence he
-                            // agreed under (fewer is allowed: one that turned up
-                            // owned is not added).
-                            guard consent.permits(.addSongs(plan.toAdd)) else {
-                                throw ActionError(message: given?.fence?.isCurrent == false
-                                    ? LibraryAddConsentError.superseded(fence: "routing").localizedDescription
-                                    : LibraryAddConsentError.wrongIDs.localizedDescription)
-                            }
-                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: consent, context: context,
-                                                           reservation: try routing.reservationForThisBranch())
-                        case .reconcile(let plan):
-                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
-                                                           reservation: try routing.reservationForThisBranch())
-                        case .playOwned(let plan):
-                            // One batched read verifies what he owns. All of it:
-                            // play now, inside the boundary. Otherwise the wait
-                            // below finds them (or offers what is there).
-                            let hexes = plan.owned.compactMapValues { persistentIDHex(fromAlias: $0) }
-                            let names = (try? verifyLibraryAliasesBatch(Array(Set(hexes.values)).sorted(),
-                                                                        run: player.seams.run)) ?? [:]
-                            let verified = hexes.filter { names[$0.value] == .present }
-                            if verified.count == plan.playable.count {
-                                try self.playVerified(plan, hexByID: verified, context: context)
-                                return
-                            }
-                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
-                                                           reservation: try routing.reservationForThisBranch())
-                        }
+                        phaseA = (label, kind, player.seams.route?.isOn() ?? false,
+                                  try routing.reservationForThisBranch())
                     case .handoff, .stationURL:
                         throw ActionError(message: pickASpanDACOutput)
                     }
@@ -1022,12 +981,57 @@ final class DiscoverScene: Scene {
             throw ActionError(message: error.message)
         }
         // Outside the boundary from here on.
-        if let promptToShow {
-            askForConsent(promptToShow.request, routeOn: promptToShow.routeOn, fence: promptToShow.fence,
-                          replay: replay)
-            return
+        guard let phaseA else { return }
+        let ops = libraryOps()
+        guard ops.canAdd else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
+        let membership = self.membershipSource ?? discoverLibraryMembership(ops: ops)
+        let store = self.pendingAdds ?? routing.pendingLibraryAddsStore
+        let pending: Set<String>
+        do { pending = try store.unverifiedSubmittedIDs() } catch {
+            throw ActionError(message: error.localizedDescription)
         }
-        if let phaseB { try runPhaseB(phaseB) }
+        let decision = decideDiscoverMusicAppPlay(
+            title: phaseA.label, ids: catalogIDs, statuses: membership.membership(of: catalogIDs),
+            pending: pending, surface: searchOrigin ? .searchRow : .discoverRail, kind: phaseA.kind,
+            output: phaseA.routeOn ? .macDACRoute : .musicAppAirPlay)
+        // Nothing acts on reads made for a play that is no longer the current
+        // one: a switch says so, a newer play speaks for itself.
+        switch routing.reservationCheck(phaseA.reservation) {
+        case .holds: break
+        case .sourceChanged: throw ActionError(message: sourceChangedNothingPlayed)
+        case .superseded: return
+        }
+        let context = DiscoverLibraryPlayContext(label: phaseA.label, rows: nowRows ?? [], ops: ops, store: store,
+                                                 disableShuffle: disableShuffle)
+        // The prompt's fence binds to the reservation the branch took, never
+        // to the serial now (F1's caveat for review I1): a play admitted
+        // since makes the yes stale rather than current.
+        let fence = LibraryAddFence.routingForReplay(routing, reservation: phaseA.reservation)
+        switch decision {
+        case .unavailable(let why):
+            throw ActionError(message: why)
+        case .cantCheck(let request):
+            askForConsent(request, routeOn: phaseA.routeOn, fence: fence, replay: replay)
+        case .needsConsent(let plan, let request):
+            guard let consent = given ?? askConsent?(request) else {
+                askForConsent(request, routeOn: phaseA.routeOn, fence: fence, replay: replay)
+                return
+            }
+            // Exactly the songs he agreed to, under the fence he agreed under
+            // (fewer is allowed: one that turned up owned is not added). The
+            // consent's own reason when it refuses (review I3).
+            if let refusal = consent.batchRefusal(.addSongs(plan.toAdd, storefront: plan.storefront)) {
+                throw ActionError(message: refusal.localizedDescription)
+            }
+            startPhaseB(DiscoverLibraryPhaseB(plan: plan, consent: consent, context: context,
+                                              reservation: phaseA.reservation))
+        case .reconcile(let plan), .playOwned(let plan):
+            // Read-only: what he owns, and what an earlier add sent, are
+            // checked by identity (one batched read) and played; anything not
+            // there yet is waited on.
+            startPhaseB(DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
+                                              reservation: phaseA.reservation))
+        }
     }
 
     // MARK: - Option B: the prompt, the add-and-verify, the play
@@ -1067,9 +1071,31 @@ final class DiscoverScene: Scene {
         return parseSelectedAirPlayNames(cataloguePlayer.seams.run(selectedAirPlayNamesScript())) ?? musicTUIOutputName
     }
 
-    /// The add (when consented) and the wait, outside the boundary, then the
-    /// play back inside it under the reservation.
-    private func runPhaseB(_ b: DiscoverLibraryPhaseB) throws {
+    /// Starts the add (when consented), the wait and the check of what he
+    /// owns on the library worker, OFF the action queue (review I1): a wait
+    /// of up to two minutes never holds up Play, Pause, Skip, Output or Esc.
+    /// The job stops at its next look once the play is superseded (another
+    /// play, a switch) or a newer job starts; only the final play goes back
+    /// on the action queue, in its turn, and re-enters under the reservation.
+    private func startPhaseB(_ b: DiscoverLibraryPhaseB) {
+        let routing = self.routing
+        let status = self.status
+        libraryWorker.start { [weak self] job in
+            let shouldStop = { job.isCancelled || routing.reservationCheck(b.reservation) != .holds }
+            do {
+                try self?.runPhaseB(b, shouldStop: shouldStop)
+            } catch let error as ActionError {
+                status.post(error.message, error: true, untilStateChange: true)
+            } catch {
+                status.post("Play failed.", error: true, untilStateChange: true)
+            }
+        }
+    }
+
+    /// The add (when consented) and the wait, on the library worker, then the
+    /// play back on the action queue, inside the boundary, under the
+    /// reservation.
+    private func runPhaseB(_ b: DiscoverLibraryPhaseB, shouldStop: @escaping () -> Bool) throws {
         let status = self.status
         let run = cataloguePlayer.seams.run
         let ops = b.context.ops
@@ -1077,7 +1103,8 @@ final class DiscoverScene: Scene {
             arrival: LibraryArrivalSeams(lookup: { try ops.lookup(catalogueIDs: $0) },
                                          verify: { try verifyLibraryAliasesBatch($0, timeout: $1, run: run) },
                                          clock: arrivalClock,
-                                         progress: { status.post($0, ttl: 60) }),
+                                         progress: { status.post($0, ttl: 60) },
+                                         shouldStop: shouldStop),
             policy: arrivalPolicy)
         let outcome = try libraryAddAndVerify(b.plan, consent: b.consent, library: ops, store: b.context.store,
                                               seams: seams)
@@ -1085,16 +1112,16 @@ final class DiscoverScene: Scene {
         case .refused(let why):
             throw ActionError(message: why)
         case .stopped(let sent, let total):
-            // Only a superseded consent stops it here: nothing more was sent.
-            if sent > 0, sent < total {
-                throw ActionError(message: libraryAddStoppedLine(b.context.label, sent: sent, of: total))
-            }
-            throw ActionError(message: LibraryAddConsentError.superseded(fence: "routing").localizedDescription)
+            try sayStopped(b, sent: sent, of: total)
         case .complete(let hexes):
-            try playUnderReservation(b, hexByID: hexes)
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+            try onActionQueue { try self.playUnderReservation(b, hexByID: hexes) }
         case .partial(let found, let waiting):
+            // A superseded play asks nothing (review I1).
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
             let total = found.count + waiting.count
             let prompt = ArrivalPrompt(title: b.context.label, available: found.count, total: total)
+            let inline = libraryWorker.isInline
             let answer: (ArrivalChoice) throws -> Void = { [weak self] choice in
                 guard let self else { return }
                 switch choice {
@@ -1104,14 +1131,20 @@ final class DiscoverScene: Scene {
                     }
                     try self.playUnderReservation(b, hexByID: found)
                 case .checkAgain:
-                    // Read-only: nothing is added again.
-                    try self.runPhaseB(b.reconcileOnly())
+                    // Read-only: nothing is added again. Back on the worker.
+                    if inline { try self.runPhaseB(b.reconcileOnly(), shouldStop: shouldStop) }
+                    else { self.startPhaseB(b.reconcileOnly()) }
                 case .cancel:
                     status.post(arrivalCancelledLine(b.context.label))
                 }
             }
             if let arrivalChoice {
-                try answer(arrivalChoice(prompt))
+                let choice = arrivalChoice(prompt)
+                if choice == .playAvailable {
+                    try onActionQueue { try answer(choice) }
+                } else {
+                    try answer(choice)
+                }
             } else if let center = promptCenter {
                 let actions = self.actions
                 center.present(prompt, onChoice: { choice in actions.run("Play") { try answer(choice) } })
@@ -1119,6 +1152,28 @@ final class DiscoverScene: Scene {
                 throw ActionError(message: "Only \(found.count) of \(total) songs of '\(b.context.label)' are in your library so far, so nothing played.")
             }
         }
+    }
+
+    /// A play that stopped before it played: a switch says so; a newer play
+    /// speaks for itself, so this one says only that it stopped part-way
+    /// through its adds (an add that finished needs no word: the songs are
+    /// his, as he agreed).
+    private func sayStopped(_ b: DiscoverLibraryPhaseB, sent: Int, of total: Int) throws {
+        if sent > 0, sent < total {
+            status.post(libraryAddStoppedLine(b.context.label, sent: sent, of: total), error: true,
+                        untilStateChange: true)
+            return
+        }
+        if routing.reservationCheck(b.reservation) == .sourceChanged {
+            throw ActionError(message: sourceChangedNothingPlayed)
+        }
+    }
+
+    /// Runs `body` on the action queue in its turn (the final play must not
+    /// overtake or interleave with a Pause or Skip pressed meanwhile). An
+    /// inline worker is already on it.
+    private func onActionQueue(_ body: @escaping () throws -> Void) throws {
+        if libraryWorker.isInline { try body() } else { actions.run("Play", body) }
     }
 
     /// The final play, back inside the boundary: only while nothing has moved
@@ -1140,9 +1195,19 @@ final class DiscoverScene: Scene {
 
     /// Plays the verified songs by identity: the Mac DAC route's player on the
     /// route, the app queue otherwise. No temporary playlist.
+    ///
+    /// Shuffle (review I5, decided 2026-12-20): a play from a chosen row
+    /// (`disableShuffle`, play from here) turns Music's shuffle off first, as
+    /// the shipped Discover play did, because he chose an order; the queue is
+    /// in container order either way (the app queue never asks Music to
+    /// shuffle it). A whole-container play leaves Music's shuffle as it is.
     private func playVerified(_ plan: LibraryAddPlan, hexByID: [String: String],
                               context: DiscoverLibraryPlayContext) throws {
         let songs = discoverQueueSongs(orderedIDs: plan.orderedIDs, hexByID: hexByID, rows: context.rows)
+        if context.disableShuffle, !songs.isEmpty {
+            // Best effort, as the shipped script was: a refusal plays in order anyway.
+            _ = cataloguePlayer.seams.run(discoverShuffleOffScript)
+        }
         if let why = playVerifiedSongsOnMusicTUI(label: context.label, songs: songs, route: cataloguePlayer.seams.route,
                                                  queue: queuePlayer) {
             throw ActionError(message: why)
