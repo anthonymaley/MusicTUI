@@ -694,7 +694,7 @@ final class DiscoverScene: Scene {
     }
 
     /// `read` is where the song's row was read (the rails, or a search);
-    /// `searchOrigin` marks a search result for the coordinator.
+    /// `searchOrigin` marks a search result (the planner's surface).
     private func playRailSong(_ item: DiscoverItem, read: RowsRead?, searchOrigin: Bool,
                               nowRows: [MusicRow]? = nil) -> SceneAction {
         // See `playFromHere` for why this door reads the selection.
@@ -727,7 +727,7 @@ final class DiscoverScene: Scene {
     }
 
     /// `read` is where the container's row was read (the rails, or a
-    /// search); `searchOrigin` marks a search album for the coordinator.
+    /// search); `searchOrigin` marks a search album (the planner's surface).
     private func playAllFromRail(_ item: DiscoverItem, read rowRead: RowsRead?, searchOrigin: Bool) {
         // See `playFromHere` for why this door reads the selection.
         guard api != nil || !shippedPathNeedsTheSignIn else {
@@ -907,14 +907,14 @@ final class DiscoverScene: Scene {
                             searchOrigin: searchOrigin, nowRows: nowRows, consent: consent)
         }
         do {
-            // `searchOrigin`: a search play refuses on the MusicTUI output
-            // inside the coordinator, before any body below runs.
+            // A search play routes as any Discover play (D4); `searchOrigin`
+            // only names its surface for the planner below.
             // A replay of a prompted play is refused before admission when
             // another play was admitted since the prompt: admitting it would
             // itself supersede that newer play's reservation.
             try routing.perform(action, expecting: expecting,
                                 expectingPlaySerial: given?.fence?.replayAfterPlaySerial,
-                                origin: origin, searchOrigin: searchOrigin,
+                                origin: origin,
                 musicApp: { path in
                     switch path {
                     case .shipped:

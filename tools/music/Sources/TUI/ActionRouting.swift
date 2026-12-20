@@ -795,9 +795,6 @@ let finishSwitchingToSpanDAC =
 let notAvailableWithSpanDACData = "Not available with \(companionName) data in this version."
 
 /// C-EPOCH: a read-then-play whose stamp moved. CHOSEN wording.
-/// Said instead of a play started from Discover's catalogue search on the
-/// MusicTUI output (ruling 2026-11-03 17:40: search plays on SpanDAC only).
-let searchPlaysOnSpanDACOnly = "Search plays on the \(companionName) output for now. Pick \(companionName) on the Output tab."
 let sourceChangedNothingPlayed = "Output or MusicTUI's music source changed; nothing was played."
 /// A play that waited for its turn found another chosen-music play admitted
 /// first (the play serial moved), so it no longer describes what he asked for.

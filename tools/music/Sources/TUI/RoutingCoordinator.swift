@@ -550,7 +550,7 @@ final class RoutingCoordinator {
                  musicApp: () throws -> Void,
                  source: (SourceAppClient) throws -> Void,
                  unaffected: () throws -> Void) throws {
-        try route(action, expecting: expecting, expectingPlaySerial: nil, origin: nil, searchOrigin: false,
+        try route(action, expecting: expecting, expectingPlaySerial: nil, origin: nil,
                   shippedOnly: true, claim: nil,
                   musicApp: { _ in try musicApp() },
                   source: source, unaffected: unaffected)
@@ -570,14 +570,13 @@ final class RoutingCoordinator {
     ///   every body. `.source` runs `source` with the OUTPUT client, except a
     ///   pure read, which gets the DATA client (SpanDAC on this Mac): a read
     ///   has no output. Nothing falls back on either axis.
-    /// - `searchOrigin`: the play was started from Discover's catalogue search
-    ///   (a result, or a track of an album opened from one). On the MusicTUI
-    ///   output it refuses with `searchPlaysOnSpanDACOnly` here (except on the Mac
-    ///   DAC route, where it takes the `.add` path, P7), at admission
-    ///   and under the lock, before the path is chosen and before any body
-    ///   (phase A, an add, the lifecycle, a player) runs (ruling 2026-11-03
-    ///   17:40: search plays on the SpanDAC output only). Every other branch
-    ///   ignores it.
+    /// A play started from Discover's catalogue search routes exactly as any
+    /// other Discover play (Anthony's D4, 2026-12-20, lifting his ruling of
+    /// 2026-11-03 17:40 that kept search plays on the Companion output): on a
+    /// MusicTUI output with Companion's data it takes the catalogue `.add` or
+    /// `.addContainer` path on AirPlay, plain Mac and the Mac DAC route alike,
+    /// where membership, the planner and the [A]/[Esc] prompt decide. The
+    /// coordinator no longer needs to know a play came from search.
     /// - `expectingPlaySerial`: the play serial the caller's card was made
     ///   under. Checked with the two epochs, inside the same boundary and
     ///   before any branch: if another chosen-music play has been admitted
@@ -594,13 +593,12 @@ final class RoutingCoordinator {
                  expecting: (epoch: Int, dataEpoch: Int)?,
                  expectingPlaySerial: Int? = nil,
                  origin: PlayOrigin? = nil,
-                 searchOrigin: Bool = false,
                  claim: (() throws -> Void)? = nil,
                  musicApp: (MusicTUIPlayPath) throws -> Void,
                  source: (SourceAppClient) throws -> Void,
                  unaffected: () throws -> Void) throws {
         try route(action, expecting: expecting, expectingPlaySerial: expectingPlaySerial, origin: origin,
-                  searchOrigin: searchOrigin, shippedOnly: false, claim: claim,
+                  shippedOnly: false, claim: claim,
                   musicApp: musicApp, source: source, unaffected: unaffected)
     }
 
@@ -614,7 +612,6 @@ final class RoutingCoordinator {
                        expecting: (epoch: Int, dataEpoch: Int)?,
                        expectingPlaySerial: Int?,
                        origin: PlayOrigin?,
-                       searchOrigin: Bool,
                        shippedOnly: Bool,
                        claim: (() throws -> Void)?,
                        musicApp: (MusicTUIPlayPath) throws -> Void,
@@ -654,28 +651,13 @@ final class RoutingCoordinator {
                 admitAPlay()
                 try source(client)
             case .musicApp:
-                // A play from the catalogue search never reaches the MusicTUI
-                // output: refused before its path, so before any body runs.
-                // On the Mac DAC route (P7, D3) it does not refuse: it takes
-                // the catalogue `.add` path (added to the library through
-                // SpanDAC's data on this Mac, then played through MusicTUI's
-                // player). The route is the Mac row's saved choice AND the
-                // selection is SpanDAC data on the MusicTUI output; anything
-                // else still refuses.
+                // A play from the catalogue search takes the same path as any
+                // Discover play (D4, 2026-12-20, lifting the 2026-11-03
+                // ruling): membership, the planner and the [A]/[Esc] prompt,
+                // then a play by identity, on every MusicTUI output.
                 //
-                // DELIBERATE BOUNDARY (review I6, 2026-12-20): on AirPlay and
-                // plain-Mac MusicTUI outputs a search play is NOT routed
-                // through membership and the planner, owned songs included:
-                // Anthony's ruling of 2026-11-03 17:40 keeps search plays on
-                // the Companion output. The Mac DAC route's `.add` path goes
-                // through membership, the planner and the consent prompt.
-                // Lifting this is his call (the Option B plan's §1.1 names
-                // Search on AirPlay; the ruling has not been revisited).
-                if searchOrigin, action.playsChosenMusic, !isMacRouteSelection(now) {
-                    throw ActionError(message: searchPlaysOnSpanDACOnly)
-                }
-                // The DJ's artist mix likewise: SpanDAC output only, refused
-                // before its path and before any body runs.
+                // The DJ's artist mix: SpanDAC output only, refused before its
+                // path and before any body runs.
                 if origin == .djArtistMix, action.playsChosenMusic { throw ActionError(message: djArtistMixSpanDACOnly) }
                 let path = try musicTUIPath(for: action, origin: origin, in: now)
                 if shippedOnly, path != .shipped { throw ActionError(message: pickASpanDACOutput) }
@@ -1361,13 +1343,6 @@ final class RoutingCoordinator {
         case .openData:
             break
         }
-    }
-
-    /// True when the Mac DAC route is the chosen route and the selection is
-    /// the one the route plays on: the MusicTUI output with SpanDAC data (P7).
-    private func isMacRouteSelection(_ selection: EffectiveSelection) -> Bool {
-        guard case .consistent(.spandacMac, .musicApp) = selection else { return false }
-        return macRouteStore.isOn
     }
 
     /// Which body the `.musicApp` branch runs. Everything is the shipped body
