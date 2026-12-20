@@ -16,75 +16,17 @@
 <meta name="twitter:title" content="Apple Music terminal apps compared: MusicTUI vs the field">
 <meta name="twitter:description" content="A comparison of Apple Music TUI and CLI projects for the terminal, feature by feature.">
 <meta name="twitter:image" content="https://musictui.com/assets/og.png">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%230a0d12'/%3E%3Ctext x='50' y='68' font-family='monospace' font-size='56' fill='%233fe07a' text-anchor='middle'%3E%E2%99%AB%3C/text%3E%3C/svg%3E">
-<style>
-@font-face{
-  font-family:'JetBrains Mono';
-  font-style:normal;
-  font-weight:400 800;
-  font-display:swap;
-  src:url("assets/fonts/jbmono-var.woff2") format('woff2');
-}
-:root{--bg:#0a0d12;--bg2:#0e131a;--panel:#0d1218;--panel2:#111823;--line:#1b2430;--text:#d6dde5;--muted:#8a94a0;--dim:#586471;--cyan:#5cd6e0;--accent:#3fe07a;}
-*{box-sizing:border-box;}
-body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;-webkit-font-smoothing:antialiased;}
-a{color:var(--cyan);text-decoration:none;transition:color .15s;}
-a:hover{color:var(--accent);}
-::selection{background:rgba(63,224,122,.22);color:#fff;}
-.wrap{max-width:1180px;margin:0 auto;padding-left:26px;padding-right:26px;}
-.rule{display:flex;align-items:baseline;gap:14px;}
-.rule h2{margin:0;font-size:15px;color:var(--cyan);letter-spacing:.02em;font-weight:600;}
-.rule .ln{flex:1;height:1px;background:var(--line);}
-.dots{display:flex;align-items:center;gap:8px;}
-.dots span{width:11px;height:11px;border-radius:50%;display:inline-block;}
-.d1{background:#ff5f56;}.d2{background:#ffbd2e;}.d3{background:#27c93f;}
-.ghbtn{display:inline-flex;align-items:center;gap:7px;color:var(--text);border:1px solid var(--line);background:var(--panel2);padding:7px 13px;border-radius:8px;transition:border-color .15s,color .15s,transform .12s;}
-.ghbtn:hover{border-color:var(--accent);color:var(--accent);}
-.ghbtn:active{transform:scale(.97);}
-p{font-size:15px;line-height:1.65;color:var(--muted);max-width:760px;}
-p strong{color:var(--text);}
-.tablewrap{border:1px solid var(--line);border-radius:12px;overflow-x:auto;margin:28px 0;}
-table{border-collapse:collapse;min-width:900px;width:100%;font-size:13px;}
-th{background:var(--panel2);color:var(--muted);font-weight:600;text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);font-size:12.5px;}
-th:first-child{min-width:210px;}
-td{padding:11px 14px;border-top:1px solid var(--line);background:var(--panel);color:var(--muted);vertical-align:top;}
-td:first-child{color:var(--text);}
-.yes{color:var(--accent);}
-.no{color:var(--dim);}
-.part{color:#ffbd2e;}
-.profile{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:20px 22px;margin:14px 0;}
-.profile h3{margin:0 0 8px;font-size:15px;color:#fff;}
-.profile p{margin:0;font-size:13.5px;max-width:none;}
-footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:34px 4px 6px;color:var(--dim);font-size:12.5px;border-top:1px solid var(--line);margin-top:44px;}
-@media (prefers-reduced-motion: reduce){
-  .ghbtn:active{transform:none;}
-}
-</style>
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/manrope.css"><link rel="stylesheet" href="/assets/mono.css"><link rel="stylesheet" href="/guide.css?v=readable-1">
 <script defer src="https://cloud.umami.is/script.js" data-website-id="5303dfa0-cc8b-47bf-b04a-12fc2222462b"></script>
 </head>
-<body>
-<div style="position:relative;min-height:100vh;background:radial-gradient(1200px 620px at 78% -8%, rgba(92,214,224,.07), transparent 60%), radial-gradient(1000px 560px at 8% 12%, rgba(63,224,122,.055), transparent 62%), var(--bg);">
+<body><a class="skip-link" href="#guide-main">Skip to comparison</a><header><a class="brand" href="/"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav aria-label="Main navigation"><a href="/features/">Features</a><a href="/tui/">TUI</a><a href="/guide/">Guide</a><a href="/#install">Install</a></nav></header>
+<main class="comparison" id="guide-main"><h1>Apple Music terminal apps compared</h1>
+<p>This comparison uses the project READMEs from July 2026. Follow the links in the table for current details. If something is out of date, <a href="https://github.com/anthonymaley/musictui/issues" data-umami-event="compare-issue">open an issue</a> and I'll update it.</p>
 
-  <header style="position:sticky;top:0;z-index:50;backdrop-filter:blur(10px);background:rgba(10,13,18,.82);border-bottom:1px solid var(--line);">
-    <div class="wrap" style="padding-top:11px;padding-bottom:11px;display:flex;align-items:center;gap:18px;">
-      <div class="dots"><span class="d1"></span><span class="d2"></span><span class="d3"></span></div>
-      <div style="color:var(--muted);font-size:13px;"><a href="/" style="color:var(--cyan);">♫ music</a> <span style="color:var(--dim);">— compare</span></div>
-      <nav style="margin-left:auto;display:flex;align-items:center;gap:22px;font-size:13.5px;">
-        <a href="/" style="color:var(--muted);">home</a>
-        <a class="ghbtn" href="https://github.com/anthonymaley/musictui" data-umami-event="github-compare">GitHub <span style="color:var(--dim);">↗</span></a>
-      </nav>
-    </div>
-  </header>
 
-  <section class="wrap" style="padding-top:56px;padding-bottom:20px;">
-    <h1 style="margin:0 0 18px;font-size:34px;line-height:1.15;font-weight:800;letter-spacing:-.01em;color:#fff;max-width:820px;">Apple Music in the terminal: how the projects actually compare</h1>
-    <p>Most terminal projects for Apple Music are transport wrappers. Play, pause, skip, volume, sometimes a search. That's useful, and some do it with real charm. MusicTUI makes a different bet: the terminal as a full Apple Music client. A tabbed TUI, multi-room AirPlay that verifies its routes against actual network sessions, library browsing with real cover art, playlist management, an equalizer, and a natural-language layer for Claude Code.</p>
-    <p>Claims about the other projects come from their own READMEs as of July 2026, linked so you can check. If something is out of date, <a href="https://github.com/anthonymaley/musictui/issues" data-umami-event="compare-issue">open an issue</a> and I'll update it.</p>
-  </section>
-
-  <section class="wrap" style="padding-bottom:30px;">
-    <div class="rule" style="margin-bottom:6px;"><h2>♫ Feature by feature</h2><div class="ln"></div></div>
-    <div class="tablewrap">
+  <section class="wrap">
+    <h2>Features</h2>
+    <div class="tablewrap" tabindex="0" role="region" aria-label="Feature comparison, scroll horizontally">
       <table>
         <tr>
           <th>Feature</th>
@@ -111,47 +53,34 @@ footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-betw
         <tr><td>Extra requirements</td><td>Swift 5.9+ only when no prebuilt bottle matches your Mac; Apple Developer account only for search/library/discovery</td><td>Viu, fzf</td><td>Rust 1.70+</td><td>Cider (paid app), Node</td><td>Go toolchain</td><td>Node</td></tr>
       </table>
     </div>
-    <p style="font-size:12.5px;color:var(--dim);">Feature rows come from each README as of July 2026. Star counts move; check the repos.</p>
+
   </section>
 
-  <section class="wrap" style="padding-bottom:30px;">
-    <div class="rule" style="margin-bottom:16px;"><h2>♫ The other projects</h2><div class="ln"></div></div>
+  <section class="wrap">
+    <h2>The other projects</h2>
 
     <div class="profile">
-      <h3><a href="https://github.com/mcthomas/Apple-Music-CLI-Player" data-umami-event="competitor-mcthomas">Apple-Music-CLI-Player</a>: the incumbent</h3>
-      <p>The most established project here (~170+ stars) and the lightest: a shell script you can read in one sitting, with a charming now-playing widget and fzf-driven fuzzy playback. If you want zero build steps and transport with taste, it's a fine choice. It doesn't try to be a client: no catalog search, no playlist management, one-output AirPlay via an optional snippet.</p>
+      <h3><a href="https://github.com/mcthomas/Apple-Music-CLI-Player" data-umami-event="competitor-mcthomas">Apple-Music-CLI-Player</a></h3>
+      <p>This shell script offers a now-playing widget and fuzzy search with fzf. An optional snippet adds single-speaker AirPlay.</p>
     </div>
     <div class="profile">
-      <h3><a href="https://github.com/ori0o0p/apple-music-tui" data-umami-event="competitor-rust-tui">apple-music-tui (Rust)</a>: the vim-keys remote</h3>
-      <p>A Rust remote controller with vim keys. Its artwork renders through the iTerm2/Kitty/WezTerm graphics protocols, same as MusicTUI since 3.6.0. Scope is playback, volume, progress, and search. Early days (no stars yet when I checked), and worth watching.</p>
+      <h3><a href="https://github.com/ori0o0p/apple-music-tui" data-umami-event="competitor-rust-tui">apple-music-tui (Rust)</a></h3>
+      <p>This Rust remote supports Vim keys, volume, playback progress and search. It displays artwork in iTerm2, Kitty and WezTerm.</p>
     </div>
     <div class="profile">
-      <h3><a href="https://github.com/Mabylife/apple-music-tui" data-umami-event="competitor-npm-tui">apple-music-tui (npm)</a>: the Cider route</h3>
-      <p>A TypeScript TUI that drives <a href="https://cider.sh" data-umami-event="competitor-cider">Cider</a> rather than Music.app, which means Cider must be installed and running as the actual player. Full transport, search, and radio stations; self-described as in active development with bugs and missing features. If you already live in Cider, this fits; if you want the native Music.app (and your AirPlay groups), it's a second app in the chain.</p>
+      <h3><a href="https://github.com/Mabylife/apple-music-tui" data-umami-event="competitor-npm-tui">apple-music-tui (npm)</a></h3>
+      <p>This TypeScript interface controls <a href="https://cider.sh" data-umami-event="competitor-cider">Cider</a> for playback, search and radio. Cider needs to be installed and running.</p>
     </div>
     <div class="profile">
-      <h3><a href="https://github.com/limiu82214/lazyAppleMusic" data-umami-event="competitor-lazyapplemusic">lazyAppleMusic</a> and <a href="https://github.com/wiedymi/applemusic-cli" data-umami-event="competitor-applemusic-cli">applemusic-cli</a>: early sketches</h3>
-      <p>A Go/Bubble Tea TUI with playlist browsing and a known-issues list, and a single-commit TypeScript CLI for transport and local search. Both are honest early-stage projects, not daily drivers yet.</p>
+      <h3><a href="https://github.com/limiu82214/lazyAppleMusic" data-umami-event="competitor-lazyapplemusic">lazyAppleMusic</a> and <a href="https://github.com/wiedymi/applemusic-cli" data-umami-event="competitor-applemusic-cli">applemusic-cli</a></h3>
+      <p>lazyAppleMusic uses Go and Bubble Tea to browse playlists. applemusic-cli provides playback controls and local search in TypeScript.</p>
     </div>
   </section>
 
-  <section class="wrap" style="padding-bottom:30px;">
-    <div class="rule" style="margin-bottom:16px;"><h2>♫ Where MusicTUI is behind</h2><div class="ln"></div></div>
-    <p>MusicTUI is macOS-only by design (it drives the real Music.app, which is the point, but the Cider-based TUI can reach further). And catalog search, playlist CRUD via API, and discovery need an Apple Developer account ($99/yr), because Apple gates its API that way; playback, the TUI, AirPlay routing, and library browsing all work without it.</p>
+  <section class="wrap">
+    <h2>MusicTUI requirements</h2>
+    <p>MusicTUI runs on macOS 14 or later. Playback, AirPlay and library browsing work without a developer account. Direct access to Apple’s REST API for catalog search, discovery and playlist editing requires <a href="/guide/#setup">MusicKit setup</a>.</p>
   </section>
 
-  <section class="wrap" style="padding-bottom:40px;">
-    <div style="border:1px solid var(--line);border-radius:16px;background:linear-gradient(180deg,#0d1219,#0a0e14);padding:36px 40px;text-align:center;">
-      <h2 style="margin:0 0 10px;font-size:24px;color:#fff;font-weight:800;">See it run</h2>
-      <p style="margin:0 auto 22px;max-width:520px;">The <a href="/">homepage</a> has a 65-second demo of the TUI: playlists, speakers, library, and an album playing as its own queue.</p>
-      <a class="ghbtn" href="https://github.com/anthonymaley/musictui" style="font-size:14px;padding:11px 20px;">View on GitHub ↗</a>
-    </div>
-    <footer>
-      <div><span style="color:var(--cyan);">♫</span> music <span style="color:var(--line);">·</span> anthonymaley/musictui <span style="color:var(--line);">·</span> MIT</div>
-      <div style="display:flex;gap:20px;"><a href="/" style="color:var(--muted);">musictui.com</a><a href="https://github.com/anthonymaley/musictui" style="color:var(--muted);">GitHub ↗</a></div>
-    </footer>
-  </section>
-
-</div>
-</body>
-</html>
+<p><a href="/features/">Explore MusicTUI features →</a></p></main>
+<footer><a href="/">MusicTUI</a><a href="/guide/">Guide</a><a href="https://github.com/anthonymaley/MusicTUI" data-umami-event="github-footer">GitHub ↗</a><a href="#guide-main">Back to top ↑</a></footer></body></html>

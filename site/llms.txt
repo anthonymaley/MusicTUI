@@ -23,6 +23,9 @@ Playback, AirPlay, local library browsing, and local library search do not requi
 
 ## Links
 
+- Feature tour: https://musictui.com/features/
+- Terminal previews, shortcuts and scripting: https://musictui.com/tui/
+
 - Homepage: https://musictui.com/
 - Setup, capabilities, keyboard controls, commands, and authentication: https://musictui.com/guide/
 - Comparison: https://musictui.com/compare.html
