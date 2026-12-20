@@ -812,10 +812,11 @@ final class NowPlayingScene: Scene {
         return renderNow(frame: above, snapshot: snapshot) + renderDJBox(frame: frame, reserved: reserved)
     }
 
-    /// The bordered box: the request line (a dim "Make a request" while empty
-    /// and unfocused, a cursor while focused), then one line of words (what is
-    /// happening, what played, or why nothing did), then the artist picker
-    /// when there is one.
+    /// The bordered box, "Virtual DJ" in its top border: the request line (the
+    /// dim `DJBoxModel.placeholder` while empty and unfocused, cut to the box,
+    /// a cursor while focused), then one line of words (what is happening,
+    /// what played, or why nothing did), then the artist picker when there is
+    /// one.
     private func renderDJBox(frame: ShellFrame, reserved: Int) -> String {
         let model = djHost.model
         let top = frame.bodyY + frame.bodyHeight - reserved
@@ -832,14 +833,15 @@ final class NowPlayingScene: Scene {
         }
         var y = top
         out += ANSICode.moveTo(row: y, col: x)
-            + "\(edge)\u{256D}\(String(repeating: "\u{2500}", count: width - 2))\u{256E}\(reset)"
+            + "\(edge)\(labelledBorder(width: width, label: DJBoxModel.label, left: "\u{256D}", right: "\u{256E}"))\(reset)"
         y += 1
         if boxFocused {
             let win = DJBoxModel.visibleWindow(text: model.text, cursor: model.cursor, maxCells: inner)
             out += line(y, "\(ANSICode.brightWhite)\(win.before)\(ANSICode.cyan)\(DJBoxModel.caret)\(ANSICode.brightWhite)\(win.after)\(reset)",
                         visible: win.visibleWidth)
         } else if model.text.isEmpty {
-            out += line(y, "\(ANSICode.dim)\(DJBoxModel.placeholder)\(reset)", visible: DJBoxModel.placeholder.count)
+            let hint = clipToDisplayWidth(DJBoxModel.placeholder, maxCells: inner)
+            out += line(y, "\(ANSICode.dim)\(hint)\(reset)", visible: terminalDisplayWidth(hint))
         } else {
             let shown = clipToDisplayWidth(model.text, maxCells: inner)
             out += line(y, shown, visible: terminalDisplayWidth(shown))
