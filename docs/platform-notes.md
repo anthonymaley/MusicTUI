@@ -448,12 +448,16 @@ looks like a queue bug and is not.
 `set current playlist` is not writable, so there is no way to attach a context
 after the fact. It fails with error `-10006`.
 
-One workaround exists and is worth knowing about, though this project chose not
-to ship it. `play playlist "X"`, then `pause`, then `next track` repeated, then
-`play`, keeps the bounded context the whole way and lands on any chosen track
-silently. It costs one Apple Event per step, it has only been verified for
-sequential non shuffled playback, and on a setup where transport control travels
-over AirPlay that is a lot of control traffic to start one song.
+One workaround exists and is worth knowing about: `play playlist "X"`, then
+`pause`, then `next track` repeated, then `play`, keeps the bounded context the
+whole way and lands on any chosen track silently. It costs one Apple Event per
+step, it requires sequential non-shuffled playback, and on a setup where
+transport control travels over AirPlay that is a lot of control traffic to start
+one song. MusicTUI later adopted guarded paused stepping specifically for
+Discover "play from here" (`DiscoverCopySequencer`) and in-playlist native Up
+Next jumps (`NativePlaylistJump`), where collapsing `current playlist` to
+`Library` would otherwise trigger temporary-playlist cleanup or fail on
+non-library tracks.
 
 ## Autoplay decides whether a bounded play stays bounded
 

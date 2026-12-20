@@ -178,6 +178,11 @@ final class ActionRunner {
     /// (`route_output_refused`). An action whose play was refused says SpanDAC's
     /// sentence, not its own generic "Couldn't play ...".
     private let routeRefusal: RouteRefusalNote?
+    private let supersedingLock = NSLock()
+    private var supersedingEpoch = 0
+    private var activeSupersedingEpoch = 0
+    private var pendingNativeJumpPause = false
+    private var pausedJumpNotedInActiveAction = false
 
     /// `onSuperseding` runs ON the action queue, just before the body of any
     /// action in `supersedingLabels`: the shell's play confirmer is told that
@@ -206,12 +211,73 @@ final class ActionRunner {
     /// must not speak: anything that starts, pauses, skips or switches.
     static let supersedingLabels: Set<String> = wontPlayLabels.union(["Pause"])
 
+    /// True while a newer superseding user action has already been enqueued
+    /// after the action currently executing on `queue`. Long multi-step actions
+    /// (such as native playlist stepping) poll this so a newer keypress cuts
+    /// them short instead of waiting behind the full jump.
+    var isCurrentActionSuperseded: Bool {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return supersedingEpoch != activeSupersedingEpoch
+    }
+
+    /// Called on `queue` when a multi-step native jump cancels while holding a
+    /// temporary pause (or after stepping while paused). Ownership of that
+    /// temporary pause carries across any superseded replacement actions until
+    /// either a non-superseded transport action replaces playback or a
+    /// `"Play/pause"` toggle consumes it (staying paused instead of unpausing
+    /// an unintended intermediate track).
+    func noteCancelledPausedNativeJump() {
+        supersedingLock.lock()
+        pendingNativeJumpPause = true
+        pausedJumpNotedInActiveAction = true
+        supersedingLock.unlock()
+    }
+
+    /// Explicitly relinquish any inherited temporary pause ownership once
+    /// replacement playback has actually been started, even if a later action
+    /// superseded the confirmation wait.
+    func clearPendingNativeJumpPause() {
+        supersedingLock.lock()
+        pendingNativeJumpPause = false
+        pausedJumpNotedInActiveAction = false
+        supersedingLock.unlock()
+    }
+
     func run(_ label: String, _ body: @escaping () throws -> Void) {
         if Self.startingLabels.contains(label) { status.stateChanged() }
         let lasting = Self.wontPlayLabels.contains(label)
-        let supersede = Self.supersedingLabels.contains(label) ? onSuperseding : nil
+        let isSuperseding = Self.supersedingLabels.contains(label)
+        let supersede = isSuperseding ? onSuperseding : nil
+        let epochAtEnqueue: Int
+        supersedingLock.lock()
+        if isSuperseding { supersedingEpoch += 1 }
+        epochAtEnqueue = supersedingEpoch
+        supersedingLock.unlock()
         queue.async {
+            var skipPlayPause = false
+            self.supersedingLock.lock()
+            self.activeSupersedingEpoch = epochAtEnqueue
+            self.pausedJumpNotedInActiveAction = false
+            if isSuperseding, label == "Play/pause", self.pendingNativeJumpPause {
+                self.pendingNativeJumpPause = false
+                skipPlayPause = true
+            }
+            self.supersedingLock.unlock()
             supersede?()
+            if skipPlayPause {
+                self.status.post("Jump cancelled — playback paused.", ttl: 3)
+                return
+            }
+            defer {
+                if isSuperseding {
+                    self.supersedingLock.lock()
+                    if !self.pausedJumpNotedInActiveAction && self.supersedingEpoch == epochAtEnqueue {
+                        self.pendingNativeJumpPause = false
+                    }
+                    self.supersedingLock.unlock()
+                }
+            }
             // Only an action that starts something speaks SpanDAC's refusal.
             let refusal = lasting ? self.routeRefusal : nil
             refusal?.clear()

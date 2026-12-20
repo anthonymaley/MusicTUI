@@ -133,6 +133,14 @@ final class DiscoverCopyWatcher {
         lock.unlock()
     }
 
+    /// Thread-safe snapshot of currently watched Discover playlist/container
+    /// persistent IDs (uppercase 16-hex).
+    func watchedHexes() -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(watched.values.map { $0.hex.uppercased() })
+    }
+
     /// The poller's 1 s tick. No script when nothing is watched.
     func tick() {
         lock.lock()

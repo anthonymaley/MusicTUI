@@ -87,6 +87,7 @@ final class PlaybackPoller {
     private var surroundingQueueGeneration: Int = -1
     private var lastPollRoutingStamp: (epoch: Int, dataEpoch: Int)? = nil
     private var contextName = ""
+    private var contextPlaylistID: String? = nil
     private var artLines: [String] = []
     // Raw temp-file path backing `artLines` (extractArtwork()'s fixed path),
     // kept alongside it for the Now tab's kitty-graphics path — set/cleared at
@@ -455,7 +456,8 @@ final class PlaybackPoller {
     private func snapshot(outcome: PollOutcome) -> NowPlayingSnapshot {
         NowPlayingSnapshot(
             outcome: outcome, history: history, surrounding: surrounding,
-            contextName: contextName, artLines: artLines, artPath: artPath,
+            contextName: contextName, contextPlaylistID: contextPlaylistID,
+            artLines: artLines, artPath: artPath,
             queueEnded: qEnded, endedSource: endedSource,
             endedTrack: endedTrack, endedArtist: endedArtist, endedArtLines: endedArtLines,
             appQueueProvenance: surroundingQueueProvenance,
@@ -473,6 +475,7 @@ final class PlaybackPoller {
             surrounding = w.tracks
             surroundingQueueProvenance = .appQueue(aqID)
             contextName = w.name
+            contextPlaylistID = nil
             lastContext = nil
         } else {
             let ctx = pollContextQueue(np: np, backend: backend)
@@ -480,11 +483,13 @@ final class PlaybackPoller {
                 surrounding = pollAlbumTracks(for: np, backend: backend)
                 surroundingQueueProvenance = .native
                 contextName = np.album
+                contextPlaylistID = nil
                 lastContext = nil
             } else {
                 surrounding = ctx.tracks
                 surroundingQueueProvenance = .native
                 contextName = ctx.name
+                contextPlaylistID = ctx.playlistID
                 lastContext = ctx
             }
         }

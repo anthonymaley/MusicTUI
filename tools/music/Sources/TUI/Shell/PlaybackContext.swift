@@ -8,11 +8,21 @@ struct ContextQueue {
     let currentIndex: Int
     let total: Int
     let tracks: [TrackListEntry]   // index = real position in the current playlist
+    let playlistID: String?        // uppercase persistent ID of current playlist, when readable
+
+    init(name: String, currentIndex: Int, total: Int, tracks: [TrackListEntry], playlistID: String? = nil) {
+        self.name = name
+        self.currentIndex = currentIndex
+        self.total = total
+        self.tracks = tracks
+        self.playlistID = playlistID
+    }
 }
 
 /// Pure parse of the pollContextQueue result.
 /// Format: line 1 = context name, line 2 = current index, line 3 = total,
-/// line 4 = window start, then "index|title|artist" rows.
+/// line 4 = window start (optionally followed by `asFieldSep` + playlist persistent ID),
+/// then "index|title|artist" rows.
 func parseContextQueue(_ raw: String) -> ContextQueue {
     let lines = raw.components(separatedBy: "\n")
     guard lines.count >= 4 else { return ContextQueue(name: "", currentIndex: -1, total: 0, tracks: []) }
@@ -22,6 +32,14 @@ func parseContextQueue(_ raw: String) -> ContextQueue {
     // mark more than one row as current.
     let currentIndex = Int(lines[1].trimmingCharacters(in: .whitespaces)) ?? -1
     let total = Int(lines[2].trimmingCharacters(in: .whitespaces)) ?? 0
+    let line4Fields = lines[3].split(separator: asFieldSep, maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+    let parsedPlaylistID: String?
+    if line4Fields.count >= 2 {
+        let rawID = line4Fields[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        parsedPlaylistID = (!rawID.isEmpty && rawID.lowercased() != "missing value") ? rawID.uppercased() : nil
+    } else {
+        parsedPlaylistID = nil
+    }
     var tracks: [TrackListEntry] = []
     for line in lines.dropFirst(4) where !line.isEmpty {
         let f = line.split(separator: asFieldSep, maxSplits: 3).map(String.init)
@@ -32,7 +50,7 @@ func parseContextQueue(_ raw: String) -> ContextQueue {
             album: f.count >= 4 ? f[3] : nil
         ))
     }
-    return ContextQueue(name: name, currentIndex: currentIndex, total: total, tracks: tracks)
+    return ContextQueue(name: name, currentIndex: currentIndex, total: total, tracks: tracks, playlistID: parsedPlaylistID)
 }
 
 /// Fetch the current playlist's name + a window of tracks around the current
@@ -43,6 +61,10 @@ func pollContextQueue(np: NowPlayingState, backend: AppleScriptBackend = AppleSc
             try
                 set cp to current playlist
                 set cpName to name of cp
+                set cpID to ""
+                try
+                    set cpID to (persistent ID of cp) as text
+                end try
                 set ct to current track
                 set idx to index of ct
                 set total to count of tracks of cp
@@ -51,7 +73,7 @@ func pollContextQueue(np: NowPlayingState, backend: AppleScriptBackend = AppleSc
                 set endIdx to idx + 40
                 if endIdx > total then set endIdx to total
                 set fs to (ASCII character 31)
-                set output to cpName & linefeed & idx & linefeed & total & linefeed & startIdx
+                set output to cpName & linefeed & idx & linefeed & total & linefeed & startIdx & fs & cpID
                 if endIdx >= startIdx then
                     set ns to name of tracks startIdx thru endIdx of cp
                     set ars to artist of tracks startIdx thru endIdx of cp

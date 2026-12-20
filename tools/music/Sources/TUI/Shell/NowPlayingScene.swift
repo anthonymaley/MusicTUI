@@ -141,7 +141,16 @@ final class NowPlayingScene: Scene {
     private var pendingSource: ContinuationSource? = nil  // what ended, for the Shuffle action
     private var pendingFromStopped = false   // menu opened from an auto queue-end (playback stopped)
     private var wantsPlaylists = false
+    private var rawContextNameNow = ""       // raw Music.app context name from the latest snapshot
+    private var rawContextPlaylistIDNow: String? = nil  // uppercase persistent ID of Music.app's native current playlist
+    /// Sticky Discover ownership for the currently displayed native context:
+    /// latched when the displayed playlist was seen in `watchedDiscoverHexes`
+    /// (or carries a temp prefix) so watcher expiry before Enter executes can
+    /// never cause a Discover row to fall through to library/AppQueue playback.
+    private var displayedContextIsDiscover = false
     private var contextNameNow = ""          // cleaned context name from the latest snapshot
+    private let watchedDiscoverHexes: () -> Set<String>
+    private let nativePlaylistJump: NativePlaylistJumpSeams?
     /// The `queue_token` of the SpanDAC queue `rows` draws: what Enter's jump names.
     private var displayedQueueToken: String? = nil
     /// The displayed rows are a catalogue queue (a DJ mix or a Discover play on SpanDAC): shown, not jumpable.
@@ -280,6 +289,9 @@ final class NowPlayingScene: Scene {
     private var lastPaintedUpNextRows: [PaintedUpNextRow] = []
     private var lastPaintedUpNextToken: String? = nil
     private var lastPaintedUpNextStamp: (epoch: Int, dataEpoch: Int)? = nil
+    private var lastPaintedRawContextName: String = ""
+    private var lastPaintedContextPlaylistID: String? = nil
+    private var lastPaintedContextIsDiscover: Bool = false
     private var displayedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
     private var lastPaintedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
     private var displayedSnapshotIsBridge: Bool = false
@@ -300,9 +312,13 @@ final class NowPlayingScene: Scene {
          makeArtworkStore: (() -> ArtworkStore)? = nil,
          restLookup: ((_ title: String, _ artist: String, _ album: String) -> (id: String, url: String)?)? = nil,
          dj: DJSeams = DJSeams(),
-         lyricsLoader: LyricsLoader = LyricsLoader()) {
+         lyricsLoader: LyricsLoader = LyricsLoader(),
+         watchedDiscoverHexes: @escaping () -> Set<String> = { [] },
+         nativePlaylistJump: NativePlaylistJumpSeams? = nil) {
         self.djHost = DJHost(routing: routing, status: status, actions: actions, seams: dj)
         self.lyricsLoader = lyricsLoader
+        self.watchedDiscoverHexes = watchedDiscoverHexes
+        self.nativePlaylistJump = nativePlaylistJump
         let makeStore = makeArtworkStore ?? { ArtworkStore() }
         self.bridgeArtwork = makeStore()
         self.restArtwork = makeStore()
@@ -440,6 +456,9 @@ final class NowPlayingScene: Scene {
         lastPaintedUpNextRows = []
         lastPaintedUpNextToken = nil
         lastPaintedUpNextStamp = nil
+        lastPaintedRawContextName = ""
+        lastPaintedContextPlaylistID = nil
+        lastPaintedContextIsDiscover = false
         lastPaintedAppQueueProvenance = .unspecified
         lastPaintedSnapshotIsBridge = false
     }
@@ -520,6 +539,20 @@ final class NowPlayingScene: Scene {
         displayedAppQueueProvenance = snapshot.appQueueProvenance
         displayedSnapshotIsBridge = snapshot.bridge != nil
         displayedSnapshotRoutingStamp = snapshot.routingStamp
+        let nextRawContext = snapshot.contextName
+        let nextContextPID = snapshot.contextPlaylistID?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let normalizedNextPID = (nextContextPID?.isEmpty == false) ? nextContextPID : nil
+        let contextChanged = nextRawContext != rawContextNameNow || normalizedNextPID != rawContextPlaylistIDNow
+        rawContextNameNow = nextRawContext
+        rawContextPlaylistIDNow = normalizedNextPID
+        let currentlyWatched = normalizedNextPID.map { watchedDiscoverHexes().contains($0) } ?? false
+        if contextChanged {
+            displayedContextIsDiscover = isTempPlaylistName(nextRawContext) || currentlyWatched
+        } else if currentlyWatched || isTempPlaylistName(nextRawContext) {
+            displayedContextIsDiscover = true
+        }
         contextNameNow = cleanContextName(snapshot.contextName)
         // Snap the cursor to the current track when the track changes; leave it
         // alone otherwise so the user can browse Up Next. Consume the change
@@ -621,6 +654,8 @@ final class NowPlayingScene: Scene {
             let stampChanged = lastPaintedUpNextStamp.map { $0 != liveStamp } ?? true
             let contentChanged = livePainted != lastPaintedUpNextRows
                 || displayedQueueToken != lastPaintedUpNextToken
+                || rawContextNameNow != lastPaintedRawContextName
+                || rawContextPlaylistIDNow != lastPaintedContextPlaylistID
                 || displayedAppQueueProvenance != lastPaintedAppQueueProvenance
                 || displayedSnapshotIsBridge != lastPaintedSnapshotIsBridge
             let liveRouteStale = stampChanged
@@ -632,6 +667,9 @@ final class NowPlayingScene: Scene {
                 lastPaintedUpNextRows = []
                 lastPaintedUpNextToken = nil
                 lastPaintedUpNextStamp = nil
+                lastPaintedRawContextName = ""
+                lastPaintedContextPlaylistID = nil
+                lastPaintedContextIsDiscover = false
                 lastPaintedAppQueueProvenance = .unspecified
                 lastPaintedSnapshotIsBridge = false
                 // Only request a repaint when displayed content itself diverged;
@@ -846,6 +884,9 @@ final class NowPlayingScene: Scene {
         lastPaintedUpNextRows = []
         lastPaintedUpNextToken = nil
         lastPaintedUpNextStamp = nil
+        lastPaintedRawContextName = ""
+        lastPaintedContextPlaylistID = nil
+        lastPaintedContextIsDiscover = false
         lastPaintedAppQueueProvenance = .unspecified
         lastPaintedSnapshotIsBridge = false
         var out = ""
@@ -1172,6 +1213,13 @@ final class NowPlayingScene: Scene {
                     lastPaintedUpNextRows = rows.map { PaintedUpNextRow(index: $0.index, name: $0.name, artist: $0.artist) }
                     lastPaintedUpNextToken = displayedQueueToken
                     lastPaintedUpNextStamp = snapshot.routingStamp ?? routing.stamp
+                    lastPaintedRawContextName = snapshot.contextName
+                    let paintedPID = snapshot.contextPlaylistID?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .uppercased()
+                    lastPaintedContextPlaylistID = (paintedPID?.isEmpty == false) ? paintedPID : nil
+                    let paintedWatched = lastPaintedContextPlaylistID.map { watchedDiscoverHexes().contains($0) } ?? false
+                    lastPaintedContextIsDiscover = displayedContextIsDiscover || isTempPlaylistName(snapshot.contextName) || paintedWatched
                     // Carry the snapshot's own poller-captured provenance — NEVER resample
                     // live `appQueue` here so a repaint of an unchanged snapshot cannot
                     // legitimize stale rows against a newly replaced or cleared queue.
@@ -1667,6 +1715,8 @@ final class NowPlayingScene: Scene {
                lastPaintedSnapshotIsBridge == displayedSnapshotIsBridge,
                liveAppQueueMatches(provenance: lastPaintedAppQueueProvenance),
                lastPaintedUpNextToken == displayedQueueToken,
+               lastPaintedRawContextName == rawContextNameNow,
+               lastPaintedContextPlaylistID == rawContextPlaylistIDNow,
                let index = hit.hitIndex(col: event.col, row: event.row),
                index < rows.count,
                index < lastPaintedUpNextRows.count {
@@ -1679,7 +1729,10 @@ final class NowPlayingScene: Scene {
                     return activateUpNextRow(at: index, expectedStamp: paintedStamp,
                                              expectedQueueToken: lastPaintedUpNextToken,
                                              expectedQueueProvenance: lastPaintedAppQueueProvenance,
-                                             snapshotIsBridge: lastPaintedSnapshotIsBridge)
+                                             snapshotIsBridge: lastPaintedSnapshotIsBridge,
+                                             expectedRawContext: lastPaintedRawContextName,
+                                             expectedContextPlaylistID: lastPaintedContextPlaylistID,
+                                             expectedContextIsDiscover: lastPaintedContextIsDiscover)
                 }
                 gridFocused = false
                 cursor = index
@@ -1935,7 +1988,10 @@ final class NowPlayingScene: Scene {
             return activateUpNextRow(at: cursor, expectedStamp: displayedSnapshotRoutingStamp ?? routing.stamp,
                                      expectedQueueToken: displayedQueueToken,
                                      expectedQueueProvenance: displayedAppQueueProvenance,
-                                     snapshotIsBridge: displayedSnapshotIsBridge)
+                                     snapshotIsBridge: displayedSnapshotIsBridge,
+                                     expectedRawContext: rawContextNameNow,
+                                     expectedContextPlaylistID: rawContextPlaylistIDNow,
+                                     expectedContextIsDiscover: displayedContextIsDiscover)
         case .char("l"):
             guard askMatrix(.loveTrack) else { return .redraw }
             // Toggle favorite on the current track (macOS 26: `favorited`, the
@@ -1981,7 +2037,10 @@ final class NowPlayingScene: Scene {
                                    expectedStamp stamp: (epoch: Int, dataEpoch: Int),
                                    expectedQueueToken queueToken: String?,
                                    expectedQueueProvenance: SnapshotQueueProvenance,
-                                   snapshotIsBridge: Bool) -> SceneAction {
+                                   snapshotIsBridge: Bool,
+                                   expectedRawContext: String,
+                                   expectedContextPlaylistID: String?,
+                                   expectedContextIsDiscover: Bool) -> SceneAction {
         guard rowIndex >= 0, rowIndex < rows.count else { return .none }
         guard snapshotMatchesLiveRoute(isBridge: snapshotIsBridge, snapshotStamp: displayedSnapshotRoutingStamp) else {
             return .none
@@ -1994,9 +2053,17 @@ final class NowPlayingScene: Scene {
         guard askMatrix(.queueJump) else { return .redraw }
         let backend = self.backend
         let row = rows[rowIndex]
-        let context = contextNameNow
+        let rawContext = expectedRawContext
+        let displayContext = cleanContextName(rawContext)
+        let displayedPlaylistID = expectedContextPlaylistID?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
         let store = self.appQueue
         let routing = self.routing
+        let status = self.status
+        let actions = self.actions
+        let watchedHexesProvider = self.watchedDiscoverHexes
+        let injectedNativeJump = self.nativePlaylistJump
         let resolvedProvenance: SnapshotQueueProvenance
         switch expectedQueueProvenance {
         case .appQueue, .native:
@@ -2031,16 +2098,120 @@ final class NowPlayingScene: Scene {
                     case .native, .unspecified:
                         guard !store.snapshotProvenance().active else { return }
                     }
-                    if !context.isEmpty, !isLibraryContextName(context) {
-                        let tracks = fetchPlaylistTracks(backend: backend, playlist: context)
+                    var progressToastID: Int? = nil
+                    var nativeJump = injectedNativeJump ?? NativePlaylistJumpSeams.live(backend: backend)
+                    let baseProgress = nativeJump.onProgress
+                    let progressTTL = nativeJump.totalJumpBound
+                    nativeJump.onProgress = { message in
+                        progressToastID = status.post(message, ttl: progressTTL)
+                        baseProgress(message)
+                    }
+                    let baseCancelled = nativeJump.isCancelled
+                    nativeJump.isCancelled = {
+                        baseCancelled() || actions.isCurrentActionSuperseded
+                    }
+                    let jumpStartedAt = nativeJump.now()
+                    let watchedHexes = Set(watchedHexesProvider().map { $0.uppercased() })
+                    let isTemp = isTempPlaylistName(rawContext)
+                    let displayedWasWatched = displayedPlaylistID.map { !$0.isEmpty && watchedHexes.contains($0) } ?? false
+                    let isDiscoverOrTemp = expectedContextIsDiscover || isTemp || displayedWasWatched
+                    let label = displayContext.isEmpty ? cleanContextName(rawContext) : displayContext
+                    var cachedNativeState: NativePlaylistState? = nil
+                    if isDiscoverOrTemp || !watchedHexes.isEmpty {
+                        if nativeJump.isCancelled() { return }
+                        let initialBudget = min(nativeJump.perCallTimeout, max(0, (jumpStartedAt + nativeJump.totalJumpBound) - nativeJump.now()))
+                        guard initialBudget > 0 else {
+                            throw ActionError(message: "Timed out jumping to '\(row.name)' in '\(label)'.")
+                        }
+                        let state = nativeJump.readState(row.index, initialBudget)
+                        if nativeJump.isCancelled() { return }
+                        cachedNativeState = state
+                        let liveIsWatched = state.map { !$0.playlistID.isEmpty && watchedHexes.contains($0.playlistID) } ?? false
+                        let unreadableWhileWatched = !watchedHexes.isEmpty && (
+                            state == nil
+                            || (nativePlaylistLoadedStates.contains(state!.playerState) && state!.playlistID.isEmpty)
+                        )
+                        if isDiscoverOrTemp || liveIsWatched || unreadableWhileWatched {
+                            if unreadableWhileWatched && !isDiscoverOrTemp && !liveIsWatched {
+                                throw ActionError(message: "Couldn't jump to '\(row.name)' in '\(label)'.")
+                            }
+                            switch jumpInNativeCurrentPlaylist(
+                                initialState: state,
+                                startedAt: jumpStartedAt,
+                                expectedPlaylistID: displayedPlaylistID,
+                                expectedRawContext: rawContext,
+                                displayContext: displayContext,
+                                targetIndex: row.index,
+                                expectedTitle: row.name,
+                                expectedArtist: row.artist,
+                                seams: nativeJump
+                            ) {
+                            case .jumped:
+                                actions.clearPendingNativeJumpPause()
+                                if let id = progressToastID {
+                                    status.withdraw(id)
+                                    status.post("Playing \(row.name)", ttl: 3)
+                                }
+                                return
+                            case .cancelled(let phase):
+                                if let id = progressToastID { status.withdraw(id) }
+                                switch phase {
+                                case .beforeMutation: break
+                                case .pausedMidJump: actions.noteCancelledPausedNativeJump()
+                                case .afterPlayIssued: actions.clearPendingNativeJumpPause()
+                                }
+                                return
+                            case .refused(let message):
+                                if let id = progressToastID { status.withdraw(id) }
+                                throw ActionError(message: message)
+                            case .notInCurrentPlaylist:
+                                if let id = progressToastID { status.withdraw(id) }
+                                throw ActionError(message: "'\(label)' is no longer playing.")
+                            }
+                        }
+                    }
+                    if !rawContext.isEmpty, !isLibraryContextName(rawContext) {
+                        let tracks = fetchPlaylistTracks(backend: backend, playlist: rawContext)
                         if row.index >= 1, row.index <= tracks.count,
                            trackKey(title: tracks[row.index - 1].name, artist: tracks[row.index - 1].artist)
-                               == trackKey(title: row.name, artist: row.artist) {
-                            store.set(AppQueue(playlistName: context, tracks: tracks, currentIndex: row.index))
-                            try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: context,
+                               == expectedRowKey {
+                            store.set(AppQueue(playlistName: rawContext, tracks: tracks, currentIndex: row.index))
+                            try require(playRequestedQueueTrack(backend: backend, appQueue: store, playlist: rawContext,
                                                                 position: row.index, title: row.name, command: .jump),
                                         "Couldn't play that track.")
                             return
+                        }
+                        switch jumpInNativeCurrentPlaylist(
+                            initialState: cachedNativeState,
+                            startedAt: jumpStartedAt,
+                            expectedPlaylistID: displayedPlaylistID,
+                            expectedRawContext: rawContext,
+                            displayContext: displayContext,
+                            targetIndex: row.index,
+                            expectedTitle: row.name,
+                            expectedArtist: row.artist,
+                            seams: nativeJump
+                        ) {
+                        case .jumped:
+                            actions.clearPendingNativeJumpPause()
+                            if let id = progressToastID {
+                                status.withdraw(id)
+                                status.post("Playing \(row.name)", ttl: 3)
+                            }
+                            return
+                        case .cancelled(let phase):
+                            if let id = progressToastID { status.withdraw(id) }
+                            switch phase {
+                            case .beforeMutation: break
+                            case .pausedMidJump: actions.noteCancelledPausedNativeJump()
+                            case .afterPlayIssued: actions.clearPendingNativeJumpPause()
+                            }
+                            return
+                        case .refused(let message):
+                            if let id = progressToastID { status.withdraw(id) }
+                            throw ActionError(message: message)
+                        case .notInCurrentPlaylist:
+                            break
                         }
                     }
                     try require(playLibraryTrack(backend: backend, title: row.name, artist: row.artist), "'\(row.name)' not found in the library.")

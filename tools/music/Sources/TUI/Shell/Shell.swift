@@ -344,7 +344,8 @@ func runShell(noMouse: Bool = false) {
                                                                   setArtSize: { cols, rows in poller.setDesiredArtSize(cols: cols, rows: rows) },
                                                                   dj: DJSeams.live(backend: backend, appQueue: appQueue,
                                                                                    handoff: liveMusicTUIHandoff(backend: backend, appQueue: appQueue,
-                                                                                                                routing: routing)))]
+                                                                                                                routing: routing)),
+                                                                  watchedDiscoverHexes: { discoverPlay.watcher.watchedHexes() })]
     // A scene hears it was left in the same call that changes the active scene
     // (digit, Tab, push, pop), never on the next loop pass: work it handed to the
     // action queue (the DJ's play) must not start in the gap on another tab.
