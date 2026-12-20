@@ -71,6 +71,11 @@ final class PlaybackPoller {
     private var lastArtist = ""
     private var lastPosition = 0
     private var lastDuration = 0
+    /// The app queue's identity (`AppQueueStore` queueID) at the last tick
+    /// that saw Music playing: the queue `lastPosition`/`lastDuration` belong
+    /// to. A queue set or cleared since (a new play) is not the one whose song
+    /// ended, so a natural end never advances it (review I5).
+    private var timingQueueID: Int?
     private var stoppedPolls = 0
     /// `MacRoutePlayer.startCount` as of the last active tick: a song this process
     /// started since is a new song, never the wrap of the one before it.
@@ -663,6 +668,7 @@ final class PlaybackPoller {
         switch polled {
         case .active(let np):
             stoppedPolls = 0
+            timingQueueID = appQueue.snapshotProvenance().queueID
             // Mac DAC route: look for a late rate switch (M5), throttled and off this thread.
             appQueue.macRoute?.refreshRateStatus()
             let priorPos = lastPosition          // last-seen position of the PREVIOUS track
@@ -824,7 +830,11 @@ final class PlaybackPoller {
             // play the next track ourselves. step() returns nil at the queue's end,
             // where we clear the queue and let playback stay stopped.
             if naturalEnd, appQueue.isActive {
-                if onRoute, let route = appQueue.macRoute, !route.mayAdvance(from: appQueue.read()) {
+                if appQueue.snapshotProvenance().queueID != timingQueueID {
+                    // The song that ended belonged to a queue since replaced (a
+                    // new play set this one and is starting its first song):
+                    // advancing would skip that song. Leave the new queue alone.
+                } else if onRoute, let route = appQueue.macRoute, !route.mayAdvance(from: appQueue.read()) {
                     // Not ours to advance (a newer owner holds the lease, or the
                     // queue moved without us): do nothing, end nothing.
                 } else if advanceAppQueue() {

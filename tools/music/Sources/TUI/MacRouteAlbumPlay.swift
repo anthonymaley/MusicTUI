@@ -28,7 +28,10 @@ func playVerifiedSongsOnMusicTUI(label: String, songs: [DiscoverQueueSong], rout
                                  queue: DiscoverQueuePlaying?) -> String? {
     guard !songs.isEmpty else { return discoverQueueNotStarted(label) }
     if let route, route.isOn() {
-        return route.play(label, songs.map(\.hex)) ? nil : macRouteSongPlayNotStarted
+        // Each song under its own title (review I5); a route with no named
+        // play (the CLI's) gets the identities alone.
+        let started = route.playNamed.map { $0(label, songs) } ?? route.play(label, songs.map(\.hex))
+        return started ? nil : macRouteSongPlayNotStarted
     }
     guard let queue, queue(label, songs) else { return discoverQueueNotStarted(label) }
     return nil
