@@ -644,10 +644,10 @@ func runShell(noMouse: Bool = false) {
     var cardRect: ScreenRect? = nil
     // The rows the consent prompt covered last frame (cleared before the
     // scene paints, so a dismissed or replaced prompt leaves nothing behind),
-    // and the last prompt generation painted, so keys already waiting when a
-    // new prompt first shows are discarded once (AddConsentPrompt.swift).
+    // and when the prompt on screen may take its keys: after the keys already
+    // waiting when it first showed are all dropped (AddConsentPrompt.swift).
     var promptRows: ClosedRange<Int>? = nil
-    var lastPaintedPrompt: UInt64? = nil
+    var promptArming = PromptArming()
     // Kitty covers are images over the text: hidden while the prompt shows,
     // placed again once it goes (AddConsentPrompt.swift).
     var promptArt = PromptArtGate(kittyEnabled: kittyEnabled)
@@ -790,17 +790,15 @@ func runShell(noMouse: Bool = false) {
             // escapes): the clear-then-paint inside one frame can't tear.
             print("\u{1B}[?2026h" + out + "\u{1B}[?2026l", terminator: "")
             fflush(stdout)
-            // Only now, with the frame on screen, may the prompt's keys answer
-            // it (B1). A prompt shown for the first time also drops the keys
-            // already waiting: they were typed before it could be seen.
-            if let painted = promptPaint.generation {
-                addConsentPrompt.markPainted(painted)
-                if painted != lastPaintedPrompt {
-                    lastPaintedPrompt = painted
-                    if discardTypeAhead(read: { KeyPress.read(timeout: 0) }) { return }
-                }
-            }
+            // What the frame now on screen shows of the prompt.
+            promptArming.painted(promptPaint)
         }
+
+        // Only with the frame on screen, and once every key typed before a
+        // newly shown prompt has been dropped, may its keys answer it (B1).
+        // A backlog longer than one pass keeps it unarmed into the next pass;
+        // keys read meanwhile reach the unarmed prompt and do nothing.
+        if promptArming.step(addConsentPrompt, read: { KeyPress.read(timeout: 0) }) { return }
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
         guard let key = KeyPress.read(timeout: 0.1) else { continue }

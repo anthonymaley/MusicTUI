@@ -35,7 +35,15 @@
 // box can never approve a prompt that arrived, or replaced another, after the
 // last paint. The shell also discards keys already waiting when a new prompt
 // is first painted (`discardTypeAhead`), so keys typed before the prompt could
-// be seen are not read as answers to it either.
+// be seen are not read as answers to it either, and the prompt stays unarmed
+// until that backlog is gone, however long it is (`PromptArming`, review
+// round 2 B1).
+//
+// The box reserves its rows for the choice first ([A] with what it adds and
+// where it plays, [Esc]; the arrival prompt's [Enter], [C], [Esc]) and gives
+// the title what is left. When the terminal is too small for the choice
+// itself, the box says so and offers only [Esc]: [A] and [Enter] never answer
+// a frame on which their line was cut.
 import Foundation
 
 // MARK: - What the prompt says
@@ -124,15 +132,18 @@ func arrivalCancelledLine(_ title: String) -> String {
 // MARK: - The shell's prompt
 
 /// One paint of the prompt: what to print, the rows it covers (cleared on the
-/// next frame, so a dismissed or smaller prompt leaves nothing behind), and
-/// the generation it shows. Empty, with nil rows and generation, when no
+/// next frame, so a dismissed or smaller prompt leaves nothing behind), the
+/// generation it shows, and whether every line of the choice is whole on
+/// screen (`choiceWhole`: false on a terminal too small for it, and then [A]
+/// and [Enter] do not answer). Empty, with nil rows and generation, when no
 /// prompt shows.
 struct AddConsentPromptPaint: Equatable {
     let ansi: String
     let rows: ClosedRange<Int>?
     let generation: UInt64?
+    let choiceWhole: Bool
 
-    static let none = AddConsentPromptPaint(ansi: "", rows: nil, generation: nil)
+    static let none = AddConsentPromptPaint(ansi: "", rows: nil, generation: nil, choiceWhole: false)
 }
 
 /// The one prompt on screen, owned by the shell. A play on the action queue
@@ -141,8 +152,10 @@ struct AddConsentPromptPaint: Equatable {
 /// it must hand any work back to the action queue.
 ///
 /// No key answers a prompt until the shell has painted it (`markPainted` with
-/// the generation `render` returned): until then every key is taken and does
-/// nothing (review B1).
+/// the generation `render` returned, which the shell reports only once the
+/// keys typed before it are gone, `PromptArming`): until then every key is
+/// taken and does nothing (review B1). [A] and [Enter] also need that paint to
+/// have shown the choice whole.
 final class AddConsentPromptCenter {
     private enum Shown {
         case consent(AddConsentPrompt, fence: () -> LibraryAddFence?, (AddConsentChoice) -> Void)
@@ -156,6 +169,8 @@ final class AddConsentPromptCenter {
     private var generation: UInt64 = 0
     /// The generation the shell last reported on screen.
     private var paintedGeneration: UInt64?
+    /// Whether that paint showed every line of the choice whole.
+    private var paintedChoiceWhole = false
 
     init() {}
 
@@ -165,6 +180,13 @@ final class AddConsentPromptCenter {
     var isArmed: Bool {
         lock.lock(); defer { lock.unlock() }
         return shown != nil && paintedGeneration == generation
+    }
+
+    /// Whether [A] or [Enter] would answer now: painted, with the choice's
+    /// lines whole on screen.
+    var isChoiceArmed: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return shown != nil && paintedGeneration == generation && paintedChoiceWhole
     }
 
     /// The lines on screen now (for tests and the renderer).
@@ -224,10 +246,13 @@ final class AddConsentPromptCenter {
     }
 
     /// The shell has put the paint of `generation` on screen (after the
-    /// frame is flushed). A paint of an older generation arms nothing.
-    func markPainted(_ generation: UInt64) {
+    /// frame is flushed, and once the keys typed before it are gone).
+    /// `choiceWhole` is that paint's: a frame whose choice was cut arms only
+    /// [Esc] (and Check again). A paint of an older generation arms nothing.
+    func markPainted(_ generation: UInt64, choiceWhole: Bool) {
         lock.lock(); defer { lock.unlock() }
         paintedGeneration = generation
+        paintedChoiceWhole = choiceWhole
     }
 
     /// A key while the prompt shows. Every key is taken; only the prompt's own
@@ -247,7 +272,9 @@ final class AddConsentPromptCenter {
         case .consent(let prompt, let fence, let handler):
             switch key {
             case .char("a"), .char("A"):
-                guard prompt.canAdd else { break }
+                // Never on a frame that cut the line saying what A adds,
+                // that it stays, and where it plays.
+                guard prompt.canAdd, paintedChoiceWhole else { break }
                 // The person's yes, for exactly this request, under the
                 // routing fence as it stands now.
                 let consent = LibraryAddConsent.fromConsentPrompt(prompt.request, fence: fence())
@@ -260,6 +287,7 @@ final class AddConsentPromptCenter {
         case .arrival(_, let handler):
             switch key {
             case .enter, .char("p"), .char("P"):
+                guard paintedChoiceWhole else { break }
                 answer = { handler(.playAvailable) }
             case .char("c"), .char("C"):
                 answer = { handler(.checkAgain) }
@@ -288,17 +316,27 @@ final class AddConsentPromptCenter {
         lock.unlock()
         guard let lines else { return .none }
         let box = renderPromptBox(lines, frame: frame)
-        return AddConsentPromptPaint(ansi: box.ansi, rows: box.rows, generation: gen)
+        return AddConsentPromptPaint(ansi: box.ansi, rows: box.rows, generation: gen, choiceWhole: box.choiceWhole)
     }
 }
 
-/// Reads and drops every key already waiting, at most `limit` of them. The
-/// shell calls it once a new prompt is first on screen: a key typed before
-/// then was meant for the tab underneath, never for the prompt. `read` returns
-/// nil both when nothing waits and when it consumed a sequence that is no key
-/// (a mouse release), so the drain stops only after `idleReads` nils in a row.
-/// Returns true when Ctrl-C was among the keys, which still quits.
-func discardTypeAhead(limit: Int = 256, idleReads: Int = 3, read: () -> KeyPress?) -> Bool {
+/// What one `discardTypeAhead` pass found.
+struct TypeAheadDrain: Equatable {
+    /// Ctrl-C was among the dropped keys: it still quits.
+    var sawCtrlC: Bool
+    /// Nothing was left waiting: the pass ended on idle reads, not on its
+    /// limit.
+    var complete: Bool
+}
+
+/// Reads and drops keys already waiting, at most `limit` of them in one pass.
+/// The shell runs it once a new prompt is on screen: a key typed before then
+/// was meant for the tab underneath, never for the prompt. `read` returns nil
+/// both when nothing waits and when it consumed a sequence that is no key (a
+/// mouse release), so the drain is complete only after `idleReads` nils in a
+/// row. A pass that reaches `limit` is not complete (more may be waiting), and
+/// the prompt stays unarmed until a later pass is (`PromptArming`).
+func discardTypeAhead(limit: Int = 256, idleReads: Int = 3, read: () -> KeyPress?) -> TypeAheadDrain {
     var sawCtrlC = false
     var reads = 0
     var idle = 0
@@ -308,7 +346,45 @@ func discardTypeAhead(limit: Int = 256, idleReads: Int = 3, read: () -> KeyPress
         idle = 0
         if key == .ctrlC { sawCtrlC = true }
     }
-    return sawCtrlC
+    return TypeAheadDrain(sawCtrlC: sawCtrlC, complete: idle >= idleReads)
+}
+
+/// When the prompt on screen may take its keys (review round 2, B1). The shell
+/// reports each frame's paint (`painted`) and calls `step` once per loop pass,
+/// after any paint and before it reads a key. A newly painted generation is
+/// armed only once every key already waiting has been dropped: one bounded
+/// pass per loop pass, so a backlog longer than one pass (a long paste, a held
+/// key) keeps the prompt unarmed until it is gone rather than arming it with
+/// keys still queued. Keys the shell reads in between go to the prompt, which
+/// takes them and, unarmed, does nothing with them.
+struct PromptArming {
+    /// The prompt generation on screen as of the last frame, and whether that
+    /// frame showed its choice whole. nil when the frame showed no prompt.
+    private var onScreen: (generation: UInt64, choiceWhole: Bool)?
+    /// The generation whose waiting keys have all been dropped.
+    private var drained: UInt64?
+
+    init() {}
+
+    /// The frame just flushed carried `paint`.
+    mutating func painted(_ paint: AddConsentPromptPaint) {
+        onScreen = paint.generation.map { ($0, paint.choiceWhole) }
+    }
+
+    /// Drops waiting keys until none are left, then arms the prompt on screen.
+    /// Returns true when Ctrl-C was among the dropped keys: the shell quits.
+    mutating func step(_ center: AddConsentPromptCenter, limit: Int = 256,
+                       read: () -> KeyPress?) -> Bool {
+        guard let shown = onScreen else { return false }
+        if drained != shown.generation {
+            let drain = discardTypeAhead(limit: limit, read: read)
+            if drain.sawCtrlC { return true }
+            guard drain.complete else { return false }
+            drained = shown.generation
+        }
+        center.markPainted(shown.generation, choiceWhole: shown.choiceWhole)
+        return false
+    }
 }
 
 /// Word-wraps one prompt line to `width` display cells. Runs of spaces inside
@@ -396,24 +472,71 @@ func promptBoxLines(_ lines: [String], maxText: Int) -> [String] {
     return out
 }
 
-/// A bordered box, centred in the body, holding `lines` wrapped to fit (never
-/// cut at a normal width), and the rows it covers. Only at a body too short
-/// for every wrapped line is the last line shown cut, ending in "…".
-func renderPromptBox(_ lines: [String], frame: ShellFrame) -> (ansi: String, rows: ClosedRange<Int>) {
+/// Said in place of a choice the terminal is too small to show whole.
+let promptTooSmallLine = "Make the window larger to answer."
+
+/// `rows` kept to at most `count`, the last one kept cut to `width` cells and
+/// ending in "…" when any were dropped. Zero rows when `count` is zero.
+private func cutPromptRows(_ rows: [String], to count: Int, width: Int) -> [String] {
+    guard rows.count > count else { return rows }
+    guard count > 0 else { return [] }
+    var last = rows[count - 1]
+    while terminalDisplayWidth(last) + 1 > width, !last.isEmpty { last.removeLast() }
+    return Array(rows.prefix(count - 1)) + [last + "\u{2026}"]
+}
+
+/// A bordered box, centred in the body, holding `lines` wrapped to fit, the
+/// rows it covers, and whether the choice is whole on screen.
+///
+/// The first line is the title; every line after it is the choice (the key
+/// lines, with what [A] adds, that it stays and where it plays). The choice's
+/// rows are reserved first and are never cut; the title gets the rows left
+/// over, its last one cut with "…" when they run out, and none at all when
+/// there are none (review round 2, B1). At a normal size nothing is cut.
+///
+/// When the body is too short or too narrow for the whole choice, the box
+/// shows only `promptTooSmallLine` and [Esc], and `choiceWhole` is false: the
+/// center then never takes [A] or [Enter] for that frame.
+func renderPromptBox(_ lines: [String], frame: ShellFrame)
+    -> (ansi: String, rows: ClosedRange<Int>, choiceWhole: Bool) {
     let maxInner = max(10, frame.width - 8)
-    var body = promptBoxLines(lines, maxText: maxInner - 2)
+    let textWidth = maxInner - 2
     let maxBodyLines = max(1, frame.bodyHeight - 2)
-    if body.count > maxBodyLines {
-        var last = body[maxBodyLines - 1]
-        while terminalDisplayWidth(last) + 1 > maxInner - 2, !last.isEmpty { last.removeLast() }
-        body = Array(body.prefix(maxBodyLines - 1)) + [last + "\u{2026}"]
+    let titleRows = promptBoxLines(Array(lines.prefix(1)), maxText: textWidth)
+    let choiceRows = promptBoxLines(Array(lines.dropFirst()), maxText: textWidth)
+    /// The box's inner width for `body`, and whether the box with it is all
+    /// on screen: inside the body's rows and the terminal's columns, with no
+    /// row wider than the box.
+    func fit(_ body: [String]) -> (inner: Int, onScreen: Bool) {
+        let inner = min(maxInner, (body.map(terminalDisplayWidth).max() ?? 0) + 2)
+        let onScreen = inner + 2 <= frame.width && body.count + 2 <= frame.bodyHeight
+            && !body.contains(where: { terminalDisplayWidth($0) > inner - 2 })
+        return (inner, onScreen)
     }
-    let inner = min(maxInner, (body.map(terminalDisplayWidth).max() ?? 0) + 2)
+    var body: [String] = []
+    var boldRows = 0
+    var choiceWhole = false
+    if choiceRows.count <= maxBodyLines {
+        let title = cutPromptRows(titleRows, to: maxBodyLines - choiceRows.count, width: textWidth)
+        body = title + choiceRows
+        boldRows = title.count
+        choiceWhole = fit(body).onScreen
+    }
+    if !choiceWhole {
+        // Too small for the choice: say so, and keep [Esc] above all.
+        let esc = promptBoxLines(["  [Esc] Cancel"], maxText: textWidth)
+        let note = promptBoxLines([promptTooSmallLine], maxText: textWidth)
+        let escShown = cutPromptRows(esc, to: maxBodyLines, width: textWidth)
+        let noteShown = cutPromptRows(note, to: maxBodyLines - escShown.count, width: textWidth)
+        body = noteShown + escShown
+        boldRows = noteShown.count
+    }
+    let inner = fit(body).inner
     let height = body.count + 2
     let top = frame.bodyY + max(0, (frame.bodyHeight - height) / 2)
     let left = max(1, (frame.width - inner - 2) / 2 + 1)
-    // The first logical line (the title) is bold, however many rows it wraps to.
-    let firstRows = promptBoxLines(Array(lines.prefix(1)), maxText: maxInner - 2).count
+    // The title (or the too-small note) is bold, however many rows it wraps to.
+    let firstRows = boldRows
     var out = ""
     out += ANSICode.moveTo(row: top, col: left)
         + "\(ANSICode.cyan)\u{256D}\(String(repeating: "\u{2500}", count: inner))\u{256E}\(ANSICode.reset)"
@@ -426,7 +549,7 @@ func renderPromptBox(_ lines: [String], frame: ShellFrame) -> (ansi: String, row
     }
     out += ANSICode.moveTo(row: top + height - 1, col: left)
         + "\(ANSICode.cyan)\u{2570}\(String(repeating: "\u{2500}", count: inner))\u{256F}\(ANSICode.reset)"
-    return (out, top...(top + height - 1))
+    return (out, top...(top + height - 1), choiceWhole)
 }
 
 /// Keeps cover art off the prompt. On a terminal with Kitty graphics an image
