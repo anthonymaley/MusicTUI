@@ -64,8 +64,9 @@ func discoverPlaySlice(catalogIDs: [String], from index: Int) -> [String] {
 /// (see `PlaylistCommands`' "Split into separate calls" comment), so they stay
 /// separate `runMusic` calls.
 ///
-/// `disableShuffle` defaults to off at the call site that plays a whole
-/// container, leaving `p` exactly as it shipped.
+/// Legacy (Phase 3 retires it): new Discover plays never reach these scripts;
+/// they play by identity (`DiscoverScene.playVerified`), which turns shuffle
+/// off for every album or playlist play (D3).
 func discoverPlayScripts(playlistName: String, disableShuffle: Bool) -> [String] {
     let esc = escapeAppleScriptString(playlistName)
     var scripts: [String] = []

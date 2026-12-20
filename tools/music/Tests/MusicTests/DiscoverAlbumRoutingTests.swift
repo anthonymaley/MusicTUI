@@ -204,11 +204,11 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
 
     /// R1 sweep: Enter on an album song with no one to say yes: nothing is
     /// added, nothing plays, and the line says what would have been added.
-    /// Review I5, decided 2026-12-20: Enter on a row (play from here) turns
-    /// Music's shuffle off before the play, as the shipped Discover play did,
-    /// because he chose an order; `p` on the whole album leaves it alone. Both
-    /// queue in container order.
-    func testPlayFromHereTurnsShuffleOffAndPlayAllLeavesIt() {
+    /// D3 (Anthony, 2026-12-20, replacing review I5's decision): Enter on a
+    /// row (play from here) AND `p` on the whole album both turn Music's
+    /// shuffle off before the play, once, so the album is never scrambled by
+    /// Music's shuffle. Both queue in container order.
+    func testPlayFromHereAndPlayAllBothTurnShuffleOff() {
         for fromHere in [true, false] {
             let f = fixture()
             let scripts = ScriptLog()
@@ -216,6 +216,13 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
             let inner = seams.run
             seams.run = { scripts.add($0); return inner($0) }
             f.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: seams)
+            var offBeforePlay: Bool?
+            if let queued = f.scene.queuePlayer {
+                f.scene.queuePlayer = { label, songs in
+                    offBeforePlay = scripts.all.contains(discoverShuffleOffScript)
+                    return queued(label, songs)
+                }
+            }
             if fromHere {
                 drillIn(f)
                 enter(f, row: 1)
@@ -226,8 +233,9 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
             }
             let slice = fromHere ? Array(rows[1...]) : rows
             XCTAssertEqual(f.queue.hexes, [slice.compactMap { f.lib.owned[$0.id] }], "in container order")
-            XCTAssertEqual(scripts.all.filter { $0 == discoverShuffleOffScript }.count, fromHere ? 1 : 0,
-                           fromHere ? "play from here kept Music's shuffle" : "play all touched Music's shuffle")
+            XCTAssertEqual(scripts.all.filter { $0 == discoverShuffleOffScript }.count, 1,
+                           fromHere ? "play from here kept Music's shuffle" : "play all kept Music's shuffle")
+            XCTAssertEqual(offBeforePlay, true, "shuffle went off after the play started, or never")
         }
     }
 

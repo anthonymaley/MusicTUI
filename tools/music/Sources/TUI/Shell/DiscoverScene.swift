@@ -756,7 +756,10 @@ final class DiscoverScene: Scene {
             }
             let catalogIDs = tracks.map { $0.id }
             try require(!catalogIDs.isEmpty, "'\(title)': no tracks to play.")
-            try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: false,
+            // D3 (Anthony, 2026-12-20): a whole album or playlist always
+            // plays in its own order, so Music's shuffle goes off, as it does
+            // for a play from a chosen row.
+            try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: title,
                        bridgeToast: "Playing '\(title)' on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: (epoch: keypressEpoch, dataEpoch: read.dataEpoch),
@@ -1239,11 +1242,11 @@ final class DiscoverScene: Scene {
     /// Plays the verified songs by identity: the Mac DAC route's player on the
     /// route, the app queue otherwise. No temporary playlist.
     ///
-    /// Shuffle (review I5, decided 2026-12-20): a play from a chosen row
-    /// (`disableShuffle`, play from here) turns Music's shuffle off first, as
-    /// the shipped Discover play did, because he chose an order; the queue is
-    /// in container order either way (the app queue never asks Music to
-    /// shuffle it). A whole-container play leaves Music's shuffle as it is.
+    /// Shuffle (D3, Anthony 2026-12-20, replacing review I5's decision): every
+    /// Discover album or playlist play, whole (`p`) or from a chosen row,
+    /// turns Music's shuffle off first (`disableShuffle`), so it is never
+    /// scrambled by Music's shuffle; the queue is in container order either
+    /// way.
     private func playVerified(_ plan: LibraryAddPlan, hexByID: [String: String],
                               context: DiscoverLibraryPlayContext, note: String? = nil) throws {
         let songs = discoverQueueSongs(orderedIDs: plan.orderedIDs, hexByID: hexByID, rows: context.rows)

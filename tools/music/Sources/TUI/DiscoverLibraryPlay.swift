@@ -240,8 +240,9 @@ func parseSelectedAirPlayNames(_ raw: String?) -> String? {
 // MARK: - What the scene carries across the boundary
 
 /// What a play needs after the boundary: its label and rows, the library ops
-/// and the record, and whether it plays from a chosen row (`disableShuffle`,
-/// see `DiscoverScene.playVerified`).
+/// and the record, and whether Music's shuffle goes off first
+/// (`disableShuffle`: every album or playlist play, D3; see
+/// `DiscoverScene.playVerified`).
 struct DiscoverLibraryPlayContext {
     let label: String
     let rows: [MusicRow]
@@ -315,6 +316,7 @@ final class LibraryPlayWorker {
     func waitUntilIdle() { queue.sync {} }
 }
 
-/// Turns Music's shuffle off before a play from a chosen row (review I5): the
-/// same command the shipped Discover play sent, as its own script.
+/// Turns Music's shuffle off before an album or playlist play (review I5 for a
+/// play from a chosen row; D3 for a whole one): the same command the shipped
+/// Discover play sent, as its own script.
 let discoverShuffleOffScript = "set shuffle enabled to false"
