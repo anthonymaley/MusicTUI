@@ -75,7 +75,7 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
         // goes ahead only for a song the player proves owned; anything else
         // refuses with exit 7, counted by the planner from membership.
         let consent: LibraryAddConsent? = request.policy.addToLibrary
-            ? .fromAddToLibraryFlag(.addSongs(title: request.title ?? "That song", ids: [request.catalogueID]))
+            ? .fromAddToLibraryFlag(.addSongs(title: request.title ?? unnamedSongTitle, ids: [request.catalogueID]))
             : nil
         switch player.play(song, library: ops, consent: consent) {
         case .playing(_, let note):
@@ -91,7 +91,7 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
             // The planner, over membership (Companion's relations, never a
             // title match), says how to refuse and with what counts.
             let source = membership?(env) ?? env.routing.dataClient().libraryMembership()
-            let catalogSong = CatalogSong(id: request.catalogueID, title: request.title ?? "That song",
+            let catalogSong = CatalogSong(id: request.catalogueID, title: request.title ?? unnamedSongTitle,
                                           artist: request.artist ?? "", album: request.album ?? "")
             switch cliCatalogPlayDecision(song: catalogSong,
                                           surface: request.resultNumber == nil ? .cliSongLink : .cliPlayIndex,

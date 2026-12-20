@@ -30,8 +30,19 @@ struct CLILibraryAddPolicy: Equatable {
 /// read or played, on every output.
 func refuseListenOnMac(_ policy: CLILibraryAddPolicy) throws {
     guard policy.listenOnMac else { return }
-    print(macListenArrivesLater)
-    throw ExitCode.failure
+    // An ActionError, not print + ExitCode: thrown from inside `cliDispatch`
+    // an ExitCode was reported a second time as "(ArgumentParser.ExitCode
+    // error 1.)" (seen live 2026-12-20).
+    throw ActionError(message: macListenArrivesLater)
+}
+
+/// The title a song link carries before its name is known. Never quoted in
+/// a sentence: "That song isn't in your library", not "'That song' isn't".
+let unnamedSongTitle = "That song"
+
+/// `'Title'` for a real title, the bare placeholder for an unnamed song.
+func quotedSongTitle(_ title: String) -> String {
+    title == unnamedSongTitle ? title : "'\(title)'"
 }
 
 /// The refusal printed with exit code 7 (pure).
@@ -39,10 +50,10 @@ func cliLibraryConsentRefusal(_ request: LibraryAddConsentRequest) -> String {
     let songs = request.addCount == 1 ? "1 song" : "\(request.addCount) songs"
     var lines: [String] = []
     if request.addCount == 0 {
-        lines.append("MusicTUI couldn't check whether '\(request.title)' is in your library, "
+        lines.append("MusicTUI couldn't check whether \(quotedSongTitle(request.title)) is in your library, "
                      + "and playing it here could add it.")
     } else {
-        lines.append("'\(request.title)' isn't in your library. Playing it would add \(songs) to your library "
+        lines.append("\(quotedSongTitle(request.title)) isn't in your library. Playing it would add \(songs) to your library "
                      + "(\(request.alreadyOwned) already there).")
     }
     if request.cantCheck > 0 {

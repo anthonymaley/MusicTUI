@@ -192,8 +192,10 @@ final class CLILibraryConsentTests: XCTestCase {
                 } catch { thrown = error }
             }
         }
+        // The dispatcher prints the refusal ONCE and exits 1; never a second
+        // "(ArgumentParser.ExitCode error 1.)" line (seen live 2026-12-20).
         XCTAssertEqual(thrown as? ExitCode, .failure)
-        XCTAssertTrue(captured.output.contains(macListenArrivesLater), captured.output)
+        XCTAssertFalse(captured.output.contains("ExitCode"), captured.output)
         XCTAssertEqual(macListenArrivesLater,
                        "Listening on this Mac without adding arrives with Companion's next update.")
     }
@@ -208,5 +210,13 @@ final class CLILibraryConsentTests: XCTestCase {
     func testThePickersPlayKeysNeverAddAndSaySo() {
         XCTAssertTrue(pickerPlayNeedsLibraryLine(title: "X").contains("Nothing was added"))
         XCTAssertTrue(pickerShuffleNeedsLibraryLine(count: 3).contains("would add 3 songs"))
+    }
+}
+
+final class CLILibraryConsentTitleTests: XCTestCase {
+    /// A song link has no name yet: the sentence must not quote the placeholder.
+    func testAnUnnamedSongLinkIsNotQuoted() {
+        XCTAssertEqual(quotedSongTitle(unnamedSongTitle), "That song")
+        XCTAssertEqual(quotedSongTitle("Ratio (Edit)"), "'Ratio (Edit)'")
     }
 }
