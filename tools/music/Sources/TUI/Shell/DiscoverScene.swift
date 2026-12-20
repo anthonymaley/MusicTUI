@@ -211,25 +211,52 @@ final class DiscoverScene: Scene {
     /// reads `routing.selection` itself and never infers data from the output.
     private let routing: RoutingCoordinator
 
-    /// Plays a single Discover track on the MusicTUI output with SpanDAC data:
-    /// SpanDAC on this Mac adds it, then exactly that song plays (C-ADD). Held
-    /// for the scene's life so an add whose outcome was unknown is reconciled
-    /// on the person's next Enter. Internal so a test can hand in fakes.
+    /// The seams a Discover play on the MusicTUI output uses (Option B): its
+    /// AppleScript runner (the batched library check, the AirPlay names for
+    /// the prompt) and the Mac DAC route's player. Internal so a test can hand
+    /// in fakes.
     var cataloguePlayer = SpanDACCataloguePlayer(seams: .live(backend: AppleScriptBackend(), showsProgress: false))
 
     /// SpanDAC's library ops. Nil in production: SpanDAC on this Mac, over the
     /// data client's own socket. A test hands in a fake.
     var libraryOps: SpanDACLibraryAdding?
 
-    /// R1 (2026-12-20): where the person's yes to a library add comes from.
-    /// Asked only when a play would add (a song or album not in the library,
-    /// Apple's copy of a playlist, a temporary container), with exactly what
-    /// it would add; it answers a consent minted for that request
-    /// (`LibraryAddConsent.fromConsentPrompt`) or nil. NIL IN PRODUCTION until
-    /// the consent prompt is wired (Phase 1, worker B): every such play then
-    /// refuses with `libraryConsentRequiredLine` and adds nothing. A test sets
-    /// it to stand in for the person pressing [A].
+    /// R1 (2026-12-20): a TEST's stand-in for the person answering the consent
+    /// prompt. Asked, synchronously and inside the routing boundary, only when
+    /// a play would add songs, with exactly the songs it would add; it answers
+    /// a consent minted for that request or nil (Cancel). NIL IN PRODUCTION:
+    /// the shell's `promptCenter` asks instead, off the boundary.
     var libraryAddConsent: ((LibraryAddConsentRequest) -> LibraryAddConsent?)?
+
+    /// The shell's prompt (Option B §1.1): the consent prompt and the
+    /// partial-arrival choice draw over whichever tab shows. Nil (a test that
+    /// sets no seam): a play that needs a yes refuses with
+    /// `libraryConsentRequiredLine` and adds nothing.
+    var promptCenter: AddConsentPromptCenter?
+
+    /// A TEST's stand-in for the partial-arrival choice (D-B1). Nil in
+    /// production: `promptCenter` asks.
+    var arrivalChoice: ((ArrivalPrompt) -> ArrivalChoice)?
+
+    /// Membership for a play. Nil in production: Companion's relations read
+    /// over the same transport as `libraryOps` (`discoverLibraryMembership`).
+    var membershipSource: LibraryMembership?
+
+    /// Plays verified songs on the app queue off the Mac DAC route. Set by the
+    /// shell; nil refuses ("Couldn't play").
+    var queuePlayer: DiscoverQueuePlaying?
+
+    /// The write-ahead record of adds on their way. Nil: the one beside
+    /// mode.json (`RoutingCoordinator.pendingLibraryAddsStore`).
+    var pendingAdds: PendingLibraryAddsStore?
+
+    /// The wait's monotonic clock and policy (tests hand in a fake clock).
+    var arrivalClock = LibraryArrivalClock.live
+    var arrivalPolicy = LibraryArrivalPolicy()
+
+    /// The output's name for the prompt, given whether the Mac DAC route is
+    /// on. Nil: read live (`livePromptOutputName`).
+    var promptOutputName: ((Bool) -> String)?
 
     /// Where a list of rows came from: the data epoch it was read under, and
     /// whether SpanDAC on this Mac served it.
@@ -752,16 +779,14 @@ final class DiscoverScene: Scene {
 
     /// The container's title when it is a Discover (catalogue) album, else nil.
     ///
-    /// Every route that puts a catalogue album in front of Music.app adds its
-    /// songs to his library and keeps them: a user playlist made from catalogue
-    /// ids adds its tracks, and deleting the playlist leaves them (probe P-C,
-    /// 2026-10-03, one run per arm). The one route with a cleanup is the album
-    /// play from here with SpanDAC data on the MusicTUI output: it always
-    /// carries an album request, so it takes phase A and never reaches a
-    /// refusal keyed on this title. Every other branch that would add refuses
-    /// with `albumPlayRefused` (owner's ruling, 3.18.1); on MusicTUI's own data
-    /// N3's sentence refuses first. A SpanDAC output, which queues on its own
-    /// player and sends no library op, is unchanged.
+    /// Since Option B (2026-12-20) an album with SpanDAC data on the MusicTUI
+    /// output plays by identity on the app queue (or the Mac DAC route), after
+    /// his yes to adding the songs not in his library; it never takes the
+    /// legacy album clean-up path. The title still marks an album: the
+    /// single-song `.add` branch refuses one with `albumPlayRefused` (a belt:
+    /// an album's last row carries its request and takes `.addContainer`), and
+    /// on MusicTUI's own data N3's sentence refuses first. A SpanDAC output,
+    /// which queues on its own player and sends no library op, is unchanged.
     static func catalogueAlbumTitle(_ container: DiscoverItem) -> String? {
         if case .album = container.detail { return container.name }
         return nil
@@ -836,17 +861,22 @@ final class DiscoverScene: Scene {
     /// add path needs to find the row the add made; nil for a container.
     ///
     /// `albumTitle` set: a Discover album. `.shipped` refuses every play (N3).
-    /// `.addContainer` with an album request takes phase A, like a playlist's
-    /// copy request; without one (unreachable for an album) it refuses, as
-    /// does `.add`'s single-song add, before any of it runs. The
-    /// SpanDAC-output branch is unchanged.
+    /// `.add` and `.addContainer` (Option B, B4): membership, then the
+    /// planner; what he owns plays by identity inside the boundary; songs not
+    /// in his library are added only with his yes (`consent`, or the prompt,
+    /// which re-runs this play with the consent it minted), and the add and
+    /// the wait run after the boundary, the play going back in under the
+    /// reservation. No temporary playlist, and the legacy copy machinery is
+    /// never reached. The SpanDAC-output branch is unchanged.
+    ///
+    /// `consent`: the prompt's [A] for exactly the songs it named.
     private func route(_ action: MusicTUIAction, catalogIDs: [String], disableShuffle: Bool,
                        musicAppTitle: String, bridgeToast: String,
                        expecting: (epoch: Int, dataEpoch: Int)?, origin: PlayOrigin?,
                        track: (title: String, artist: String?)? = nil,
                        copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
-                       searchOrigin: Bool = false, nowRows: [MusicRow]? = nil) throws {
-        let lifecycle = self.lifecycle
+                       searchOrigin: Bool = false, nowRows: [MusicRow]? = nil,
+                       consent given: LibraryAddConsent? = nil) throws {
         let routing = self.routing
         let status = self.status
         let player = self.cataloguePlayer
@@ -855,20 +885,22 @@ final class DiscoverScene: Scene {
         func libraryOps() -> SpanDACLibraryAdding {
             injectedOps ?? routing.dataClient().libraryWrites()
         }
-        // A catalogue playlist with SpanDAC data on the MusicTUI output plays
-        // in two phases. Phase A, inside the boundary, only reserves; this is
-        // what it captured, for phase B below.
-        var phaseA: DiscoverCopyPhaseA?
+        // What the boundary decided, for the work after it: a prompt to show,
+        // or an add-and-verify (and its reservation) to run.
+        var promptToShow: (request: LibraryAddConsentRequest, routeOn: Bool)?
+        var phaseB: DiscoverLibraryPhaseB?
+        // The [A] path re-runs this same play with the minted consent.
+        let replay: (LibraryAddConsent) throws -> Void = { [weak self] consent in
+            try self?.route(action, catalogIDs: catalogIDs, disableShuffle: disableShuffle,
+                            musicAppTitle: musicAppTitle, bridgeToast: bridgeToast, expecting: expecting,
+                            origin: origin, track: track, copy: copy, albumTitle: albumTitle,
+                            searchOrigin: searchOrigin, nowRows: nowRows, consent: consent)
+        }
         do {
             // `searchOrigin`: a search play refuses on the MusicTUI output
             // inside the coordinator, before any body below runs.
             try routing.perform(action, expecting: expecting, origin: origin, searchOrigin: searchOrigin,
                 musicApp: { path in
-                    // A Discover album: each branch below that adds to the
-                    // library refuses first, before any mutation.
-                    func refuseAnAlbum() throws {
-                        if let albumTitle { throw ActionError(message: Self.albumPlayRefused(albumTitle)) }
-                    }
                     switch path {
                     case .shipped:
                         // MusicTUI's own data: every Discover play here would
@@ -876,98 +908,75 @@ final class DiscoverScene: Scene {
                         // adds its songs to the library and keeps them (N3,
                         // CH28). Refuses before anything else, albums too.
                         throw ActionError(message: Self.webDataPlayRefused(musicAppTitle))
-                    case .addContainer:
-                        // The Mac DAC route (P9): an album (the one container with
-                        // an album request) is added through SpanDAC and played one
-                        // song at a time through the rate-aware transition, with no
-                        // temporary playlist. Anything else, or off the route, is
-                        // exactly what it was.
-                        if albumTitle != nil, copy != nil, let routePlay = player.seams.route, routePlay.isOn() {
-                            let library = libraryOps()
-                            var outcome = player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
-                                                                  library: library, route: routePlay)
-                            // R1: the songs not in the library are added only
-                            // with his yes, for exactly those songs.
-                            if case .needsConsent(let request) = outcome, let consent = askConsent?(request) {
-                                outcome = player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
-                                                                  library: library, route: routePlay,
-                                                                  consent: consent)
+                    case .add, .addContainer:
+                        // Option B (B4): a Discover song, album, playlist or
+                        // play-from-here slice with Companion's data, on any
+                        // MusicTUI output. Membership first; what he owns
+                        // plays by identity; what he doesn't is added only
+                        // with his yes; no temporary playlist either way.
+                        if path == .add {
+                            // An album's LAST row carries its album request
+                            // and takes `.addContainer`; this is a belt.
+                            if let albumTitle { throw ActionError(message: Self.albumPlayRefused(albumTitle)) }
+                            guard catalogIDs.count == 1, track != nil else {
+                                throw ActionError(message: pickASpanDACOutput)
                             }
-                            switch outcome {
-                            case .playing(let title, _):
-                                status.post("Playing \(title)")
-                            case .refused(let why):
-                                throw ActionError(message: why)
-                            case .outcomeUnknown(let title):
-                                throw ActionError(message: Self.addOutcomeUnknown(title))
-                            case .needsConsent(let request):
-                                // R1: nothing added, nothing played. Worker B's
-                                // prompt asks here; until then, it says why.
-                                throw ActionError(message: libraryConsentRequiredLine(request))
-                            }
-                            return
                         }
-                        if var copy {
-                            // R1: Apple's copy of a playlist, or an album's
-                            // temporary container, adds to the library. With
-                            // no yes, refused here, before phase A reserves.
-                            if copy.consent == nil { copy.consent = askConsent?(discoverCopyConsentRequest(copy)) }
-                            guard copy.consent != nil else {
-                                throw ActionError(message: libraryConsentRequiredLine(
-                                    discoverCopyConsentRequest(copy)))
-                            }
-                            // PHASE A, for a playlist's copy or an album's
-                            // temporary playlist alike. No socket, no
-                            // AppleScript, no wait: the one copy-play slot and
-                            // the reservation, while the boundary is held, so
-                            // they are one instant.
-                            phaseA = try discoverCopyPhaseA(copy, lifecycle: lifecycle,
-                                                            reservation: { try routing.reservationForThisBranch() })
-                            return
+                        let label = path == .add ? (track?.title ?? musicAppTitle) : musicAppTitle
+                        let ops = libraryOps()
+                        guard ops.canAdd else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
+                        let membership = self.membershipSource ?? discoverLibraryMembership(ops: ops)
+                        let store = self.pendingAdds ?? routing.pendingLibraryAddsStore
+                        let pending: Set<String>
+                        do { pending = try store.unverifiedSubmittedIDs() } catch {
+                            throw ActionError(message: error.localizedDescription)
                         }
-                        // A belt: an album always carries its request.
-                        try refuseAnAlbum()
-                        // A Discover container with SpanDAC data: SpanDAC on
-                        // this Mac makes it, and it plays by the identity
-                        // SpanDAC returned. The web-service container path is
-                        // never used for SpanDAC data (no fallback on either
-                        // axis), and the lifecycle posts its own outcome.
-                        // R1: making the container adds its songs; without
-                        // his yes the lifecycle refuses before minting and
-                        // posts why (legacy machinery, plan class d).
-                        let consent = askConsent?(discoverContainerConsentRequest(title: musicAppTitle,
-                                                                                  catalogIDs: catalogIDs))
-                        _ = lifecycle.requestSpanDACPlay(title: musicAppTitle, catalogIDs: catalogIDs,
-                                                         disableShuffle: disableShuffle,
-                                                         library: libraryOps(), consent: consent,
-                                                         currentStamp: { routing.musicTUISpanDACStamp })
-                    case .add:
-                        // One Discover track with SpanDAC data: added through
-                        // SpanDAC on this Mac, then exactly that song plays.
-                        // An album's LAST row carries its album request and
-                        // takes `.addContainer`; this refusal is a belt.
-                        try refuseAnAlbum()
-                        guard catalogIDs.count == 1, let track else { throw ActionError(message: pickASpanDACOutput) }
-                        let song = SpanDACCatalogueSong(catalogueID: catalogIDs[0], title: track.title,
-                                                        artist: track.artist, album: nil)
-                        let library = libraryOps()
-                        var outcome = player.play(song, library: library)
-                        // R1: a song not in the library is added only with
-                        // his yes, for exactly that song.
-                        if case .needsConsent(let request) = outcome, let consent = askConsent?(request) {
-                            outcome = player.play(song, library: library, consent: consent)
-                        }
-                        switch outcome {
-                        case .playing(let title, let note):
-                            status.post(note.map { "Playing \(title). \($0)" } ?? "Playing \(title)")
-                        case .refused(let why):
+                        let routeOn = player.seams.route?.isOn() ?? false
+                        let kind: PlaybackItemKind = path == .add ? .song
+                            : (albumTitle != nil || copy?.kind == .albumContainer ? .album : .playlist)
+                        let decision = decideDiscoverMusicAppPlay(
+                            title: label, ids: catalogIDs, statuses: membership.membership(of: catalogIDs),
+                            pending: pending, surface: searchOrigin ? .searchRow : .discoverRail, kind: kind,
+                            output: routeOn ? .macDACRoute : .musicAppAirPlay)
+                        let context = DiscoverLibraryPlayContext(label: label, rows: nowRows ?? [], ops: ops,
+                                                                 store: store)
+                        switch decision {
+                        case .unavailable(let why):
                             throw ActionError(message: why)
-                        case .outcomeUnknown(let title):
-                            throw ActionError(message: Self.addOutcomeUnknown(title))
-                        case .needsConsent(let request):
-                            // R1: nothing added, nothing played (worker B's
-                            // prompt replaces this line).
-                            throw ActionError(message: libraryConsentRequiredLine(request))
+                        case .cantCheck(let request):
+                            promptToShow = (request, routeOn)
+                        case .needsConsent(let plan, let request):
+                            guard let consent = given ?? askConsent?(request) else {
+                                promptToShow = (request, routeOn)
+                                return
+                            }
+                            // Exactly the songs he agreed to, under the fence he
+                            // agreed under (fewer is allowed: one that turned up
+                            // owned is not added).
+                            guard consent.permits(.addSongs(plan.toAdd)) else {
+                                throw ActionError(message: given?.fence?.isCurrent == false
+                                    ? LibraryAddConsentError.superseded(fence: "routing").localizedDescription
+                                    : LibraryAddConsentError.wrongIDs.localizedDescription)
+                            }
+                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: consent, context: context,
+                                                           reservation: try routing.reservationForThisBranch())
+                        case .reconcile(let plan):
+                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
+                                                           reservation: try routing.reservationForThisBranch())
+                        case .playOwned(let plan):
+                            // One batched read verifies what he owns. All of it:
+                            // play now, inside the boundary. Otherwise the wait
+                            // below finds them (or offers what is there).
+                            let hexes = plan.owned.compactMapValues { persistentIDHex(fromAlias: $0) }
+                            let names = (try? verifyLibraryAliasesBatch(Array(Set(hexes.values)).sorted(),
+                                                                        run: player.seams.run)) ?? [:]
+                            let verified = hexes.filter { names[$0.value] != nil }
+                            if verified.count == plan.playable.count {
+                                try self.playVerified(plan, hexByID: verified, context: context)
+                                return
+                            }
+                            phaseB = DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
+                                                           reservation: try routing.reservationForThisBranch())
                         }
                     case .handoff, .stationURL:
                         throw ActionError(message: pickASpanDACOutput)
@@ -989,22 +998,133 @@ final class DiscoverScene: Scene {
                 },
                 unaffected: {})
         } catch let error as SourceAppError {
-            if let phaseA { lifecycle.cancelCopyPlay(phaseA.slot) }
             // ActionRunner reduces anything that is not an ActionError to
             // "Play failed.", which would hide the 100-song bound and
             // "unresolvable" alike.
             throw ActionError(message: error.message)
-        } catch {
-            if let phaseA { lifecycle.cancelCopyPlay(phaseA.slot) }
-            throw error
         }
-        // PHASE B. The boundary is free again: the add, every wait and every
-        // Music.app read run here, on this thread, and go back into the
-        // boundary only through the gate. The lifecycle posts its own outcome.
-        if let phaseA {
-            _ = lifecycle.runCopyPlay(phaseA.slot,
-                                      gate: discoverCopyGate(routing: routing, reservation: phaseA.reservation))
+        // Outside the boundary from here on.
+        if let promptToShow {
+            askForConsent(promptToShow.request, routeOn: promptToShow.routeOn, replay: replay)
+            return
         }
+        if let phaseB { try runPhaseB(phaseB) }
+    }
+
+    // MARK: - Option B: the prompt, the add-and-verify, the play
+
+    /// The consent prompt, on the shell. [A] re-runs the play with the
+    /// consent the prompt minted; [Esc] adds nothing and plays nothing.
+    private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool,
+                               replay: @escaping (LibraryAddConsent) throws -> Void) {
+        guard let center = promptCenter else {
+            // No prompt to ask with (a test that set no seam): refuse, as
+            // before the prompt existed. Nothing was added.
+            status.post(libraryConsentRequiredLine(request), error: true, untilStateChange: true)
+            return
+        }
+        let name = promptOutputName?(routeOn) ?? livePromptOutputName(routeOn: routeOn)
+        let routing = self.routing
+        let status = self.status
+        let actions = self.actions
+        center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn),
+                       fence: { LibraryAddFence.routing(routing) },
+                       onChoice: { choice in
+                           switch choice {
+                           case .cancel:
+                               status.post(addConsentCancelledLine)
+                           case .add(let consent):
+                               actions.run("Play") { try replay(consent) }
+                           }
+                       })
+    }
+
+    /// The output's name as the Output tab shows it: the DAC Companion
+    /// reports on the route ("your DAC" when it names none); otherwise the
+    /// AirPlay speakers Music plays to ("MusicTUI" when the read names none).
+    private func livePromptOutputName(routeOn: Bool) -> String {
+        if routeOn {
+            return ((try? routing.dataClient().control.status())?.output?.name).flatMap { $0.isEmpty ? nil : $0 } ?? "your DAC"
+        }
+        return parseSelectedAirPlayNames(cataloguePlayer.seams.run(selectedAirPlayNamesScript())) ?? musicTUIOutputName
+    }
+
+    /// The add (when consented) and the wait, outside the boundary, then the
+    /// play back inside it under the reservation.
+    private func runPhaseB(_ b: DiscoverLibraryPhaseB) throws {
+        let status = self.status
+        let run = cataloguePlayer.seams.run
+        let ops = b.context.ops
+        let seams = LibraryAddVerifySeams(
+            arrival: LibraryArrivalSeams(lookup: { try ops.lookup(catalogueIDs: $0) },
+                                         verify: { try verifyLibraryAliasesBatch($0, run: run) },
+                                         clock: arrivalClock,
+                                         progress: { status.post($0, ttl: 60) }),
+            policy: arrivalPolicy)
+        let outcome = try libraryAddAndVerify(b.plan, consent: b.consent, library: ops, store: b.context.store,
+                                              seams: seams)
+        switch outcome {
+        case .refused(let why):
+            throw ActionError(message: why)
+        case .complete(let hexes):
+            try playUnderReservation(b, hexByID: hexes)
+        case .partial(let found, let waiting):
+            let total = found.count + waiting.count
+            let prompt = ArrivalPrompt(title: b.context.label, available: found.count, total: total)
+            let answer: (ArrivalChoice) throws -> Void = { [weak self] choice in
+                guard let self else { return }
+                switch choice {
+                case .playAvailable:
+                    guard !found.isEmpty else {
+                        throw ActionError(message: "None of the songs of '\(b.context.label)' are in your library yet, so nothing played.")
+                    }
+                    try self.playUnderReservation(b, hexByID: found)
+                case .checkAgain:
+                    // Read-only: nothing is added again.
+                    try self.runPhaseB(b.reconcileOnly())
+                case .cancel:
+                    status.post(arrivalCancelledLine(b.context.label))
+                }
+            }
+            if let arrivalChoice {
+                try answer(arrivalChoice(prompt))
+            } else if let center = promptCenter {
+                let actions = self.actions
+                center.present(prompt, onChoice: { choice in actions.run("Play") { try answer(choice) } })
+            } else {
+                throw ActionError(message: "Only \(found.count) of \(total) songs of '\(b.context.label)' are in your library so far, so nothing played.")
+            }
+        }
+    }
+
+    /// The final play, back inside the boundary: only while nothing has moved
+    /// since the reservation (an output or data-source switch, or another
+    /// play). The songs that were added stay either way.
+    private func playUnderReservation(_ b: DiscoverLibraryPhaseB, hexByID: [String: String]) throws {
+        var thrown: Error?
+        let check = try routing.whileReserved(b.reservation) {
+            do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context) } catch { thrown = error }
+        }
+        if let thrown { throw thrown }
+        switch check {
+        case .holds: return
+        case .sourceChanged: throw ActionError(message: sourceChangedNothingPlayed)
+        // A later play won: it speaks for itself, and this one says nothing.
+        case .superseded: return
+        }
+    }
+
+    /// Plays the verified songs by identity: the Mac DAC route's player on the
+    /// route, the app queue otherwise. No temporary playlist.
+    private func playVerified(_ plan: LibraryAddPlan, hexByID: [String: String],
+                              context: DiscoverLibraryPlayContext) throws {
+        let songs = discoverQueueSongs(orderedIDs: plan.orderedIDs, hexByID: hexByID, rows: context.rows)
+        if let why = playVerifiedSongsOnMusicTUI(label: context.label, songs: songs, route: cataloguePlayer.seams.route,
+                                                 queue: queuePlayer) {
+            throw ActionError(message: why)
+        }
+        status.post(discoverPlayingLine(context.label, playing: songs.count, of: plan.playable.count,
+                                        cantCheck: plan.cantCheck.count))
     }
 
     /// Enter on a station row. The same station op Radio's Enter reaches.

@@ -1,12 +1,13 @@
 // tools/music/Tests/MusicTests/DiscoverAlbumRoutingTests.swift
 //
-// Which Discover play takes the album clean-up path (album-cleanup score step
-// W, design test 3). With SpanDAC data on the MusicTUI output, Enter on a song
-// in a Discover album and `p` on an album rail row run the album transaction
-// in two phases; the album's LAST row (a one-row slice) takes it too, never
-// the single-song add and never SpanDAC's container play. MusicTUI's own data
-// refuses with N3's sentence; a SpanDAC output queues on its own player; a
-// `pl.` playlist keeps the copy path.
+// Which Discover play takes which path, after Option B (2026-12-20, B4). With
+// SpanDAC data on the MusicTUI output, Enter on a song in a Discover album, `p`
+// on an album rail row, the album's LAST row, and a `pl.` playlist all play by
+// library identity on the app queue: the songs not in the library are added
+// (with his yes) and verified, and NOTHING reaches the legacy album clean-up
+// transaction or the playlist copy path (kept only for old journal entries;
+// Phase 3 retires them). MusicTUI's own data refuses with N3's sentence; a
+// SpanDAC output queues on its own player.
 //
 // Every test drives the real scene and a real `RoutingCoordinator` over
 // temporary stores, and the production lifecycle factory over the album
@@ -69,6 +70,7 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         let world: WAlbumWorld
         let mac: FakeSpanDACMac
         let lib: FakeAppleLibrary
+        let queue: DiscoverQueueRecorder
         var status: StatusStore { world.status }
         var lifecycle: DiscoverLifecycleCoordinator { world.lifecycle }
     }
@@ -94,7 +96,9 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         let mac = FakeSpanDACMac(library: lib)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
-        return Fixture(rig: rig, scene: scene, routing: routing, actions: actions, world: world, mac: mac, lib: lib)
+        let queue = wireOptionB(scene)
+        return Fixture(rig: rig, scene: scene, routing: routing, actions: actions, world: world, mac: mac, lib: lib,
+                       queue: queue)
     }
 
     private func loadRails(_ f: Fixture) {
@@ -132,94 +136,91 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         XCTAssertEqual(done.wait(timeout: .now() + 10), .success, "ActionRunner never drained")
     }
 
-    /// The old album paths were not taken: no single-song add, no SpanDAC
-    /// container play, nothing queued on a SpanDAC output.
-    private func assertNoOldPath(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "the single-song add ran", file: file, line: line)
+    /// Nothing reached SpanDAC's container play or a SpanDAC output.
+    private func assertNoContainer(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(f.mac.ops("slice.libraryEnsurePlaylist").count, 0, "SpanDAC's container play ran",
                        file: file, line: line)
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0, file: file, line: line)
         XCTAssertEqual(f.rig.outputBuilt, [], file: file, line: line)
+        XCTAssertEqual(f.lib.allSeeded, [], "a temporary playlist was built", file: file, line: line)
     }
 
-    /// The album path was not taken: no relations read, no ensure, no journal.
+    /// The legacy album path was not taken: no relations read through it, no
+    /// ensure, no journal, no copy-play slot.
     private func assertAlbumPathUntouched(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(f.world.relations.calls, [], file: file, line: line)
         XCTAssertEqual(f.world.library.calls, [], file: file, line: line)
         XCTAssertEqual(f.world.albumRequests, [], file: file, line: line)
+        XCTAssertEqual(f.world.ops.calls, [], "the playlist copy path ran", file: file, line: line)
         XCTAssertFalse(FileManager.default.fileExists(atPath: f.world.directory.path),
                        "the journal was written", file: file, line: line)
         XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld, file: file, line: line)
     }
 
-    /// The album transaction ran for exactly `slice`, and he heard it.
-    private func assertAlbumPlayed(_ f: Fixture, slice: [DiscoverItem],
-                                   file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(f.world.albumRequests,
-                       [DiscoverCopyRequest(playlistID: albumID, playlistTitle: albumName, rows: slice,
-                                            selected: 0, kind: .albumContainer)], file: file, line: line)
-        let entry = f.world.entry()
-        XCTAssertEqual(entry?.kind, .albumContainer, file: file, line: line)
-        XCTAssertEqual(entry?.playlistID, albumID, file: file, line: line)
-        XCTAssertEqual(entry?.songs?.map(\.catalogueID), slice.map(\.id), file: file, line: line)
-        XCTAssertEqual(entry?.state, .listening, file: file, line: line)
-        XCTAssertEqual(f.world.library.calls.filter { $0.hasPrefix("ensure:") }.count, 1, file: file, line: line)
-        XCTAssertTrue(f.world.library.calls.first?.hasSuffix(":" + slice.map(\.id).joined(separator: ",")) == true,
-                      "the ensure carries the slice", file: file, line: line)
-        XCTAssertEqual(f.status.current()?.text, "Playing " + discoverAlbumPlayingTail(song: slice[0].name),
-                       file: file, line: line)
-        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld, file: file, line: line)
+    /// Exactly `slice` was added (one batch), verified, and queued by identity
+    /// in its order, under the container's name.
+    private func assertQueuedByIdentity(_ f: Fixture, slice: [DiscoverItem], label: String,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [slice.map(\.id)],
+                       "one add of exactly the slice", file: file, line: line)
+        let pids = slice.compactMap { f.lib.owned[$0.id] }
+        XCTAssertEqual(pids.count, slice.count, file: file, line: line)
+        XCTAssertEqual(f.queue.hexes, [pids], "queued by identity, in order", file: file, line: line)
+        XCTAssertEqual(f.queue.labels, [label], file: file, line: line)
+        XCTAssertEqual(f.queue.plays.first?.songs.map(\.title), slice.map(\.name), file: file, line: line)
+        XCTAssertEqual(f.status.current()?.text, "Playing \(label)", file: file, line: line)
     }
 
-    // MARK: - Design test 3
+    // MARK: - Design test 3, after Option B
 
-    /// The album's LAST row is a one-row slice: it reaches the copy-play slot
-    /// as an album request and runs the album transaction, never `.add` and
-    /// never `requestSpanDACPlay`.
-    func testTheLastRowOfAnAlbumTakesTheAlbumPathNeverTheSingleSongAdd() {
+    /// The album's LAST row is a one-row slice: it plays that song by identity
+    /// as the album's, never through the legacy album transaction.
+    func testTheLastRowOfAnAlbumPlaysByIdentityNeverTheLegacyAlbumPath() {
         let f = fixture()
         drillIn(f)
 
         enter(f, row: 4)
 
-        assertAlbumPlayed(f, slice: [rows[4]])
-        assertNoOldPath(f)
+        assertQueuedByIdentity(f, slice: [rows[4]], label: albumName)
+        assertAlbumPathUntouched(f)
+        assertNoContainer(f)
         XCTAssertEqual(f.lib.launches, 0)
         XCTAssertEqual(ExternalCallTripwire.shared.recorded.count, 0)
     }
 
-    /// Enter on the first and a middle row: the album path, from that row to
-    /// the album's end (the FULL rows and the cursor became that slice).
-    func testEnterOnAnAlbumSongRunsTheAlbumPathFromThatRow() {
+    /// Enter on the first and a middle row: that row to the album's end.
+    func testEnterOnAnAlbumSongAddsAndQueuesFromThatRow() {
         for selected in [0, 2] {
             let f = fixture()
             drillIn(f)
 
             enter(f, row: selected)
 
-            assertAlbumPlayed(f, slice: Array(rows[selected...]))
-            assertNoOldPath(f)
+            assertQueuedByIdentity(f, slice: Array(rows[selected...]), label: albumName)
+            assertAlbumPathUntouched(f)
+            assertNoContainer(f)
         }
     }
 
-    /// R1 sweep: Enter on an album song with no consent: no album request
-    /// reaches the lifecycle, no relations read, no ensure, no journal.
-    func testR1WithoutConsentAnAlbumSongMakesNoContainerAndAddsNothing() {
+    /// R1 sweep: Enter on an album song with no one to say yes: nothing is
+    /// added, nothing plays, and the line says what would have been added.
+    func testR1WithoutConsentAnAlbumSongAddsNothing() {
         let f = fixture()
         f.scene.libraryAddConsent = nil
         drillIn(f)
 
         enter(f, row: 0)
 
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(f.queue.plays.count, 0)
         assertAlbumPathUntouched(f)
-        assertNoOldPath(f)
+        assertNoContainer(f)
         XCTAssertTrue(f.status.current()?.text.contains("isn't in your library") == true,
                       f.status.current()?.text ?? "no line")
     }
 
-
-    /// `p` on an album rail row: the album path over every row, `selected = 0`.
-    func testPOnAnAlbumRailRowRunsTheAlbumPathFromTheTop() {
+    /// `p` on an album rail row: every row, from the top.
+    func testPOnAnAlbumRailRowQueuesTheWholeAlbum() {
         let f = fixture()
         loadRails(f)
 
@@ -227,8 +228,9 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         drain(f.actions)
 
         XCTAssertEqual(f.rig.sent("slice.containerTracks").count, 1, "the tracks were read")
-        assertAlbumPlayed(f, slice: rows)
-        assertNoOldPath(f)
+        assertQueuedByIdentity(f, slice: rows, label: albumName)
+        assertAlbumPathUntouched(f)
+        assertNoContainer(f)
     }
 
     /// MusicTUI's own data: N3's sentence, before any album op or playlist.
@@ -259,36 +261,33 @@ final class DiscoverAlbumRoutingTests: XCTestCase {
         XCTAssertEqual(f.mac.allOps, [])
     }
 
-    /// A `pl.` playlist still takes the copy path, not the album one.
-    func testACataloguePlaylistStillTakesTheCopyPath() {
+    /// A `pl.` playlist no longer takes the copy path (Apple's library copy of
+    /// the playlist): its songs are added and queued like an album's.
+    func testACataloguePlaylistNoLongerTakesTheCopyPath() {
         let f = fixture(rail: Self.playlistRail)
         drillIn(f)
 
         enter(f, row: 1)
 
-        XCTAssertEqual(f.world.ops.calls.first, "copies:pl.u-abc", "the copy path's first SpanDAC read")
-        XCTAssertEqual(f.world.relations.calls, [])
-        XCTAssertEqual(f.world.library.calls, [])
-        XCTAssertEqual(f.world.albumRequests, [])
-        XCTAssertFalse(f.world.entries().contains { $0.kind == .albumContainer })
-        assertNoOldPath(f)
+        assertQueuedByIdentity(f, slice: Array(rows[1...]), label: "Boom Bap")
+        assertAlbumPathUntouched(f)
+        assertNoContainer(f)
+        XCTAssertFalse(f.world.entries().contains { _ in true }, "a journal entry was written")
     }
 
-    /// A SpanDAC without the three album capabilities: the album path's
-    /// preflight refuses with the update sentence (design test 2), with no
-    /// ensure, no journal write, and no fall back to any other path.
-    func testAnAlbumWithoutTheCapabilitiesRefusesAndFallsBackToNothing() {
+    /// A Companion without the library ops: the update sentence, nothing
+    /// added, no legacy path, no container.
+    func testACompanionWithoutTheLibraryOpsRefusesAndFallsBackToNothing() {
         let f = fixture()
-        f.world.relations.offers = false
+        f.mac.offersOps = false
         drillIn(f)
 
         enter(f, row: 1)
 
         XCTAssertEqual(f.status.current()?.text, updateSpanDACToPlayOnMusicTUI)
-        XCTAssertEqual(f.world.relations.calls, [], "only the capability was read")
-        XCTAssertEqual(f.world.library.calls, [])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: f.world.directory.path), "the journal was written")
-        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld)
-        assertNoOldPath(f)
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(f.queue.plays.count, 0)
+        assertAlbumPathUntouched(f)
+        assertNoContainer(f)
     }
 }

@@ -185,6 +185,7 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
                                   lifecycle: lifecycle(log), routing: routing,
                                   opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,

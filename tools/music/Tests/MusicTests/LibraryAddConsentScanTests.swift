@@ -74,12 +74,29 @@ final class LibraryAddConsentScanTests: XCTestCase {
         ]), "explicitCommand minted elsewhere: \(found)")
     }
 
-    /// The prompt's [A]: only the TUI's consent prompt (Phase 1, worker B's
-    /// `TUI/AddConsentPrompt.swift`). No source mints one yet.
+    /// The prompt's [A]: only the TUI's consent prompt
+    /// (`TUI/AddConsentPrompt.swift`), once.
     func testPromptConsentsAreMintedOnlyByTheConsentPrompt() throws {
         let found = try sites(matching: #"\.fromConsentPrompt\("#).filter { !$0.hasPrefix("Library/LibraryAddConsent.swift") }
-        XCTAssertTrue(files(found).isSubset(of: ["TUI/AddConsentPrompt.swift"]),
-                      "fromConsentPrompt minted elsewhere: \(found)")
+        XCTAssertEqual(files(found), ["TUI/AddConsentPrompt.swift"], "fromConsentPrompt minted elsewhere: \(found)")
+        XCTAssertEqual(found.count, 1, "\(found)")
+    }
+
+    /// Option B (B4): no new play reaches the legacy Discover copy machinery.
+    /// Its entry points stay for old journal entries (Phase 3 retires them)
+    /// and are called from nowhere in Sources but their own files.
+    func testNoSourceStartsALegacyDiscoverCopyOrContainer() throws {
+        for (entry, home) in [("requestSpanDACPlay(", "TUI/DiscoverLifecycle.swift"),
+                              ("requestPlay(title:", "TUI/DiscoverLifecycle.swift"),
+                              ("runCopyPlay(", "TUI/DiscoverLifecycle.swift"),
+                              ("reserveCopyPlay(", "TUI/DiscoverLifecycle.swift"),
+                              ("discoverCopyPhaseA(", "TUI/DiscoverFromHereWiring.swift"),
+                              ("playAlbumOnRoute(", "")] {
+            let found = try sites(matching: NSRegularExpression.escapedPattern(for: entry))
+            let elsewhere = found.filter { !$0.hasPrefix(home + ":") || home.isEmpty }
+                .filter { !(entry == "reserveCopyPlay(" && $0.hasPrefix("TUI/DiscoverFromHereWiring.swift")) }
+            XCTAssertEqual(elsewhere, [], "\(entry) is reached by a play: \(elsewhere)")
+        }
     }
 
     /// `--add-to-library`: only the CLI play paths that read the flag.

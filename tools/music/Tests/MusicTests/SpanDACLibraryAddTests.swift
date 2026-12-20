@@ -44,6 +44,10 @@ final class FakeAppleLibrary {
     var nameReadsFail = false
 
     private(set) var nameReads = 0
+    /// How many batched library checks ran (one script each).
+    private(set) var batchVerifyReads = 0
+    /// Whether `slice.libraryRelations` can see an owned song (false: `[null]`).
+    func isOwned(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return owned[id] != nil }
     private(set) var events: [String] = []
     private(set) var seeded: [String] = []
     private(set) var launches = 0
@@ -133,6 +137,21 @@ final class FakeAppleLibrary {
             return "1"
         }
         if script.contains("set ids to persistent ID") { return seeded.last }
+        if script.contains("repeat with idRef in {"), script.contains("if (count of hits) is 1 then") {
+            // The batched library check (`libraryAliasBatchVerificationScript`):
+            // `hex<US>name` for each id exactly one visible library track has.
+            let list = script.components(separatedBy: "repeat with idRef in {").dropFirst().first?
+                .components(separatedBy: "}").first ?? ""
+            let fs = "\u{1F}"
+            var out = ""
+            for p in list.components(separatedBy: ", ").map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }) {
+                log("batchVerify:\(p)")
+                let hits = tracks.filter { $0.pid == p && $0.visibleAfter < nameReads + 1 }
+                if hits.count == 1 { out += p + fs + hits[0].name + "\n" }
+            }
+            batchVerifyReads += 1
+            return out
+        }
         if script.contains("repeat with idRef in {") {
             // The one identity check's read: a line per track found.
             let list = script.components(separatedBy: "repeat with idRef in {").dropFirst().first?
@@ -183,6 +202,8 @@ final class FakeSpanDACMac {
 
     let library: FakeAppleLibrary
     var offersOps = true
+    /// Whether `slice.libraryRelations` (membership, Option B) is served.
+    var offersRelations = true
     /// Per write, in order; `.apply` once exhausted.
     var adds: [Write] = []
     var ensures: [Write] = []
@@ -199,6 +220,9 @@ final class FakeSpanDACMac {
     /// Runs inside an ensure before it answers (how a test looks at the
     /// coordinator's state at the moment the request is made).
     var onEnsure: ((String) -> Void)?
+    /// Runs inside an add before it answers (how a test acts while the add
+    /// is in flight).
+    var onAdd: (([String]) -> Void)?
 
     private let lock = NSLock()
     private(set) var requests: [[String: Any]] = []
@@ -242,7 +266,17 @@ final class FakeSpanDACMac {
                 return #"{"id":"\#(id)","alias":\#(alias)}"#
             }.joined(separator: ",")
             return #"{"ok":true,"op":"slice.libraryLookup","items":[\#(items)]}"#
+        case "slice.libraryRelations" where self.offersRelations:
+            let items = ids.map { id -> String in
+                let aliases: String
+                if let alias = self.library.lookupAlias(id) { aliases = "[\"\(alias)\"]" }
+                else if self.library.isOwned(id) { aliases = "[null]" }
+                else { aliases = "[]" }
+                return #"{"id":"\#(id)","aliases":\#(aliases)}"#
+            }.joined(separator: ",")
+            return #"{"ok":true,"op":"slice.libraryRelations","items":[\#(items)]}"#
         case "slice.libraryAdd" where self.offersOps:
+            self.onAdd?(ids)
             self.library.record("add")
             let behaviour = self.next(&self.adds)
             return try self.answerWrite(op, behaviour, apply: { self.library.applyAdd(ids) },
@@ -561,6 +595,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         let mac = FakeSpanDACMac(library: lib)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
@@ -597,6 +632,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let read = DiscoverScene.RowsRead(try routing.choose(.discoverFeed, musicApp: { 0 }, source: { _ in 1 }))
@@ -610,7 +646,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
         XCTAssertEqual(status.current()?.text, "Playing T1")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901"])
         XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "one song is not a container")
-        XCTAssertEqual(lib.allSeeded, [lib.owned["901"]!])
+        XCTAssertEqual(lib.allSeeded, [], "no bounded container (Option B, B4)")
+        XCTAssertEqual(queue.hexes, [[lib.owned["901"]!]], "that song, queued by identity")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
         XCTAssertEqual(calls, [])
@@ -632,6 +669,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let read = DiscoverScene.RowsRead(try routing.choose(.discoverFeed, musicApp: { 0 }, source: { _ in 1 }))
@@ -644,7 +682,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
 
         XCTAssertEqual(status.current()?.text, "Playing T1")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901"])
-        XCTAssertEqual(lib.allSeeded, [lib.owned["901"]!])
+        XCTAssertEqual(lib.allSeeded, [], "no bounded container (Option B, B4)")
+        XCTAssertEqual(queue.hexes, [[lib.owned["901"]!]], "that song, queued by identity")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
         XCTAssertEqual(calls, [])

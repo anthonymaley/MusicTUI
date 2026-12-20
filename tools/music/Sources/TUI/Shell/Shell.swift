@@ -298,6 +298,10 @@ func runShell(noMouse: Bool = false) {
     // added leave when he stops, one action-queue item per song.
     let discoverPlay = makeDiscoverPlayRuntime(backend: backend, routing: routing, paths: .live,
                                                status: status, enqueue: { actions.enqueueQuiet($0) })
+    // The consent prompt and the partial-arrival choice (Option B §1.1, D-B1):
+    // a Discover play has already moved to Now when it asks, so the shell
+    // draws the prompt over whichever tab shows and gives it every key.
+    let addConsentPrompt = AddConsentPromptCenter()
     let discoverLifecycle = makeDiscoverLifecycleCoordinator(backend: backend, status: status,
                                                              copy: discoverPlay.copy,
                                                              album: discoverPlay.album)
@@ -470,6 +474,10 @@ func runShell(noMouse: Bool = false) {
             // identity (P9); off the route the seams are exactly the shipped ones.
             scene.cataloguePlayer = SpanDACCataloguePlayer(seams: .live(
                 backend: backend, showsProgress: false, route: .tui(backend: backend, appQueue: appQueue)))
+            // Off the route, songs play by identity on the app queue (B4):
+            // no temporary playlist, so Up Next jumps work at once.
+            scene.queuePlayer = liveDiscoverQueuePlayer(backend: backend, appQueue: appQueue)
+            scene.promptCenter = addConsentPrompt
             scenes[id] = scene
             return scene
         case .radio:
@@ -677,6 +685,7 @@ func runShell(noMouse: Bool = false) {
         // tick runs every iteration (it drains inboxes and kicks off background
         // fetches) even when the frame isn't repainted.
         if scene.tick(snapshot: snap) { needsRender = true }
+        if addConsentPrompt.takeChanged() { needsRender = true }
 
         if needsRender {
             needsRender = false
@@ -718,6 +727,8 @@ func runShell(noMouse: Bool = false) {
                     out += "\(ANSICode.dim)\(footer)\(ANSICode.reset)"
                 }
             }
+            // The consent prompt draws over everything, help included.
+            out += addConsentPrompt.render(frame: frame)
             // Synchronized output (terminals that don't support it ignore the
             // escapes): the clear-then-paint inside one frame can't tear.
             print("\u{1B}[?2026h" + out + "\u{1B}[?2026l", terminator: "")
@@ -729,6 +740,14 @@ func runShell(noMouse: Bool = false) {
         // Ignore stray SGR mouse traffic when mouse support is disabled.
         if case .mouse = key, !mouseEnabled { continue }
 
+        // The consent prompt takes every key while it shows (Ctrl-C still
+        // quits, below): only its own keys do anything.
+        if addConsentPrompt.isShowing, key != .ctrlC {
+            if case .mouse = key { continue }
+            addConsentPrompt.handle(key)
+            needsRender = true
+            continue
+        }
         // Route `?` open, modal scroll/dismiss, and Ctrl-C through one pure step.
         switch stepHelpOverlay(&helpOverlay, key: key, sceneCapturing: scene.capturesAllInput,
                                maxScroll: helpMaxScroll, pageStep: max(1, frame.bodyHeight - 3)) {

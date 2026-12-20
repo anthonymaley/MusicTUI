@@ -37,6 +37,7 @@ final class MacRouteP9Tests: XCTestCase {
         let mac: FakeSpanDACMac
         let route: RouteRecorder
         let read: DiscoverScene.RowsRead
+        let queue: DiscoverQueueRecorder
     }
 
     private func makeScene(route: RouteRecorder) throws -> Scene {
@@ -61,9 +62,10 @@ final class MacRouteP9Tests: XCTestCase {
         seams.route = route.seam
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: seams)
         scene.libraryOps = mac.client
+        let queue = wireOptionB(scene)
         let read = DiscoverScene.RowsRead(try routing.choose(.discoverFeed, musicApp: { 0 }, source: { _ in 1 }))
         return Scene(scene: scene, routing: routing, status: status, actions: actions, lib: lib, mac: mac,
-                     route: route, read: read)
+                     route: route, read: read, queue: queue)
     }
 
     private func drain(_ actions: ActionRunner) {
@@ -174,9 +176,14 @@ final class MacRouteP9Tests: XCTestCase {
         }
     }
 
-    func testAnAlbumWithASongThatNeverAppearsPlaysNothing() throws {
+    /// D-B1: songs that never appear are never skipped silently. At the
+    /// deadline he is asked "Play available" or "Check again"; with none
+    /// there, playing what is available plays nothing and says so.
+    func testAnAlbumWithASongThatNeverAppearsAsksAndNeverSkipsSilently() throws {
         let t = try makeScene(route: RouteRecorder())
         t.lib.aliasVisible = false   // lookups never report an alias
+        var asked: [ArrivalPrompt] = []
+        t.scene.arrivalChoice = { asked.append($0); return .playAvailable }
 
         t.scene.playCatalogSlice(catalogIDs: ["901", "902"], containerTitle: "Boom Bap", trackName: "T1",
                                  read: t.read,
@@ -184,7 +191,8 @@ final class MacRouteP9Tests: XCTestCase {
                                  albumTitle: "Boom Bap", searchOrigin: true)
         drain(t.actions)
 
-        XCTAssertTrue((t.status.current()?.text ?? "").contains("nothing was played"))
+        XCTAssertEqual(asked, [ArrivalPrompt(title: "Boom Bap", available: 0, total: 2)])
+        XCTAssertTrue((t.status.current()?.text ?? "").contains("nothing played"), t.status.current()?.text ?? "")
         XCTAssertEqual(t.route.plays.count, 0)
     }
 
@@ -202,9 +210,10 @@ final class MacRouteP9Tests: XCTestCase {
         XCTAssertEqual(t.status.current()?.text, macRouteSongPlayNotStarted)
     }
 
-    /// Off the route (the seam present but not on) a song is the shipped
-    /// bounded play: a container is built and the watcher started.
-    func testASearchSongOffTheRouteIsTheShippedBoundedPlay() throws {
+    /// Off the route (the seam present but not on) a song plays by identity
+    /// on the app queue (Option B, B4): no container is built and no watcher
+    /// started.
+    func testASongOffTheRoutePlaysByIdentityOnTheAppQueue() throws {
         let t = try makeScene(route: RouteRecorder(on: false))
         // Off the route a search play is refused by the coordinator, so the
         // Discover (non-search) play carries the same seam here.
@@ -213,8 +222,10 @@ final class MacRouteP9Tests: XCTestCase {
         drain(t.actions)
 
         XCTAssertEqual(t.route.plays.count, 0)
-        XCTAssertEqual(t.lib.allSeeded, [try XCTUnwrap(t.lib.owned["901"])], "the container was built")
-        XCTAssertEqual(t.lib.launches, 1, "the cleanup watcher was started")
+        XCTAssertEqual(t.queue.hexes, [[try XCTUnwrap(t.lib.owned["901"])]])
+        XCTAssertEqual(t.lib.allSeeded, [], "a container was built")
+        XCTAssertEqual(t.lib.launches, 0, "a cleanup watcher was started")
+        XCTAssertEqual(t.status.current()?.text, "Playing T1")
     }
 
     // MARK: - TUI seam: the app queue is addressed by persistent ID

@@ -296,6 +296,7 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
                                   lifecycle: lifecycle(), routing: rig.coordinator(),
                                   opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         return Scene(scene: scene, status: status, actions: actions, web: web)
     }
 
@@ -380,12 +381,12 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         XCTAssertEqual(s.web.urls, [])
     }
 
-    /// A section album under SpanDAC data on the MusicTUI output takes the
-    /// album clean-up path like any Discover album (album-cleanup W). This
-    /// lifecycle wires no play-from-here seams, so `p` on a Top Albums row and
-    /// on a Recently Added album refuses with the not-wired line, with no
-    /// library op and no queue sent to any SpanDAC: nothing falls back to an
-    /// add. The wired path is `DiscoverAlbumRoutingTests`.
+    /// A section album under SpanDAC data on the MusicTUI output plays like any
+    /// Discover album (Option B: membership, then add with his yes, then the
+    /// app queue). This rig's Companion does not advertise the library ops, so
+    /// `p` on a Top Albums row and on a Recently Added album refuses with the
+    /// update line, with no library op and no queue sent to any SpanDAC:
+    /// nothing falls back to an add. The full path is `DiscoverAlbumRoutingTests`.
     func testASectionAlbumOnTheMusicTUIOutputTakesTheAlbumPathAndFallsBackToNothing() throws {
         let rig = advertisingRig(output: .musicApp)
         rig.replies["slice.containerTracks"] = """
@@ -402,7 +403,7 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         for album in [topAlbum, addedAlbum] {
             s.scene.playAllFromRail(album)
             drain(s.actions)
-            XCTAssertEqual(s.status.current()?.text, pickASpanDACOutput, album.id)
+            XCTAssertEqual(s.status.current()?.text, updateSpanDACToPlayOnMusicTUI, album.id)
         }
         let mutations = rig.sent.filter { $0.op.hasPrefix("slice.library") || $0.op == "slice.queue" }
         XCTAssertEqual(mutations.map(\.op), [], "the album reached the library or a queue")
@@ -555,6 +556,7 @@ final class BridgeDiscoverGenresTests: XCTestCase {
                              api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
                              lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         return scene
     }
 

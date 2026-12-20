@@ -93,6 +93,7 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
             api: keys ? RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us") : nil,
             lifecycle: lifecycle, routing: routing, opener: opener)
         scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         return Fixture(rig: rig, scene: scene, status: status, actions: actions, creates: creates, opener: opener)
     }
 

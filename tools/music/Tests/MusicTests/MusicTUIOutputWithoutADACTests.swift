@@ -56,7 +56,11 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle, routing: rig.coordinator(), opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.libraryOps = mac.client
+        scene.cataloguePlayer = SpanDACCataloguePlayer(seams: mac.library.seams)
+        mac.library.catalogue["901"] = ("T1", "A", "Boom Bap")
+        mac.library.catalogue["902"] = ("T2", "A", "Boom Bap")
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && scene.loadFailure == nil && Date() < deadline {
             _ = scene.tick(snapshot: idle)
@@ -64,16 +68,17 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         }
         XCTAssertNil(scene.loadFailure, "no DAC is no reason to refuse Discover's rails")
 
-        // A playlist with a non-`pl.` id: the container path. (An album, as
-        // this row was until 3.18.1, now refuses before SpanDAC is asked.)
+        // A playlist with a non-`pl.` id: added and queued by identity
+        // (Option B, B4); no container.
         let row = DiscoverItem(id: "p.boom-bap", name: "Boom Bap", subtitle: nil, url: nil, artworkURL: nil,
                                detail: .playlist(description: nil))
         scene.playAllFromRail(row)
         drain(actions)
 
-        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 1, "ensured by SpanDAC on this Mac")
-        XCTAssertEqual(log.played, [discoverPlayScripts(persistentID: "0000000000000F01", disableShuffle: false)],
-                       "played by the persistent ID SpanDAC returned")
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured")
+        XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901", "902"])
+        XCTAssertEqual(queue.hexes.count, 1, "queued by identity")
+        XCTAssertEqual(log.played, [], "a container played")
         XCTAssertFalse(status.current()?.text.contains("DAC") ?? false,
                        "got: \(String(describing: status.current()?.text))")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
