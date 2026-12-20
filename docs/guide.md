@@ -129,7 +129,7 @@ Many commands support `--json` for structured output. Diagnostic messages (`--ve
 
 ## MusicTUI Companion
 
-**MusicTUI Companion** is the signed native companion app for Mac, iPhone, and iPad — **$12 one-time** via Polar (covers **3 Macs + paired iPhone/iPad**, includes all v1.x updates, with an auto-starting **14-day free trial** and no $99/yr Apple Developer account needed). It is configured from the TUI's **Output** tab.
+**MusicTUI Companion** *(coming soon)* is the signed native companion app for Mac, iPhone, and iPad — **$12 one-time** via Polar (covers **3 Macs + paired iPhone/iPad**, includes all v1.x updates, with an auto-starting **14-day free trial** and no $99/yr Apple Developer account needed). It is configured from the TUI's **Output** tab.
 
 ### Licensing & 14-day free trial
 
@@ -388,7 +388,7 @@ The plugin works at three levels depending on what's configured:
 | Level | What you need | What you get |
 |-------|--------------|-------------|
 | **No auth (Free)** | Just install via Homebrew or `scripts/install.sh` | Playback, speakers, verified AirPlay, volume, EQ, now playing, shuffle, repeat, radio favorites (list/play/add by URL), Library tab (artists, albums, songs, 12″/EP/Albums tiers), library search (`music search --library`), local playlist create/add/delete/remove, library-based DJ genre mixes |
-| **MusicTUI Companion** | Signed Companion app ($12 one-time via Polar for 3 Macs + paired iPhone/iPad, all v1.x updates; auto-starting 14-day free trial; no $99 Apple Developer account) | Above + catalog search (songs/albums in CLI, full in TUI), Discover feed, library-clean catalog/Discover playback on Companion output, radio catalog search, per-song Mac USB DAC sample-rate switching, iPhone/iPad DAC endpoints (requires Mac Companion), catalog DJ artist mixes (on Companion output) |
+| **MusicTUI Companion** | Signed Companion app *(coming soon)* — $12 one-time via Polar for 3 Macs + paired iPhone/iPad, all v1.x updates; auto-starting 14-day free trial; no $99 Apple Developer account | Above + catalog search (songs/albums in CLI, full in TUI), Discover feed, library-clean catalog/Discover playback on Companion output, radio catalog search, per-song Mac USB DAC sample-rate switching, iPhone/iPad DAC endpoints (requires Mac Companion), catalog DJ artist mixes (on Companion output) |
 | **Self-hosted REST API (Advanced)** | Apple Developer account ($99/yr) + MusicKit `.p8` key + browser user token | Direct REST API multi-type catalog search, add to library, playlist list/create/add (delete/remove stay on AppleScript), `similar`, `suggest`, `new-releases`, `mix`, `recent`, `rotation`, `discover --recent` |
 
 ### Setting up auth
