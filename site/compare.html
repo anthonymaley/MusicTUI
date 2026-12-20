@@ -3,84 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Apple Music terminal apps compared: MusicTUI vs the field</title>
-<meta name="description" content="A comparison of Apple Music TUI and CLI projects: MusicTUI, Apple-Music-CLI-Player, apple-music-tui (Rust and npm), lazyAppleMusic, and applemusic-cli.">
+<title>Apple Music terminal apps compared</title>
+<meta name="description" content="Compare MusicTUI, vibez, amtui, mixtui, apple-music-tui, muse, AMCLI and Yatoro by platform, playback, lyrics and terminal controls.">
 <link rel="canonical" href="https://musictui.com/compare.html">
-<meta property="og:title" content="Apple Music terminal apps compared: MusicTUI vs the field">
+<meta property="og:title" content="Apple Music terminal apps compared">
 <meta property="og:description" content="A comparison of Apple Music TUI and CLI projects for the terminal, feature by feature.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://musictui.com/compare.html">
 <meta property="og:image" content="https://musictui.com/assets/og.png">
 <meta property="og:site_name" content="MusicTUI">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Apple Music terminal apps compared: MusicTUI vs the field">
+<meta name="twitter:title" content="Apple Music terminal apps compared">
 <meta name="twitter:description" content="A comparison of Apple Music TUI and CLI projects for the terminal, feature by feature.">
 <meta name="twitter:image" content="https://musictui.com/assets/og.png">
 <link rel="icon" href="/assets/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="/assets/manrope.css"><link rel="stylesheet" href="/assets/mono.css"><link rel="stylesheet" href="/guide.css?v=readable-1">
 <script defer src="https://cloud.umami.is/script.js" data-website-id="5303dfa0-cc8b-47bf-b04a-12fc2222462b"></script>
-</head>
+<style>
+.compare-tools:not([hidden]){display:flex;align-items:center;gap:.6rem 1rem;flex-wrap:wrap;margin:1.6rem 0}
+select{max-width:100%;font:inherit;color:var(--ice);background:#09111e;border:1px solid #566880;padding:.5rem;border-radius:.3rem}
+.matrix{width:100%;table-layout:fixed}
+.matrix th,.matrix td{overflow-wrap:anywhere;padding:1rem .9rem;vertical-align:top}
+.matrix tr>:first-child{padding-left:0;width:17%}
+.matrix th span,dt span{display:block;font-weight:400;color:#c1cbd9}
+.matrix td:nth-child(2){width:18%}
+.matrix tbody tr:first-child{background:#15253a}
+.matrix tbody tr>:first-child{padding-left:.6rem}
+.matrix td strong{display:none}
+#guide-main a{text-decoration:underline;text-underline-offset:.2em}
+#guide-main section{margin-top:2.25rem;padding-top:1.75rem;border-top:1px solid var(--line)}
+@media(max-width:64rem){
+ .matrix,.matrix tbody,.matrix td,.matrix th{display:block;width:100%!important}
+ .matrix thead{position:absolute;clip-path:inset(50%);height:1px;overflow:hidden}
+ .matrix tr:not([hidden]){display:block;border-top:1px solid var(--line);padding:.75rem 0}
+ .matrix tr>:is(td,th){border:none;padding:.5rem .75rem}
+ .matrix td strong{display:block;color:white;margin-bottom:.15rem}
+ .matrix th span{display:inline;margin-left:.6rem}
+}
+</style></head>
 <body><a class="skip-link" href="#guide-main">Skip to comparison</a><header><a class="brand" href="/"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav aria-label="Main navigation"><a href="/features/">Features</a><a href="/tui/">TUI</a><a href="/guide/">Guide</a><a href="/#install">Install</a></nav></header>
-<main class="comparison" id="guide-main"><h1>Apple Music terminal apps compared</h1>
-<p>This comparison uses the project READMEs from July 2026. Follow the links in the table for current details. If something is out of date, <a href="https://github.com/anthonymaley/musictui/issues" data-umami-event="compare-issue">open an issue</a> and I'll update it.</p>
-
-
-  <section class="wrap">
-    <h2>Features</h2>
-    <div class="tablewrap" tabindex="0" role="region" aria-label="Feature comparison, scroll horizontally">
-      <table>
-        <tr>
-          <th>Feature</th>
-          <th>MusicTUI</th>
-          <th><a href="https://github.com/mcthomas/Apple-Music-CLI-Player" data-umami-event="competitor-mcthomas">Apple-Music-CLI-Player</a></th>
-          <th><a href="https://github.com/ori0o0p/apple-music-tui" data-umami-event="competitor-rust-tui">apple-music-tui (Rust)</a></th>
-          <th><a href="https://github.com/Mabylife/apple-music-tui" data-umami-event="competitor-npm-tui">apple-music-tui (npm)</a></th>
-          <th><a href="https://github.com/limiu82214/lazyAppleMusic" data-umami-event="competitor-lazyapplemusic">lazyAppleMusic</a></th>
-          <th><a href="https://github.com/wiedymi/applemusic-cli" data-umami-event="competitor-applemusic-cli">applemusic-cli</a></th>
-        </tr>
-        <tr><td>Interface</td><td>Tabbed TUI + CLI + Claude Code skill</td><td>CLI + now-playing widget</td><td>TUI</td><td>TUI</td><td>TUI</td><td>CLI only</td></tr>
-        <tr><td>Backend</td><td>Native Music.app (AppleScript + Apple Music API)</td><td>Native Music.app (AppleScript)</td><td>Native Music.app (JXA)</td><td class="part">Requires Cider running as backend player</td><td>Native Music.app</td><td>Native Music.app (AppleScript)</td></tr>
-        <tr><td>Playback / transport</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td><td class="yes">✓</td></tr>
-        <tr><td>Multi-room AirPlay with per-speaker volume</td><td class="yes">✓ verified against live network sessions, self-healing</td><td class="part">toggle snippet for one output</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="no">—</td></tr>
-        <tr><td>Album art in terminal</td><td class="yes">✓ Now, Library, and Playlists panes (true pixels on Kitty/WezTerm/Ghostty/iTerm2; chafa fallback)</td><td class="yes">✓ widget (Viu)</td><td class="yes">✓ (iTerm2/Kitty/WezTerm graphics)</td><td class="no">not stated</td><td class="no">—</td><td class="no">—</td></tr>
-        <tr><td>Library browsing (artists / albums / songs)</td><td class="yes">✓ with 12″/EP-vs-album filter and album-scoped queues</td><td class="part">list by artist/album/playlist/genre</td><td class="no">—</td><td class="no">—</td><td class="part">playlists only</td><td class="part">local tracks only</td></tr>
-        <tr><td>Catalog search (full Apple Music)</td><td class="yes">✓ catalog + your library, numbered replayable results</td><td class="no">local library</td><td class="yes">✓</td><td class="yes">✓</td><td class="no">—</td><td class="no">local only</td></tr>
-        <tr><td>Playlist create / edit / share</td><td class="yes">✓ incl. iMessage &amp; email share, temp playlists</td><td class="no">play only</td><td class="no">—</td><td class="part">search/play</td><td class="part">browse/play</td><td class="part">browse/play</td></tr>
-        <tr><td>Discovery (similar, new releases, mixes, heavy rotation)</td><td class="yes">✓</td><td class="no">—</td><td class="no">—</td><td class="part">radio stations</td><td class="no">—</td><td class="no">—</td></tr>
-        <tr><td>Equalizer</td><td class="yes">✓ eight venue presets written into Music.app</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="no">—</td></tr>
-        <tr><td>Natural-language control (LLM)</td><td class="yes">✓ Claude Code plugin, /music skill</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="no">—</td><td class="no">—</td></tr>
-        <tr><td>Test suite</td><td class="yes">3,700+ tests, run in CI</td><td class="no">—</td><td class="no">not stated</td><td class="no">not stated</td><td class="no">not stated</td><td class="no">—</td></tr>
-        <tr><td>Language</td><td>Swift</td><td>Shell + AppleScript</td><td>Rust</td><td>TypeScript</td><td>Go</td><td>TypeScript</td></tr>
-        <tr><td>Extra requirements</td><td>Swift 5.9+ only when no prebuilt bottle matches your Mac; Apple Developer account only for search/library/discovery</td><td>Viu, fzf</td><td>Rust 1.70+</td><td>Cider (paid app), Node</td><td>Go toolchain</td><td>Node</td></tr>
-      </table>
-    </div>
-
-  </section>
-
-  <section class="wrap">
-    <h2>The other projects</h2>
-
-    <div class="profile">
-      <h3><a href="https://github.com/mcthomas/Apple-Music-CLI-Player" data-umami-event="competitor-mcthomas">Apple-Music-CLI-Player</a></h3>
-      <p>This shell script offers a now-playing widget and fuzzy search with fzf. An optional snippet adds single-speaker AirPlay.</p>
-    </div>
-    <div class="profile">
-      <h3><a href="https://github.com/ori0o0p/apple-music-tui" data-umami-event="competitor-rust-tui">apple-music-tui (Rust)</a></h3>
-      <p>This Rust remote supports Vim keys, volume, playback progress and search. It displays artwork in iTerm2, Kitty and WezTerm.</p>
-    </div>
-    <div class="profile">
-      <h3><a href="https://github.com/Mabylife/apple-music-tui" data-umami-event="competitor-npm-tui">apple-music-tui (npm)</a></h3>
-      <p>This TypeScript interface controls <a href="https://cider.sh" data-umami-event="competitor-cider">Cider</a> for playback, search and radio. Cider needs to be installed and running.</p>
-    </div>
-    <div class="profile">
-      <h3><a href="https://github.com/limiu82214/lazyAppleMusic" data-umami-event="competitor-lazyapplemusic">lazyAppleMusic</a> and <a href="https://github.com/wiedymi/applemusic-cli" data-umami-event="competitor-applemusic-cli">applemusic-cli</a></h3>
-      <p>lazyAppleMusic uses Go and Bubble Tea to browse playlists. applemusic-cli provides playback controls and local search in TypeScript.</p>
-    </div>
-  </section>
-
-  <section class="wrap">
-    <h2>MusicTUI requirements</h2>
-    <p>MusicTUI runs on macOS 14 or later. Playback, AirPlay and library browsing work without a developer account. Direct access to Apple’s REST API for catalog search, discovery and playlist editing requires <a href="/guide/#setup">MusicKit setup</a>.</p>
-  </section>
-
-<p><a href="/features/">Explore MusicTUI features →</a></p></main>
+<main id="guide-main"><h1>Apple Music terminal apps compared</h1>
+<p>Choose a player to compare with MusicTUI, or browse all eight. Details come from the project READMEs, checked on 20 December 2026. A feature may be available even if it isn’t listed here.</p>
+<div class="compare-tools" hidden><label for="peer">Compare MusicTUI with</label><select id="peer"><option value="">All players</option><option value="simonepelosi">vibez (simonepelosi)</option><option value="k1y0miiii">amtui (k1y0miiii)</option><option value="sebasreateguib">mixtui (sebasreateguib)</option><option value="dmshvedchenko">apple-music-tui (dmshvedchenko)</option><option value="jrf">muse (jrf)</option><option value="juntaochi">AMCLI (juntaochi)</option><option value="jayadamsmorgan">Yatoro (jayadamsmorgan)</option></select><a href="#other">More terminal tools</a></div>
+<table class="matrix" role="table"><caption class="sr-only">Apple Music players and their documented features</caption><thead><tr><th scope="col">Project</th><th scope="col">Playback</th><th scope="col">Library and queue</th><th scope="col">Terminal interface</th><th scope="col">Audio and extras</th></tr></thead>
+<tbody>
+<tr data-owner="anthonymaley"><th scope="row"><a href="https://github.com/anthonymaley/MusicTUI/blob/v3.30.0/README.md">MusicTUI</a><span>anthonymaley</span></th><td><strong aria-hidden="true">Playback</strong>macOS 14+ · Music.app</td><td><strong aria-hidden="true">Library and queue</strong>Browse the library, mark albums for a combined queue or run CLI commands with JSON output.</td><td><strong aria-hidden="true">Terminal interface</strong>Pixel art or Chafa, six themes, mouse seeking and synced lyrics.</td><td><strong aria-hidden="true">Audio and extras</strong>Multi-room AirPlay with route checks and individual volume. EQ presets, on-device DJ, optional Last.fm and Discord.</td></tr>
+<tr data-owner="simonepelosi"><th scope="row"><a href="https://github.com/simonepelosi/vibez#readme">vibez</a><span>simonepelosi</span></th><td><strong aria-hidden="true">Playback</strong>macOS, Linux, Windows · built-in player</td><td><strong aria-hidden="true">Library and queue</strong>Search Apple Music, play local files or mix both in a queue.</td><td><strong aria-hidden="true">Terminal interface</strong>Synced lyrics, custom themes and colours sampled from the cover.</td><td><strong aria-hidden="true">Audio and extras</strong>AAC streaming, local lossless playback, ten-band EQ, Last.fm and Discord.</td></tr>
+<tr data-owner="k1y0miiii"><th scope="row"><a href="https://github.com/k1y0miiii/applemusic-tui#readme">amtui</a><span>k1y0miiii</span></th><td><strong aria-hidden="true">Playback</strong>macOS, Linux (experimental), Windows · Chromium web player</td><td><strong aria-hidden="true">Library and queue</strong>Search the catalogue and manage playback through Apple Music on the web.</td><td><strong aria-hidden="true">Terminal interface</strong>Synced lyrics, six themes and a spectrum display. Live capture varies by platform.</td><td><strong aria-hidden="true">Audio and extras</strong>Last.fm and Linux media controls. Requires a compatible browser.</td></tr>
+<tr data-owner="sebasreateguib"><th scope="row"><a href="https://github.com/sebasreateguib/mixtui#readme">mixtui</a><span>sebasreateguib</span></th><td><strong aria-hidden="true">Playback</strong>macOS · Music.app</td><td><strong aria-hidden="true">Library and queue</strong>Formerly AppleMusicTUI. Browse albums and playlists alongside Up Next, or switch to YouTube or radio.</td><td><strong aria-hidden="true">Terminal interface</strong>Synced lyrics, themes, mouse seeking and a Cava visualizer.</td><td><strong aria-hidden="true">Audio and extras</strong>Super DJ selects tracks from your library.</td></tr>
+<tr data-owner="dmshvedchenko"><th scope="row"><a href="https://github.com/dmshvedchenko/apple-music-tui#readme">apple-music-tui</a><span>dmshvedchenko</span></th><td><strong aria-hidden="true">Playback</strong>macOS · Music.app</td><td><strong aria-hidden="true">Library and queue</strong>Browse nested playlist folders, sort and filter tracks, or import local audio.</td><td><strong aria-hidden="true">Terminal interface</strong>Keyboard navigation and terminal artwork using the Kitty protocol.</td><td><strong aria-hidden="true">Audio and extras</strong>Builds playback sessions for albums and playlists. Available through Homebrew.</td></tr>
+<tr data-owner="jrf"><th scope="row"><a href="https://github.com/jrf/muse#readme">muse</a><span>jrf</span></th><td><strong aria-hidden="true">Playback</strong>macOS · Music.app or Spotify</td><td><strong aria-hidden="true">Library and queue</strong>Edit playlists, remove queued tracks and jump to an artist or album.</td><td><strong aria-hidden="true">Terminal interface</strong>Synced lyrics, custom TOML themes and artwork via Sixel, Kitty or iTerm2.</td><td><strong aria-hidden="true">Audio and extras</strong>Control Spotify through its Web API or Apple Music through AppleScript.</td></tr>
+<tr data-owner="juntaochi"><th scope="row"><a href="https://github.com/juntaochi/amcli#readme">AMCLI</a><span>juntaochi</span></th><td><strong aria-hidden="true">Playback</strong>macOS · Music.app</td><td><strong aria-hidden="true">Library and queue</strong>Control playback and follow the current line of a song.</td><td><strong aria-hidden="true">Terminal interface</strong>Mosaic cover art, six themes and scrolling synced lyrics.</td><td><strong aria-hidden="true">Audio and extras</strong>Caches lyrics locally. Uses AppleScript for playback.</td></tr>
+<tr data-owner="jayadamsmorgan"><th scope="row"><a href="https://github.com/jayadamsmorgan/Yatoro#readme">Yatoro</a><span>jayadamsmorgan</span></th><td><strong aria-hidden="true">Playback</strong>macOS 14+ · MusicKit</td><td><strong aria-hidden="true">Library and queue</strong>Search with :search and control playback using Vim-style commands.</td><td><strong aria-hidden="true">Terminal interface</strong>Now Playing artwork and a status line.</td><td><strong aria-hidden="true">Audio and extras</strong>Standalone Swift player. Requires an Apple Music subscription and media access.</td></tr>
+</tbody></table>
+<section><h2>What MusicTUI includes</h2>
+<p><a href="https://github.com/anthonymaley/MusicTUI/releases/tag/v3.30.0">MusicTUI 3.30.0</a> controls Music.app. Your Mac handles playback quality and audio output. For lossless listening, check the settings in Music and the capabilities of your output device.</p>
+<p>Library search, playlists and AirPlay work without a developer account. For catalogue search through Apple’s REST API, <a href="/guide/#setup">set up your MusicKit credentials</a>. The on-device DJ can mix music from your library on macOS 26 or later with Apple Intelligence enabled.</p>
+<p><a href="/features/#companion">MusicTUI Companion</a> is coming soon. The optional app will add catalogue access without your own developer key, automatic USB DAC sample-rate switching on Mac, and playback on a paired iPhone or iPad. Catalogue artist mixes will require Companion data and playback.</p>
+<p><a href="/tui/">Try the terminal layouts and look up shortcuts →</a></p></section>
+<section id="other"><h2>More terminal tools</h2><dl class="guide-rows">
+<div><dt><a href="https://github.com/mcthomas/Apple-Music-CLI-Player#readme">Apple Music CLI Player</a><span>mcthomas</span></dt><dd>Shell commands for browsing and playing a Mac library with fzf, a Now Playing widget and an optional snippet for toggling one AirPlay device.</dd></div>
+<div><dt><a href="https://github.com/ori0o0p/apple-music-tui#readme">apple-music-tui</a><span>ori0o0p</span></dt><dd>A macOS remote with Vim keys and artwork. Search the library or send catalogue results to Music.app.</dd></div>
+<div><dt><a href="https://github.com/Mabylife/apple-music-tui#readme">apple-music-tui</a><span>Mabylife</span></dt><dd>A terminal interface for an installed copy of Cider, with radio, search and custom colour schemes.</dd></div>
+<div><dt><a href="https://github.com/limiu82214/lazyAppleMusic#readme">lazyAppleMusic</a><span>limiu82214</span></dt><dd>Search the current playlist and play a selected track. Its README lists whole-playlist playback as unfinished.</dd></div>
+<div><dt><a href="https://github.com/wiedymi/applemusic-cli#readme">applemusic-cli</a><span>wiedymi</span></dt><dd>A macOS command-line tool for playback, playlist listing and paginated library search using Bun and AppleScript.</dd></div>
+</dl><p>Found a change in one of these projects? <a href="https://github.com/anthonymaley/MusicTUI/issues">Send a correction</a>.</p></section></main>
+<script>
+const selector=document.querySelector('#peer');
+function compare(){
+  for(const row of document.querySelectorAll('.matrix tbody tr:not(:first-child)')){
+    row.hidden=!!selector.value && row.dataset.owner!==selector.value;
+  }
+}
+selector.parentElement.hidden=false;
+selector.addEventListener('change',compare);
+window.addEventListener('pageshow',compare);
+compare();
+</script>
 <footer><a href="/">MusicTUI</a><a href="/guide/">Guide</a><a href="https://github.com/anthonymaley/MusicTUI" data-umami-event="github-footer">GitHub ↗</a><a href="#guide-main">Back to top ↑</a></footer></body></html>
