@@ -27,6 +27,15 @@ let updateSpanDACToPlayOnMusicTUI = "Update \(companionName) on this Mac to play
 /// The three library ops, as `capabilities` names them.
 let spandacLibraryOpNames = ["slice.libraryAdd", "slice.libraryLookup", "slice.libraryEnsurePlaylist"]
 
+/// Companion's protocol limit: no library op (`slice.libraryAdd`,
+/// `slice.libraryLookup`, `slice.libraryRelations`) carries more than this many
+/// ids in one call (review B5). A longer list is split by the caller.
+let companionMaxIDsPerCall = 100
+
+/// The batch size MusicTUI uses for Companion's library reads and adds: half
+/// the protocol limit, so a reply stays small and one bad batch costs little.
+let companionIDsPerBatch = 50
+
 /// How a library op did not succeed.
 enum SpanDACLibraryOpError: Error, Equatable, LocalizedError {
     /// The connected SpanDAC does not serve the op (an older SpanDAC).

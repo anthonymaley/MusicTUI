@@ -60,23 +60,33 @@ func classifyLibraryRelations(_ aliases: [String?]) -> LibraryMembershipStatus {
 /// Companion on this Mac. Decoupled from album cleanup: no
 /// `offersAlbumCleanup` gate; an older Companion answering `unknown_op` makes
 /// every id `cantCheck`.
+///
+/// Companion takes at most `companionMaxIDsPerCall` ids a call (review B5), so
+/// the distinct ids go in batches of `batchSize`. Each batch stands alone: one
+/// that fails makes only ITS ids `cantCheck`; the others keep their answers.
 struct CompanionLibraryMembership: LibraryMembership {
     let relations: SpanDACLibraryRelationsReading
+    var batchSize: Int = companionIDsPerBatch
 
     func membership(of catalogueIDs: [String]) -> [String: LibraryMembershipStatus] {
         let distinct = orderedDistinct(catalogueIDs)
         guard !distinct.isEmpty else { return [:] }
-        let rows: [String: [String?]]
-        do {
-            rows = try relations.relations(catalogueIDs: distinct)
-        } catch SpanDACLibraryOpError.notOffered {
-            return allCantCheck(distinct, "Update \(companionName) to check your library from here.")
-        } catch {
-            return allCantCheck(distinct, error.localizedDescription)
-        }
         var out: [String: LibraryMembershipStatus] = [:]
-        for id in distinct {
-            out[id] = rows[id].map(classifyLibraryRelations) ?? .cantCheck("\(companionName) left it out.")
+        for batch in distinct.chunked(batchSize) {
+            let rows: [String: [String?]]
+            do {
+                rows = try relations.relations(catalogueIDs: batch)
+            } catch SpanDACLibraryOpError.notOffered {
+                out.merge(allCantCheck(batch, "Update \(companionName) to check your library from here."),
+                          uniquingKeysWith: { $1 })
+                continue
+            } catch {
+                out.merge(allCantCheck(batch, error.localizedDescription), uniquingKeysWith: { $1 })
+                continue
+            }
+            for id in batch {
+                out[id] = rows[id].map(classifyLibraryRelations) ?? .cantCheck("\(companionName) left it out.")
+            }
         }
         return out
     }
@@ -87,17 +97,38 @@ func catalogSongLibraryRelationPath(storefront: String, id: String) -> String {
     "/v1/catalog/\(storefront)/songs/\(id)?relate=library"
 }
 
-/// The web API's answer for one id, classified (pure). A reply without the
-/// `library` relationship, or one that is not a 2xx, is `cantCheck`, never
-/// `absent`.
-func classifyCatalogSongLibraryRelation(data: Data, status: Int) -> LibraryMembershipStatus {
+/// The web API's answer for one id, classified (pure). Strict (review B5):
+/// anything but exactly the shape asked for is `cantCheck`, never guessed
+/// into `absent` or `owned`. Required:
+///   - a 2xx with a JSON object and no `errors`;
+///   - `data` holding exactly ONE resource, of type `songs`, whose `id` is
+///     `requestedID` (another song, an equivalent, or several: can't check);
+///   - its `relationships.library` an object with no `next` (a paginated
+///     relationship is not the whole answer) and a `data` array whose every
+///     element is an object with a non-empty string `id` (and, when it says,
+///     type `library-songs`).
+/// Then 0 items is `absent`, 1 is `owned`, more is `ambiguous`.
+func classifyCatalogSongLibraryRelation(data: Data, status: Int, requestedID: String) -> LibraryMembershipStatus {
     guard (200...299).contains(status) else { return .cantCheck("Apple Music answered \(status).") }
-    guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-          let song = (json["data"] as? [[String: Any]])?.first,
+    let unreadable = LibraryMembershipStatus.cantCheck("Apple Music's answer didn't say.")
+    guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], json["errors"] == nil,
+          let resources = json["data"] as? [Any], resources.count == 1,
+          let song = resources[0] as? [String: Any],
+          song["type"] as? String == "songs",
+          let id = song["id"] as? String, id == requestedID,
           let relationships = song["relationships"] as? [String: Any],
           let library = relationships["library"] as? [String: Any],
+          library["next"] == nil,
           let items = library["data"] as? [Any] else {
-        return .cantCheck("Apple Music's answer didn't say.")
+        return unreadable
+    }
+    for item in items {
+        guard let row = item as? [String: Any], let itemID = row["id"] as? String, !itemID.isEmpty else {
+            return unreadable
+        }
+        if let type = row["type"] {
+            guard type as? String == "library-songs" else { return unreadable }
+        }
     }
     switch items.count {
     case 0: return .absent
@@ -128,7 +159,7 @@ struct RESTLibraryMembership: LibraryMembership {
         for id in orderedDistinct(catalogueIDs) {
             do {
                 let (data, status) = try get(catalogSongLibraryRelationPath(storefront: storefront, id: id))
-                out[id] = classifyCatalogSongLibraryRelation(data: data, status: status)
+                out[id] = classifyCatalogSongLibraryRelation(data: data, status: status, requestedID: id)
             } catch {
                 out[id] = .cantCheck(error.localizedDescription)
             }

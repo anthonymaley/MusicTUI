@@ -25,9 +25,13 @@ import Foundation
 /// alias it returns is a library track, verified again before anything
 /// plays); its "no alias" is never read as absent, so a song the relations
 /// read could not check stays `cantCheck`.
+///
+/// The lookup goes in batches of `batchSize` (Companion's 100-id limit, review
+/// B5); a batch that fails leaves only its own ids as they were.
 struct DiscoverLibraryMembership: LibraryMembership {
     let primary: LibraryMembership
     let lookup: SpanDACLibraryAdding?
+    var batchSize: Int = companionIDsPerBatch
 
     func membership(of catalogueIDs: [String]) -> [String: LibraryMembershipStatus] {
         var out = primary.membership(of: catalogueIDs)
@@ -37,9 +41,12 @@ struct DiscoverLibraryMembership: LibraryMembership {
             default: return false
             }
         }
-        guard !unsure.isEmpty, let lookup, let found = try? lookup.lookup(catalogueIDs: unsure) else { return out }
-        for id in unsure {
-            if case .some(.some(let alias)) = found[id] { out[id] = .owned(alias: alias) }
+        guard !unsure.isEmpty, let lookup else { return out }
+        for batch in unsure.chunked(batchSize) {
+            guard let found = try? lookup.lookup(catalogueIDs: batch) else { continue }
+            for id in batch {
+                if case .some(.some(let alias)) = found[id] { out[id] = .owned(alias: alias) }
+            }
         }
         return out
     }
@@ -77,10 +84,13 @@ enum DiscoverMusicAppDecision: Equatable {
 
 /// Pure: from the membership read and the write-ahead record's submitted ids.
 /// `pending` are ids an earlier transaction may have sent and has not
-/// verified: never added again, waited on instead.
+/// verified: never added again, waited on instead. `storefront`: the
+/// catalogue's, when known (review B3); it goes into the request (so the
+/// consent carries it) and the plan (so the add declares it). Companion does
+/// not report one, so it is nil on today's Discover path.
 func decideDiscoverMusicAppPlay(title: String, ids: [String], statuses: [String: LibraryMembershipStatus],
                                 pending: Set<String>, surface: PlaybackSurface, kind: PlaybackItemKind,
-                                output: PlaybackOutputKind) -> DiscoverMusicAppDecision {
+                                output: PlaybackOutputKind, storefront: String? = nil) -> DiscoverMusicAppDecision {
     let summary = LibraryMembershipSummary(ids: ids, statuses: statuses)
     let plan = PlaybackPlanner.plan(PlaybackPlanInput(surface: surface, kind: kind, membership: summary,
                                                       output: output, companion: .free))
@@ -97,10 +107,10 @@ func decideDiscoverMusicAppPlay(title: String, ids: [String], statuses: [String:
     let toAdd = absent.filter { !pending.contains($0) }
     let waiting = absent.filter { pending.contains($0) }
     let addPlan = LibraryAddPlan(title: title, orderedIDs: ids, owned: owned, toAdd: toAdd, waiting: waiting,
-                                 cantCheck: cantCheck)
+                                 cantCheck: cantCheck, storefront: storefront)
     let request = LibraryAddConsentRequest.addSongs(title: title, ids: toAdd, addCount: toAdd.count,
                                                     alreadyOwned: summary.ownedCount,
-                                                    cantCheck: summary.cantCheckCount)
+                                                    cantCheck: summary.cantCheckCount, storefront: storefront)
     switch plan {
     case .unavailable(let why):
         return .unavailable(why)
