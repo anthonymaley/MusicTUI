@@ -86,6 +86,7 @@ final class AddConsentPromptTests: XCTestCase {
                        onChoice: { answers.append($0) })
         XCTAssertTrue(center.isShowing)
         XCTAssertEqual(fenceReads, 0, "the fence is read at the press, not before")
+        center.paint()
 
         XCTAssertTrue(center.handle(.char("x")), "every key is taken")
         XCTAssertTrue(center.handle(.enter))
@@ -111,7 +112,7 @@ final class AddConsentPromptTests: XCTestCase {
         center.present(AddConsentPrompt(request: request(add: 2), outputName: "K", lossless: false),
                        fence: { nil }, onChoice: { second.append($0) })
         XCTAssertEqual(first, [.cancel])
-        center.handle(.escape)
+        center.paint().handle(.escape)
         XCTAssertEqual(second, [.cancel])
         XCTAssertFalse(center.isShowing)
     }
@@ -121,7 +122,7 @@ final class AddConsentPromptTests: XCTestCase {
         var answers: [AddConsentChoice] = []
         center.present(AddConsentPrompt(request: request(add: 0, cantCheck: 3), outputName: "K", lossless: false),
                        fence: { nil }, onChoice: { answers.append($0) })
-        center.handle(.char("a"))
+        center.paint().handle(.char("a"))
         XCTAssertEqual(answers, [])
         XCTAssertTrue(center.isShowing)
         center.handle(.escape)
@@ -134,7 +135,7 @@ final class AddConsentPromptTests: XCTestCase {
             let center = AddConsentPromptCenter()
             var answers: [ArrivalChoice] = []
             center.present(ArrivalPrompt(title: "T", available: 1, total: 2), onChoice: { answers.append($0) })
-            center.handle(.char("a"))
+            center.paint().handle(.char("a"))
             XCTAssertEqual(answers, [], "\(key)")
             center.handle(key)
             XCTAssertEqual(answers, [expected], "\(key)")
@@ -144,17 +145,221 @@ final class AddConsentPromptTests: XCTestCase {
     func testThePromptRendersAsABoxInsideTheBodyAndTakesChanges() {
         let center = AddConsentPromptCenter()
         XCTAssertFalse(center.takeChanged())
-        XCTAssertEqual(center.render(frame: frame(width: 100)), "")
+        XCTAssertEqual(center.render(frame: frame(width: 100)), .none)
         center.present(AddConsentPrompt(request: request(add: 12, owned: 3), outputName: "SSL 2+", lossless: true),
                        fence: { nil }, onChoice: { _ in })
         XCTAssertTrue(center.takeChanged())
         XCTAssertFalse(center.takeChanged())
         for width in [40, 120] {
-            let out = center.render(frame: frame(width: width))
+            let out = center.render(frame: frame(width: width)).ansi
             XCTAssertTrue(out.contains("Kid A"), "\(width)")
             XCTAssertTrue(out.contains("[Esc] Cancel"), "\(width)")
             XCTAssertTrue(out.contains("\u{256D}") && out.contains("\u{256F}"), "\(width)")
         }
+    }
+
+    // MARK: - A prompt answers only once painted (review B1)
+
+    private func consent(_ add: Int, title: String = "Kid A") -> AddConsentPrompt {
+        AddConsentPrompt(request: request(add: add, title: title), outputName: "Kitchen", lossless: false)
+    }
+
+    func testAPromptThatArrivesDuringInputPollingTakesNoKeyUntilPainted() {
+        let center = AddConsentPromptCenter()
+        var answers: [AddConsentChoice] = []
+        // The shell painted a frame with no prompt, then sat in KeyPress.read;
+        // the prompt arrives from the action queue while the person types.
+        _ = center.render(frame: frame(width: 100))
+        center.present(consent(2), fence: { nil }, onChoice: { answers.append($0) })
+
+        for key in [KeyPress.char("a"), .char("A"), .enter, .escape] {
+            XCTAssertTrue(center.handle(key), "the key was not taken: \(key)")
+        }
+        XCTAssertEqual(answers, [], "a key typed before the prompt was on screen answered it")
+        XCTAssertTrue(center.isShowing)
+        XCTAssertFalse(center.isArmed)
+
+        center.paint()
+        XCTAssertTrue(center.isArmed)
+        center.handle(.char("a"))
+        guard case .add(let c)? = answers.first else { return XCTFail("\(answers)") }
+        XCTAssertEqual(c.ids, ["id0", "id1"])
+    }
+
+    func testAReplacementDuringInputPollingIsNotApprovedByAKeyMeantForThePromptBefore() {
+        let center = AddConsentPromptCenter()
+        var first: [AddConsentChoice] = []
+        var second: [AddConsentChoice] = []
+        center.present(consent(1, title: "First"), fence: { nil }, onChoice: { first.append($0) })
+        center.paint()
+        // He reads "First" and reaches for A; "Second" replaces it before the
+        // next paint, so the A lands on a prompt he has not seen.
+        center.present(consent(3, title: "Second"), fence: { nil }, onChoice: { second.append($0) })
+        XCTAssertEqual(first, [.cancel], "the replaced prompt is answered Cancel")
+        center.handle(.char("a"))
+        XCTAssertEqual(second, [], "an A meant for the first prompt approved its replacement")
+        XCTAssertFalse(center.isArmed)
+
+        center.paint()
+        center.handle(.char("a"))
+        guard case .add(let c)? = second.first else { return XCTFail("\(second)") }
+        XCTAssertEqual(c.ids, ["id0", "id1", "id2"], "the consent is not for the prompt on screen")
+    }
+
+    func testAPaintOfTheReplacedPromptDoesNotArmItsReplacement() {
+        let center = AddConsentPromptCenter()
+        var answers: [AddConsentChoice] = []
+        center.present(consent(1, title: "First"), fence: { nil }, onChoice: { _ in })
+        // The shell renders "First", the action queue replaces it while the
+        // frame is being written, then the shell reports what it painted.
+        let painted = center.render(frame: frame(width: 100))
+        center.present(consent(2, title: "Second"), fence: { nil }, onChoice: { answers.append($0) })
+        XCTAssertTrue(center.takeChanged(), "the shell is not told to paint the replacement")
+        center.markPainted(painted.generation!)
+        center.handle(.char("a"))
+        XCTAssertEqual(answers, [])
+        XCTAssertTrue(painted.ansi.contains("First"))
+    }
+
+    func testTheArrivalChoiceArrivingOverAConsentPromptTakesNoEnterUntilPainted() {
+        let center = AddConsentPromptCenter()
+        var arrival: [ArrivalChoice] = []
+        center.present(consent(1), fence: { nil }, onChoice: { _ in })
+        center.paint()
+        center.present(ArrivalPrompt(title: "T", available: 1, total: 2), onChoice: { arrival.append($0) })
+        for key in [KeyPress.enter, .char("p"), .char("c"), .escape] { center.handle(key) }
+        XCTAssertEqual(arrival, [], "Play available or Check again was chosen unseen")
+        center.paint().handle(.char("c"))
+        XCTAssertEqual(arrival, [.checkAgain])
+    }
+
+    func testKeysWaitingWhenAPromptFirstShowsAreDiscardedAndCtrlCStillQuits() {
+        var waiting: [KeyPress] = [.char("k"), .char("i"), .char("d"), .char(" "), .char("a")]
+        XCTAssertFalse(discardTypeAhead(read: { waiting.isEmpty ? nil : waiting.removeFirst() }))
+        XCTAssertEqual(waiting, [], "a key typed before the prompt showed was left to answer it")
+
+        waiting = [.char("a"), .ctrlC, .char("b")]
+        XCTAssertTrue(discardTypeAhead(read: { waiting.isEmpty ? nil : waiting.removeFirst() }),
+                      "a Ctrl-C among the discarded keys was lost")
+
+        // A sequence that is no key (a mouse release) reads as nil with more
+        // keys behind it: one nil does not end the drain.
+        var script: [KeyPress?] = [.char("a"), nil, .char("b"), nil, nil, nil, .char("c")]
+        XCTAssertFalse(discardTypeAhead(read: { script.isEmpty ? nil : script.removeFirst() }))
+        XCTAssertEqual(script.count, 1, "the drain stopped at the first nil or ran past three idle reads")
+
+        var reads = 0
+        XCTAssertFalse(discardTypeAhead(limit: 5, read: { reads += 1; return .char("x") }))
+        XCTAssertEqual(reads, 5, "an endless stream is not bounded")
+    }
+
+    // MARK: - The box at 80 columns, and text from outside (review I2)
+
+    /// Plain text written at each screen row.
+    private func screenRows(_ out: String) -> [Int: String] {
+        var result: [Int: String] = [:]
+        var row: Int? = nil
+        for (i, part) in out.components(separatedBy: "\u{1B}[").enumerated() {
+            var text = part
+            if i > 0, let m = part.range(of: "^[0-9;?]*[A-Za-z]", options: .regularExpression) {
+                let code = String(part[m])
+                if code.hasSuffix("H") { row = Int(code.dropLast().split(separator: ";").first ?? "") }
+                text = String(part[m.upperBound...])
+            }
+            if let r = row, !text.isEmpty { result[r, default: ""] += text }
+        }
+        return result
+    }
+
+    func testAt80ColumnsThePromptWrapsAndKeepsTheOutputNameAndTheCounts() {
+        let center = AddConsentPromptCenter()
+        center.present(AddConsentPrompt(request: request(add: 12, owned: 3, cantCheck: 2),
+                                        outputName: "Kitchen + Office + Living Room", lossless: false),
+                       fence: { nil }, onChoice: { _ in })
+        let paint = center.render(frame: frame(width: 80))
+        guard let span = paint.rows else { return XCTFail("no rows") }
+        let shown = screenRows(paint.ansi)
+        XCTAssertEqual(Set(shown.keys), Set(span), "the rows reported are not the rows drawn")
+        let width = terminalDisplayWidth(shown[span.lowerBound] ?? "")
+        XCTAssertLessThanOrEqual(width, 80)
+        for row in span { XCTAssertEqual(terminalDisplayWidth(shown[row] ?? ""), width, "row \(row): \(shown[row] ?? "")") }
+        // Inside the borders, joined back up: nothing was cut.
+        let text = span.dropFirst().dropLast().map { row -> String in
+            let line = shown[row] ?? ""
+            return String(line.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
+        }.joined(separator: " ")
+        for part in ["Kitchen + Office + Living Room", "3 already yours", "2 can't be checked", "Add 12 songs (they stay)",
+                     "[Esc] Cancel"] {
+            XCTAssertTrue(text.contains(part), "\(part) was cut: \(text)")
+        }
+        XCTAssertFalse(text.contains("\u{2026}"), "a line was cut at 80 columns")
+        XCTAssertTrue(span.contains { (shown[$0] ?? "").contains("\u{00B7} 3 already yours \u{00B7} 2 can't be checked") },
+                      "the counts were split across rows")
+        // A wrapped option line continues under its text, not under the key.
+        let aRow = span.first { (shown[$0] ?? "").contains("[A]") }!
+        XCTAssertTrue((shown[aRow + 1] ?? "").hasPrefix("\u{2502}         "), shown[aRow + 1] ?? "")
+    }
+
+    func testAWideTitleWrapsByDisplayCellsNotCharacters() {
+        let title = String(repeating: "\u{6F22}", count: 50)   // 100 cells, 50 characters
+        let center = AddConsentPromptCenter()
+        center.present(consent(1, title: title), fence: { nil }, onChoice: { _ in })
+        let paint = center.render(frame: frame(width: 80))
+        let shown = screenRows(paint.ansi)
+        let span = paint.rows!
+        let width = terminalDisplayWidth(shown[span.lowerBound] ?? "")
+        for row in span { XCTAssertEqual(terminalDisplayWidth(shown[row] ?? ""), width, "row \(row)") }
+        XCTAssertEqual(shown.values.joined().filter { $0 == "\u{6F22}" }.count, 50, "part of the title was cut")
+    }
+
+    func testOnlyABodyTooShortForTheWrappedLinesCutsTheLastAndSaysSo() {
+        let center = AddConsentPromptCenter()
+        center.present(consent(1, title: String(repeating: "word ", count: 60)), fence: { nil }, onChoice: { _ in })
+        let short = shellLayout(width: 40, height: 9, cellW: 8, cellH: 16)
+        let paint = center.render(frame: short)
+        let span = paint.rows!
+        XCTAssertGreaterThanOrEqual(span.lowerBound, short.bodyY)
+        XCTAssertLessThanOrEqual(span.count, max(3, short.bodyHeight))
+        XCTAssertTrue(screenRows(paint.ansi)[span.upperBound - 1]?.contains("\u{2026}") ?? false)
+    }
+
+    func testControlCharactersInTitlesAndSpeakerNamesNeverReachTheTerminal() {
+        let hostile = "Kid A\u{1B}[2J\u{1B}]0;owned\u{07}\nline\u{0}two\u{9B}31m"
+        let lines = addConsentPromptLines(AddConsentPrompt(request: request(add: 1, title: hostile),
+                                                           outputName: "Kitchen\u{1B}[5;1H\r", lossless: false))
+            + arrivalPromptLines(ArrivalPrompt(title: hostile, available: 1, total: 2))
+            + [arrivalCancelledLine(hostile)]
+        for line in lines {
+            for scalar in line.unicodeScalars {
+                let v = scalar.value
+                XCTAssertFalse(v < 0x20 || v == 0x7F || (0x80...0x9F).contains(v), "control \(v) in \(line.debugDescription)")
+            }
+        }
+        XCTAssertEqual(lines[0], "'Kid A linetwo31m' isn't in your library.")
+        XCTAssertTrue(lines[1].hasSuffix("play on Kitchen "), lines[1])
+    }
+
+    func testKittyCoversAreHiddenUnderThePromptWithNoResendAndComeBackOnceItGoes() {
+        var gate = PromptArtGate(kittyEnabled: true)
+        XCTAssertFalse(gate.beforeScene(promptShowing: false))
+        XCTAssertEqual(gate.afterScene(promptShowing: false), "", "art was removed with no prompt")
+
+        // The prompt arrives: every frame it shows removes placements and
+        // never asks the scenes to place (and so re-send) their covers.
+        for _ in 0..<3 {
+            XCTAssertFalse(gate.beforeScene(promptShowing: true), "the scenes were told to place art under the prompt")
+            let tail = gate.afterScene(promptShowing: true)
+            XCTAssertEqual(tail, kittyDeletePlacementsEscape())
+            XCTAssertTrue(tail.contains("d=a"), "the escape would free the image data")
+        }
+        // It goes: the scenes place their covers again on the next frame, once.
+        XCTAssertTrue(gate.beforeScene(promptShowing: false))
+        XCTAssertEqual(gate.afterScene(promptShowing: false), "")
+        XCTAssertFalse(gate.beforeScene(promptShowing: false))
+
+        var plain = PromptArtGate(kittyEnabled: false)
+        XCTAssertEqual(plain.afterScene(promptShowing: true), "", "a non-Kitty terminal got a Kitty escape")
+        XCTAssertFalse(plain.beforeScene(promptShowing: false))
     }
 
     private func frame(width: Int) -> ShellFrame {
@@ -238,7 +443,7 @@ final class AddConsentPromptTests: XCTestCase {
             "  [Esc] Cancel",
         ])
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "added before he answered")
-        r.center.handle(.escape)
+        r.center.paint().handle(.escape)
         drain(r.actions)
 
         XCTAssertEqual(r.lib.owned, ownedBefore, "library counts changed")
@@ -252,7 +457,7 @@ final class AddConsentPromptTests: XCTestCase {
         let owned = r.lib.own(catalogueID: "802", name: "Song 2", artist: "Artist", album: "Kid A")
 
         playAlbum(r)
-        r.center.handle(.char("A"))
+        r.center.paint().handle(.char("A"))
         drain(r.actions)
 
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [["801", "803", "804"]])
@@ -278,7 +483,7 @@ final class AddConsentPromptTests: XCTestCase {
 
         XCTAssertEqual(r.center.lines?[1],
                        "  [A]   Add 2 songs (they stay) and play lossless on SSL 2+")
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))
         drain(r.actions)
 
         XCTAssertEqual(routed, [["803", "804"].map { r.lib.owned[$0]! }])
@@ -305,9 +510,9 @@ final class AddConsentPromptTests: XCTestCase {
         playAlbum(r)
 
         XCTAssertEqual(r.center.lines?.first, "MusicTUI can't check whether 'Kid A' is in your library.   \u{00B7} 4 can't be checked")
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))
         XCTAssertTrue(r.center.isShowing, "A did something on a prompt without it")
-        r.center.handle(.escape)
+        r.center.paint().handle(.escape)
         drain(r.actions)
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
         XCTAssertEqual(r.queue.plays.count, 0)
@@ -318,13 +523,13 @@ final class AddConsentPromptTests: XCTestCase {
         r.lib.aliasVisible = false          // the add lands, but Companion can't see it yet
 
         playAlbum(r)
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))
         drain(r.actions)
 
         XCTAssertEqual(r.center.lines?.first, "'Kid A': 0 of 4 songs are in your library so far.")
         XCTAssertEqual(r.queue.plays.count, 0, "a partial album played without asking")
         r.lib.aliasVisible = true
-        r.center.handle(.char("c"))
+        r.center.paint().handle(.char("c"))
         drain(r.actions)
 
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "Check again added again")
@@ -340,10 +545,10 @@ final class AddConsentPromptTests: XCTestCase {
         r.lib.catalogue["802"] = nil; r.lib.catalogue["803"] = nil; r.lib.catalogue["804"] = nil
 
         playAlbum(r)
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))
         drain(r.actions)
         XCTAssertEqual(r.center.lines?[1], "  [Enter] Play available (1/4)")
-        r.center.handle(.enter)
+        r.center.paint().handle(.enter)
         drain(r.actions)
 
         XCTAssertEqual(r.queue.hexes, [[r.lib.owned["801"]!]])
@@ -365,11 +570,24 @@ final class AddConsentPromptTests: XCTestCase {
                        "no consent prompt: there is nothing new to add")
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "re-added a submitted song")
         for id in ["803", "804"] { r.lib.own(catalogueID: id, name: id, artist: "Artist", album: "Kid A") }
-        r.center.handle(.char("c"))
+        r.center.paint().handle(.char("c"))
         drain(r.actions)
 
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "re-added a submitted song")
         XCTAssertEqual(r.queue.hexes, [["803", "804"].map { r.lib.owned[$0]! }])
         XCTAssertEqual(try r.scene.pendingAdds?.load(), [], "the record is done")
+    }
+}
+
+extension AddConsentPromptCenter {
+    /// The shell's paint: render, then report the generation on screen, as
+    /// the shell does after it flushes the frame. Tests answer a prompt only
+    /// after this, as the person can only answer one he has seen.
+    @discardableResult
+    func paint(width: Int = 100) -> AddConsentPromptCenter {
+        if let g = render(frame: shellLayout(width: width, height: 30, cellW: 8, cellH: 16)).generation {
+            markPainted(g)
+        }
+        return self
     }
 }

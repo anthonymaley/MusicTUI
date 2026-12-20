@@ -635,6 +635,15 @@ func runShell(noMouse: Bool = false) {
     // footer shows a one-line toast or the hints), and the rows it covers.
     var cardShowing: StatusToast? = nil
     var cardRows: ClosedRange<Int>? = nil
+    // The rows the consent prompt covered last frame (cleared before the
+    // scene paints, so a dismissed or replaced prompt leaves nothing behind),
+    // and the last prompt generation painted, so keys already waiting when a
+    // new prompt first shows are discarded once (AddConsentPrompt.swift).
+    var promptRows: ClosedRange<Int>? = nil
+    var lastPaintedPrompt: UInt64? = nil
+    // Kitty covers are images over the text: hidden while the prompt shows,
+    // placed again once it goes (AddConsentPrompt.swift).
+    var promptArt = PromptArtGate(kittyEnabled: kittyEnabled)
     // What SpanDAC last said about serving, as this loop saw it, so a flip
     // into not serving is told once (`licenceNotice`).
     var lastServing: Bool? = nil
@@ -713,8 +722,21 @@ func runShell(noMouse: Bool = false) {
                     out += ANSICode.moveTo(row: row, col: 1) + ANSICode.clearLine
                 }
             }
+            // The same for the consent prompt's rows: a prompt answered or
+            // replaced by a smaller one leaves no border behind.
+            if let rows = promptRows {
+                for row in rows where row >= 1 && row <= frame.height {
+                    out += ANSICode.moveTo(row: row, col: 1) + ANSICode.clearLine
+                }
+            }
             cardShowing = nil
             cardRows = nil
+            // The prompt is read once per frame, before the scene paints, so
+            // a prompt that has gone lets the covers back on this same frame.
+            let promptPaint = addConsentPrompt.render(frame: frame)
+            if promptArt.beforeScene(promptShowing: promptPaint.generation != nil) {
+                for scene in scenes.values { scene.artPlacementsInvalidated() }
+            }
             if helpOverlay.isOpen {
                 let rendered = renderHelpOverlay(frame: frame, scene: router.active,
                                                  mode: routing.effectiveOutput,
@@ -747,12 +769,25 @@ func runShell(noMouse: Bool = false) {
                     out += "\(ANSICode.dim)\(footer)\(ANSICode.reset)"
                 }
             }
-            // The consent prompt draws over everything, help included.
-            out += addConsentPrompt.render(frame: frame)
+            // The consent prompt draws over everything, help included, with
+            // any Kitty cover taken off the screen under it (I2).
+            out += promptArt.afterScene(promptShowing: promptPaint.generation != nil)
+            out += promptPaint.ansi
+            promptRows = promptPaint.rows
             // Synchronized output (terminals that don't support it ignore the
             // escapes): the clear-then-paint inside one frame can't tear.
             print("\u{1B}[?2026h" + out + "\u{1B}[?2026l", terminator: "")
             fflush(stdout)
+            // Only now, with the frame on screen, may the prompt's keys answer
+            // it (B1). A prompt shown for the first time also drops the keys
+            // already waiting: they were typed before it could be seen.
+            if let painted = promptPaint.generation {
+                addConsentPrompt.markPainted(painted)
+                if painted != lastPaintedPrompt {
+                    lastPaintedPrompt = painted
+                    if discardTypeAhead(read: { KeyPress.read(timeout: 0) }) { return }
+                }
+            }
         }
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
@@ -761,7 +796,8 @@ func runShell(noMouse: Bool = false) {
         if case .mouse = key, !mouseEnabled { continue }
 
         // The consent prompt takes every key while it shows (Ctrl-C still
-        // quits, below): only its own keys do anything.
+        // quits, below): only its own keys do anything, and only once it has
+        // been painted (AddConsentPromptCenter.handle).
         if addConsentPrompt.isShowing, key != .ctrlC {
             if case .mouse = key { continue }
             addConsentPrompt.handle(key)
