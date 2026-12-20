@@ -85,7 +85,7 @@ final class ConsentFenceSceneTests: XCTestCase {
 
         try aNewerPlay(r)
         let afterNewer = r.routing.playSerial
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))   // answered only once painted (B1)
         drain(r.actions)
 
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "a superseded yes added songs")
@@ -99,7 +99,7 @@ final class ConsentFenceSceneTests: XCTestCase {
     func testWithNothingInBetweenTheYesAddsAndPlays() throws {
         let r = try rig()
         playAlbum(r)
-        r.center.handle(.char("a"))
+        r.center.paint().handle(.char("a"))   // answered only once painted (B1)
         drain(r.actions)
 
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [rows.map(\.id)])

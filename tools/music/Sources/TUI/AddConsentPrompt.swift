@@ -190,9 +190,11 @@ final class AddConsentPromptCenter {
         return was
     }
 
-    /// Shows the consent prompt. `fence` is read when A is pressed: the
-    /// consent is bound to the routing fence at that moment. A prompt already
-    /// showing is answered Cancel first.
+    /// Shows the consent prompt. `fence` is called when A is pressed, but the
+    /// Discover caller passes a closure returning the fence it built when the
+    /// prompt was RAISED (`routingForReplay`, review B3): a newer play in
+    /// between makes that fence stale and the [A] replay is refused. A prompt
+    /// already showing is answered Cancel first.
     func present(_ prompt: AddConsentPrompt, fence: @escaping () -> LibraryAddFence?,
                  onChoice: @escaping (AddConsentChoice) -> Void) {
         replace(with: .consent(prompt, fence: fence, onChoice))
