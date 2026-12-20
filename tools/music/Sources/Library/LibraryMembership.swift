@@ -138,7 +138,8 @@ func classifyCatalogSongLibraryRelation(data: Data, status: Int, requestedID: St
 }
 
 /// The web API with the user token. One read per id (the measured form; a
-/// batched `songs?ids=` form is not used until measured).
+/// batched `songs?ids=` form is not used until measured). An id that is not a
+/// catalogue song id (`isCatalogueSongID`) is `cantCheck` with no request.
 struct RESTLibraryMembership: LibraryMembership {
     let storefront: String
     let get: (String) throws -> (Data, Int)
@@ -157,6 +158,12 @@ struct RESTLibraryMembership: LibraryMembership {
     func membership(of catalogueIDs: [String]) -> [String: LibraryMembershipStatus] {
         var out: [String: LibraryMembershipStatus] = [:]
         for id in orderedDistinct(catalogueIDs) {
+            // Review round 2, B2: an id that is not a catalogue song id is
+            // never put in a request path; it can't be checked.
+            guard isCatalogueSongID(id) else {
+                out[id] = .cantCheck("That isn't an Apple Music song id.")
+                continue
+            }
             do {
                 let (data, status) = try get(catalogSongLibraryRelationPath(storefront: storefront, id: id))
                 out[id] = classifyCatalogSongLibraryRelation(data: data, status: status, requestedID: id)

@@ -211,6 +211,32 @@ final class LibraryMembershipTests: XCTestCase {
         XCTAssertNil(RESTLibraryMembership(api: RESTAPIBackend(developerToken: "d", userToken: nil, storefront: "us")))
     }
 
+    /// Review round 2, B2: a malformed id is never put in a request path; it
+    /// can't be checked. A well-formed id beside it is still read.
+    func testTheWebAPIMembershipNeverRequestsAMalformedID() {
+        var paths: [String] = []
+        let rest = RESTLibraryMembership(storefront: "us", get: { path in
+            paths.append(path)
+            return (Data(#"{"data":[{"id":"7","type":"songs","relationships":{"library":{"data":[]}}}]}"#.utf8), 200)
+        })
+        let bad = ["1/../../me/library", "7?relate=library&x", "abc", "", "\u{FF17}"]
+        let m = rest.membership(of: bad + ["7"])
+        XCTAssertEqual(paths, ["/v1/catalog/us/songs/7?relate=library"])
+        XCTAssertEqual(m["7"], .absent)
+        for id in bad {
+            guard case .cantCheck? = m[id] else { return XCTFail("\(id): \(String(describing: m[id]))") }
+        }
+    }
+
+    /// Review round 2, B2: the web API's membership answer for another song
+    /// than the one asked for is `cantCheck`, never `absent`.
+    func testAWebAPIAnswerForAnotherSongIsCantCheck() {
+        let rest = RESTLibraryMembership(storefront: "us", get: { _ in
+            (Data(#"{"data":[{"id":"8","type":"songs","relationships":{"library":{"data":[]}}}]}"#.utf8), 200)
+        })
+        guard case .cantCheck? = rest.membership(of: ["7"])["7"] else { return XCTFail() }
+    }
+
     func testTheSourceIsCompanionThenTheWebAPIThenNone() {
         let relations = Relations(.success(["1": []]))
         XCTAssertTrue(makeLibraryMembership(companion: relations, api: nil) is CompanionLibraryMembership)

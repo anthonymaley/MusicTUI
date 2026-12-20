@@ -148,6 +148,105 @@ final class CLILibraryConsentTests: XCTestCase {
         XCTAssertEqual(calls, [], "nothing reached AppleScript or the network")
     }
 
+    // MARK: Review round 2, B2: catalogue song ids are validated
+
+    /// A song whose id is not a catalogue song id is refused before any
+    /// consent is minted, whatever membership says and whatever the flags.
+    func testAMalformedSongIDIsRefusedAndNeverMintsAConsent() {
+        for id in ["", "abc", "1/2", "i.123", "1440857781?relate=library", String(repeating: "1", count: 19)] {
+            let bad = CatalogSong(id: id, title: "X", artist: "Y", album: "Z")
+            for policy in [CLILibraryAddPolicy.none, CLILibraryAddPolicy(addToLibrary: true)] {
+                let decision = cliCatalogPlayDecision(
+                    song: bad, surface: .cliSongLink,
+                    membership: LibraryMembershipSummary(ids: [id], statuses: [id: .absent]),
+                    policy: policy, storefront: "us")
+                XCTAssertEqual(decision, .refuse(malformedCatalogueSongRefusal), "\(id) \(policy)")
+            }
+        }
+    }
+
+    /// A refusal for a request whose one id is malformed prints no link and
+    /// no retry built from it.
+    func testARefusalNeverFormatsAMalformedIDIntoARetry() {
+        for id in ["abc", "1\"; rm -rf ~; \"", "1 --add-to-library"] {
+            let request = LibraryAddConsentRequest.addSongs(title: "X", ids: [id], addCount: 1, storefront: "us")
+            XCTAssertNil(cliLibraryConsentRetry(request), id)
+            let text = cliLibraryConsentRefusal(request)
+            XCTAssertFalse(text.contains(id), text)
+            XCTAssertFalse(text.contains("music.apple.com"), text)
+            let json = cliLibraryConsentRefusalJSON(request)
+            XCTAssertNil(json["catalogueID"]); XCTAssertNil(json["songLink"]); XCTAssertNil(json["retry"])
+        }
+    }
+
+    /// `RESTAPIBackend.song(id:)` sends nothing for a malformed id.
+    func testTheWebAPISongReadRefusesAMalformedIDBeforeAnyRequest() {
+        let api = RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us")
+        for id in ["abc", "1/../../me/library", "1?x=1", ""] {
+            var thrown: Error?
+            let (_, calls) = withTripwire { () -> Void in
+                do { _ = try syncRun { try await api.song(id: id) } } catch { thrown = error }
+            }
+            XCTAssertEqual(calls, [], id)
+            XCTAssertEqual(thrown as? CatalogueSongIDError, .malformed(id), id)
+        }
+    }
+
+    /// The song read's answer must be exactly the song asked for: another id,
+    /// several songs, a malformed id or another type is refused, never the
+    /// first one guessed at.
+    func testTheWebAPISongAnswerMustBeTheSongAskedFor() throws {
+        func answer(_ json: String) throws -> CatalogSong {
+            try catalogSongAnswer(requestedID: "1438633142", data: Data(json.utf8))
+        }
+        let good = try answer(#"{"data":[{"id":"1438633142","type":"songs","attributes":{"name":"Ratio (Edit)","artistName":"Floating Points","albumName":"Ratio"}}]}"#)
+        XCTAssertEqual([good.id, good.title, good.artist, good.album], [song.id, song.title, song.artist, song.album])
+        let mismatches = [
+            #"{"data":[{"id":"1438633143","type":"songs","attributes":{"name":"Other"}}]}"#,
+            #"{"data":[{"id":"1438633142","type":"songs"},{"id":"1438633143","type":"songs"}]}"#,
+            #"{"data":[{"type":"songs","attributes":{"name":"No id"}}]}"#,
+            #"{"data":[{"id":"1438633142","type":"albums"}]}"#,
+            #"{"data":[{"id":1438633142,"type":"songs"}]}"#]
+        for json in mismatches {
+            XCTAssertThrowsError(try answer(json), json) {
+                guard case CatalogueSongIDError.mismatched(let requested, _) = $0 else {
+                    return XCTFail("\(json): \($0)")
+                }
+                XCTAssertEqual(requested, "1438633142")
+            }
+        }
+        XCTAssertThrowsError(try answer(#"{"data":[]}"#)) { XCTAssertTrue($0 is APIError) }
+    }
+
+    /// The Companion path refuses a malformed cached id before any read,
+    /// add or play.
+    func testCompanionPlayOfAMalformedIDReadsAndAddsNothing() throws {
+        let lib = FakeAppleLibrary()
+        let mac = FakeSpanDACMac(library: lib)
+        let h = CLIDataRouteHarness(output: .musicApp, data: .accepted, recordSeams: false)
+        var env = h.env
+        var membershipReads = 0
+        env.cataloguePlay = SpanDACCLICataloguePlay(seams: lib.seams, showPlaying: { _ in XCTFail("played") },
+                                                    library: { _ in mac.client },
+                                                    membership: { _ in membershipReads += 1
+                                                        return FixedMembership(status: .absent) })
+        try h.env.cache.writeSongs([SongResult(index: 1, title: "Teardrop", artist: "Massive Attack", album: "",
+                                               catalogId: "", origin: .bridgeCatalog, bridgeID: "i.abc")])
+        var thrown: Error?
+        let (_, calls) = withTripwire {
+            do {
+                try runPlay(args: ["1"], playlist: nil, album: nil, song: nil, artist: nil, json: false, env: env,
+                            musicAppDeps: PlayMusicAppDeps(readSongs: { [] }, resolveIndexed: { _, _ in }),
+                            policy: CLILibraryAddPolicy(addToLibrary: true))
+            } catch { thrown = error }
+        }
+        XCTAssertEqual(calls, [])
+        XCTAssertEqual(membershipReads, 0)
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(mac.ops("slice.libraryLookup").count, 0)
+        XCTAssertNotNil(thrown)
+    }
+
     /// Review B2 on the web-API path: --add-to-library on a song whose
     /// membership could not be read refuses (exit 7) and nothing runs.
     func testWithTheFlagAnUncheckableSongExitsSevenAndNothingRuns() {

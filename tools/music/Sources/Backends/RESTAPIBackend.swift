@@ -71,12 +71,16 @@ struct RESTAPIBackend {
         return parseSearchResults(from: data, types: types, library: library)
     }
 
+    /// One catalogue song by id (review round 2, B2): a malformed id is
+    /// refused before any request, and the answer must be exactly that song,
+    /// since its id goes on to membership, consent and a printed retry.
     func song(id: String) async throws -> CatalogSong {
+        guard isCatalogueSongID(id) else { throw CatalogueSongIDError.malformed(id) }
         let (data, status) = try await get("/v1/catalog/\(storefront)/songs/\(id)")
         guard (200...299).contains(status) else {
             throw APIError.requestFailed(status)
         }
-        return try parseCatalogSong(from: data)
+        return try catalogSongAnswer(requestedID: id, data: data)
     }
 
     // MARK: - Library album lookup (require user token)
@@ -188,16 +192,25 @@ struct RESTAPIBackend {
         return id
     }
 
-    // MARK: - Parsing
+}
 
-    private func parseCatalogSong(from data: Data) throws -> CatalogSong {
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let songData = json?["data"] as? [[String: Any]] ?? []
-        guard let song = songData.first else {
-            throw APIError.noData
-        }
-        return parseCatalogSongObject(song)
+/// The answer to `song(id:)`, strictly (review round 2, B2; pure): exactly one
+/// resource, of type `songs` when it says, whose id is `requestedID`. No
+/// resource is `APIError.noData`; several, or another song (an equivalent, a
+/// different storefront's id), is `CatalogueSongIDError.mismatched`, never the
+/// first one guessed at.
+func catalogSongAnswer(requestedID: String, data: Data) throws -> CatalogSong {
+    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let songData = json?["data"] as? [[String: Any]] ?? []
+    guard let song = songData.first else {
+        throw APIError.noData
     }
+    let returnedID = song["id"] as? String ?? ""
+    guard songData.count == 1, returnedID == requestedID, isCatalogueSongID(returnedID),
+          song["type"] == nil || song["type"] as? String == "songs" else {
+        throw CatalogueSongIDError.mismatched(requested: requestedID, returned: returnedID)
+    }
+    return parseCatalogSongObject(song)
 }
 
 /// Body for POST /v1/me/library/playlists/{id}/tracks (verified against the

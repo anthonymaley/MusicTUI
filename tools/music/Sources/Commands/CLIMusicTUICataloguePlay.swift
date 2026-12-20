@@ -65,6 +65,11 @@ struct SpanDACCLICataloguePlay: CLIMusicTUICataloguePlaying {
     var membership: ((CLIBridgeEnv) -> LibraryMembership)? = nil
 
     func play(_ request: CLIMusicTUICataloguePlayRequest, env: CLIBridgeEnv) throws {
+        // Review round 2, B2: a cached row or link whose id is not a catalogue
+        // song id is refused before any read, add or printed retry.
+        guard isCatalogueSongID(request.catalogueID) else {
+            throw ActionError(message: malformedCatalogueSongRefusal)
+        }
         let song = SpanDACCatalogueSong(catalogueID: request.catalogueID, title: request.title,
                                         artist: request.artist, album: request.album)
         let player = SpanDACCataloguePlayer(seams: seams)

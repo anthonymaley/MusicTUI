@@ -972,27 +972,29 @@ func addCatalogSongIDAndPlay(backend: AppleScriptBackend, id: String, policy: CL
 /// - `…/album/<slug>/<albumID>?i=<songID>`: the `i` query item (checked first).
 /// - `https://music.apple.com/<sf>/song[/<slug>]/<songID>`: `<sf>` is any two
 ///   letters, the query string is ignored, and empty path segments (doubled
-///   slashes) are skipped. The id must be all ASCII digits; anything else is
-///   refused rather than guessed. Album, playlist, artist and station paths
-///   never match here.
+///   slashes) are skipped. Album, playlist, artist and station paths never
+///   match here.
+/// Both forms need the host `music.apple.com`, and the id must be a catalogue
+/// song id (`isCatalogueSongID`: bounded ASCII decimal digits, review round 2
+/// B2); anything else is refused rather than guessed. An `i` item that is
+/// present but malformed, or repeated, refuses the link outright: it is never
+/// skipped in favour of another reading.
 func appleMusicSongID(from value: String) -> String? {
     guard value.contains("music.apple.com"),
-          let components = URLComponents(string: value) else {
+          let components = URLComponents(string: value),
+          components.host?.lowercased() == "music.apple.com" else {
         return nil
     }
-    if let itemID = components.queryItems?.first(where: { $0.name == "i" })?.value,
-       !itemID.isEmpty {
+    if let items = components.queryItems?.filter({ $0.name == "i" }), !items.isEmpty {
+        guard items.count == 1, let itemID = validCatalogueSongID(items[0].value) else { return nil }
         return itemID
     }
-    guard components.host == "music.apple.com" else { return nil }
     let segments = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
     guard segments.count == 3 || segments.count == 4,
           segments[0].count == 2,
           segments[0].allSatisfy({ $0.isASCII && $0.isLetter }),
           segments[1] == "song",
-          let id = segments.last,
-          !id.isEmpty,
-          id.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+          let id = validCatalogueSongID(segments.last) else {
         return nil
     }
     return id

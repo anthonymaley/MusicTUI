@@ -60,10 +60,16 @@ func cliSongLink(catalogueID: String, storefront: String?) -> String {
     return "https://music.apple.com/\(sf ?? "us")/song/\(catalogueID)"
 }
 
-/// The one song a CLI play request names (the CLI plays one song at a time).
+/// The one song a CLI play request names (the CLI plays one song at a time),
+/// only when it is a well-formed catalogue song id (review round 2, B2): a
+/// malformed id is never printed as a link or a retry.
 private func requestedSongID(_ request: LibraryAddConsentRequest) -> String? {
-    orderedDistinct(request.ids).count == 1 ? request.ids.first : nil
+    orderedDistinct(request.ids).count == 1 ? validCatalogueSongID(request.ids.first) : nil
 }
+
+/// Said when a CLI catalogue play's song has no well-formed catalogue id.
+let malformedCatalogueSongRefusal =
+    "That song has no valid Apple Music id, so MusicTUI won't add or play it. Nothing was added and nothing played."
 
 /// Whether the request's song is CONFIRMED absent (the only case
 /// `--add-to-library` may add).
@@ -155,6 +161,9 @@ enum CLICatalogPlayDecision: Equatable {
 
 func cliCatalogPlayDecision(song: CatalogSong, surface: PlaybackSurface, membership: LibraryMembershipSummary,
                             policy: CLILibraryAddPolicy, storefront: String?) -> CLICatalogPlayDecision {
+    // Review round 2, B2: the id goes on to the consent, the add and a
+    // printed retry, so a malformed one stops here, whatever membership said.
+    guard isCatalogueSongID(song.id) else { return .refuse(malformedCatalogueSongRefusal) }
     let plan = PlaybackPlanner.plan(PlaybackPlanInput(surface: surface, kind: .song, membership: membership,
                                                       output: .musicAppPlain, companion: .absent,
                                                       listenOnMacRequested: policy.listenOnMac))
