@@ -334,7 +334,8 @@ func handleSongAction(_ action: MultiSelectAction, songs: [CatalogSong], api: RE
                                                         for: .createPlaylist(name, ids: ids, storefront: api.storefront))
         // One API call creates and populates — no library detour, no sync sleep.
         _ = try syncRun { try await api.createPlaylist(name: name, songIDs: ids, consent: consent) }
-        print("Created '\(name)' with \(indices.count) tracks.")
+        // R-3: say the catalogue songs were added to the library too.
+        print(withCatalogSongsAddedNote("Created '\(name)' with \(indices.count) tracks.", catalogSongs: ids.count))
 
     case .shuffled(let indices):
         // `s` is a PLAY key too. It used to build a temporary playlist from

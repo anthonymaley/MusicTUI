@@ -33,9 +33,13 @@ struct Mix: ParsableCommand {
 
         let output = OutputFormat(mode: json ? .json : .human)
         if json {
-            print(output.render(["playlist": name, "tracks": allSongs.count, "artists": artistList]))
+            print(output.render(["playlist": name, "tracks": allSongs.count, "artists": artistList,
+                                 "songsAlsoAddedToLibrary": !allSongs.isEmpty]))
         } else {
-            print("Created '\(name)' with \(allSongs.count) tracks from \(artistList.joined(separator: ", ")).")
+            // R-3: say the catalogue songs were added to the library too.
+            print(withCatalogSongsAddedNote(
+                "Created '\(name)' with \(allSongs.count) tracks from \(artistList.joined(separator: ", ")).",
+                catalogSongs: allSongs.count))
         }
     }
 }

@@ -758,6 +758,23 @@ func createEmptyPlaylistViaAppleScript(name: String, backend: AppleScriptBackend
     _ = try backend.runMusicBlocking(createEmptyPlaylistScript(name: name))
 }
 
+/// Ruling R-3 (Anthony, 2026-12-20): making a playlist from catalogue songs
+/// stays an explicit command with no second confirmation, but Apple adds those
+/// songs to the library too, and the command must say so. Every command that
+/// creates a playlist seeded with catalogue songs (`playlist create` with
+/// catalogue rows, `playlist create-from`, `mix`, the picker's `c`) ends its
+/// sentence with this note.
+let catalogSongsAlsoAddedNote = "songs also added to your library"
+
+/// `sentence` with R-3's note when the playlist was seeded with catalogue
+/// songs (pure): "Created 'X' with 3 tracks." becomes "Created 'X' with 3
+/// tracks (songs also added to your library)."; unchanged otherwise.
+func withCatalogSongsAddedNote(_ sentence: String, catalogSongs: Int) -> String {
+    guard catalogSongs > 0 else { return sentence }
+    let base = sentence.hasSuffix(".") ? String(sentence.dropLast()) : sentence
+    return "\(base) (\(catalogSongsAlsoAddedNote))."
+}
+
 /// The script `createEmptyPlaylistViaAppleScript` runs. Pure, so it is pinned.
 func createEmptyPlaylistScript(name: String) -> String {
     "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}"
@@ -877,7 +894,9 @@ struct PlaylistCreate: ParsableCommand {
                 "created": name,
                 "tracks": songs.map { ["title": $0.title, "artist": $0.artist] }
                     + added.map { ["title": $0.title, "artist": $0.artist] },
-                "failed": failed.map { ["title": $0.title, "artist": $0.artist] }
+                "failed": failed.map { ["title": $0.title, "artist": $0.artist] },
+                // R-3: the catalogue songs were added to the library too.
+                "songsAlsoAddedToLibrary": !songs.isEmpty
             ]))
             return
         }
@@ -888,7 +907,7 @@ struct PlaylistCreate: ParsableCommand {
         if total == 0 {
             print("Created playlist '\(name)'.")
         } else {
-            print("Created '\(name)' with \(total) tracks.")
+            print(withCatalogSongsAddedNote("Created '\(name)' with \(total) tracks.", catalogSongs: songs.count))
         }
     }
 }
@@ -1283,7 +1302,7 @@ struct PlaylistCreateFrom: ParsableCommand {
             .playlistCreateFrom, for: .createPlaylist(name, ids: foundIDs, storefront: api.storefront))
         _ = try syncRun { try await api.createPlaylist(name: name, songIDs: foundIDs, consent: consent) }
 
-        print("Created '\(name)' with \(found.count) tracks.")
+        print(withCatalogSongsAddedNote("Created '\(name)' with \(found.count) tracks.", catalogSongs: found.count))
         if !failed.isEmpty {
             print("Failed (\(failed.count)): \(failed.map { "\($0.title) — \($0.artist)" }.joined(separator: ", "))")
         }
