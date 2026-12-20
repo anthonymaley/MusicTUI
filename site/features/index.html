@@ -1,0 +1,159 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MusicTUI features · Apple Music on macOS</title>
+<meta name="description" content="Explore MusicTUI with screenshots of Now, Library, Discover, playlists, radio and speaker controls. Preview MusicTUI Companion.">
+<meta name="theme-color" content="#090e17">
+<link rel="canonical" href="https://musictui.com/features/">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<meta property="og:title" content="MusicTUI features · Apple Music on macOS">
+<meta property="og:description" content="Explore MusicTUI with screenshots of Now, Library, Discover, playlists, radio and speaker controls. Preview MusicTUI Companion.">
+<meta property="og:image" content="https://musictui.com/assets/og.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://musictui.com/features/">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="https://cloud.umami.is/script.js" data-website-id="5303dfa0-cc8b-47bf-b04a-12fc2222462b"></script>
+<style>
+@font-face{font-family:Man;src:url(/assets/manrope-var.woff2)}@font-face{font-family:Plex;src:url(/assets/plex-mono-400.woff2)}
+
+*{box-sizing:border-box}
+html{font:16px Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
+body,h1,p,h2{margin:0}
+button,a{color:inherit;background:none;font:inherit;text-decoration:none;border:none;padding:0;cursor:pointer}
+a:hover,button:hover{color:var(--ice)}
+:focus-visible{outline:2px solid var(--ice);outline-offset:4px}
+.wrap{width:min(88%,1190px);margin:auto}
+header,nav,footer,.bar,.command,.choices,.row,.under{display:flex;align-items:center;justify-content:space-between;gap:20px}
+header{height:92px}
+.brand{font-weight:760;font-size:24px;letter-spacing:-1px}
+.brand span{font-weight:460}
+.brand svg{width:34px;vertical-align:middle;margin-right:8px;color:var(--pink)}
+.brand b, .prompt{color:var(--pink)}
+nav{font-size:15px;gap:32px;font-weight:570}
+.hero{position:relative;isolation:isolate;min-height:clamp(540px,44vw,780px);display:flex;flex-direction:column}
+video,.hero:after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;object-position:50% 57%}
+.hero:after{content:'';z-index:-1;background:linear-gradient(90deg,#080f1df0,#080f1db5 35%,transparent 70%),linear-gradient(0deg,#090e17,transparent 23%,transparent 77%,#080f1d9c)}
+.intro{padding:60px 0 110px}
+h1{font-size:clamp(22px,1.95vw,30px);max-width:20em;line-height:1.4;font-weight:530;letter-spacing:-.032em;text-wrap:pretty}
+.command{max-width:515px;background:#080e18ef;border:1px solid #ffffff52;box-shadow:0 6px 20px #0002;border-radius:7px;font:14px var(--mono);padding:7px 8px 7px 17px;gap:12px;margin:26px 0 15px}
+code{font:inherit;font-family:var(--mono);overflow-wrap:anywhere}
+#install-code{flex:1;color:white}
+#copy{min-height:42px;padding:0 14px;background:var(--pink);border-radius:4px;color:#191120;font:600 14px Man,sans-serif}
+#copy:hover{background:#fff}
+p{line-height:1.65;color:var(--muted);text-wrap:pretty}
+.intro p{font-size:15px;color:#e2e9f4;max-width:515px}
+p a,.under a,article a{color:var(--ice);text-decoration:underline;text-decoration-color:#9fe3ed66;text-underline-offset:4px}
+p a:hover,article a:hover,.under a:hover{color:white}
+.intro p+p{margin-top:10px}
+.intro code{color:var(--pink)}
+#motion{position:absolute;right:4%;bottom:38px;border-radius:50%;width:44px;height:44px;background:#09111dc9;border:1px solid #ffffff66;display:grid;place-items:center}
+#motion svg{width:19px;fill:currentColor}
+#motion[aria-pressed=true] .play,#motion[aria-pressed=false] .pause{display:none}
+#tour{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:7%;align-items:center;margin-top:-10px;position:relative;scroll-margin-top:30px}
+.terminal{background:#11161b;border:1px solid #ffffff36;border-radius:10px;overflow:hidden;box-shadow:0 16px 50px #0004}
+.bar{background:#192230;height:44px;padding:0 16px;color:#cfdaea;font:13px var(--mono)}
+.bar button{height:44px}
+.dots{height:10px;width:10px;background:#fa8e8b;border-radius:50%;box-shadow:17px 0 #f4c267,34px 0 #7ad2ac;margin-right:34px}
+img,#preview{width:100%;display:block}
+#preview{padding:8px;cursor:zoom-in}
+#preview img{aspect-ratio:1.34;object-fit:contain}
+.choices{gap:0;flex-direction:column;align-items:stretch;border-top:1px solid var(--line)}
+.choices button{padding:13px 0;text-align:left;border-bottom:1px solid var(--line);font-size:18px;font-weight:520}
+.choices button[aria-pressed=true]{color:var(--pink)}
+.choices button[aria-pressed=true]:after{content:'←';float:right}
+#caption{min-height:5em;margin-top:22px}
+.under{font-size:14px;flex-wrap:wrap;margin-top:16px;gap:14px}
+article{display:grid;grid-template-columns:1fr 1.65fr;gap:8%;margin:74px 0 0;border-block:1px solid var(--line);padding:54px 0}
+h2{font-size:24px;letter-spacing:-.035em;font-weight:580;margin-bottom:12px}
+article p+p{margin-top:14px}
+article a{display:inline-block;margin-top:18px;font-size:15px}
+article strong{font-weight:620;color:white}
+footer{padding:32px 0 48px;color:var(--muted);font-size:14px;flex-wrap:wrap}
+footer nav{font-size:14px;flex-wrap:wrap}
+dialog{background:#111928;color:white;border:1px solid #485568;border-radius:12px;max-width:96vw;width:1200px;padding:12px;max-height:90dvh}
+dialog::backdrop{background:#030610db}
+dialog button{min-height:44px;color:var(--pink)}
+dialog div:last-child{overflow:auto;max-height:74dvh}
+dialog img{min-width:890px}
+.skip{position:absolute;top:-100px;background:black;padding:14px;z-index:3}.skip:focus{top:0}
+@media(max-width:1100px){
+.hero:after{background:linear-gradient(90deg,#080f1def,#080f1dc4 44%,transparent 85%),linear-gradient(0deg,#090e17,transparent 35%,transparent 75%,#080f1dbb)}
+#tour{gap:4%}.choices button{padding:10px 0;font-size:16px}
+#caption{font-size:15px;min-height:4.9em}.under{margin-top:10px}
+}
+@media(max-width:820px){
+#tour,article{grid-template-columns:1fr;gap:24px}
+.choices{flex-direction:row;flex-wrap:wrap;border:none;column-gap:17px;justify-content:flex-start}
+.choices button[aria-pressed=true]{border-color:var(--pink)}
+.choices button[aria-pressed=true]:after{display:none}
+#caption{min-height:3.3em;margin-top:16px}
+article{margin-top:46px;padding:36px 0}
+nav{gap:18px}.extra{display:none}
+}
+@media(max-width:620px){
+.wrap{width:90%}header{height:70px;gap:10px}.brand{font-size:19px}.brand svg{width:23px;margin-right:4px}nav{font-size:14px;gap:14px}
+.hero{min-height:0}.intro{padding:164px 0 72px}video{object-position:87% center;height:80%}
+.hero:after{background:linear-gradient(0deg,#090e17 21%,#090e17cd 48%,transparent 76%,#080f1de0)}
+h1{font-size:21px}.intro p{font-size:14px}
+.command{font-size:13px;gap:8px;padding-left:10px;margin:19px 0 13px}.prompt{display:none}#copy{padding:0 11px}
+#motion{bottom:auto;top:166px;width:42px;height:42px}
+.bar{font-size:11px}#preview{padding:4px}
+.choices{gap:0 14px}.choices button{font-size:15px}
+footer nav{gap:15px}article p{font-size:15px}
+}
+@media(max-width:375px){header .guide{display:none}.choices{column-gap:11px}.choices button{font-size:14px}}
+
+.devices{grid-column:1/-1;display:grid;grid-template-columns:1.1fr .73fr 2.05fr;align-items:end;gap:3%;margin:24px 0 0}
+.devices img{border-radius:9px;border:1px solid #ffffff28}
+.devices button{cursor:zoom-in;display:grid;gap:12px;color:#c9d6e4;font:14px Man,sans-serif}
+#companion{row-gap:20px}
+#viewer{width:fit-content;max-width:96vw}#viewer img{min-width:0;width:auto;max-width:90vw;max-height:73dvh;margin:auto}
+#viewer .row{font-size:14px;padding:0 6px 8px}#viewer button{color:var(--pink)}
+#preview{background:#0e151e}
+#preview img{aspect-ratio:1.33}
+#tour{gap:5%;grid-template-columns:minmax(0,1.85fr) minmax(295px,1fr)}
+#tour .choices button{font-size:16px;padding:10px 0}
+@media(max-width:820px){#tour{grid-template-columns:1fr}.devices{grid-template-columns:1.48fr 1fr;gap:20px}.devices button:last-child{grid-column:1/-1}.devices img{width:100%}#tour .choices button{font-size:14px}#companion{gap:20px}}
+@media(max-width:420px){header nav{gap:12px;font-size:13px}}
+
+body{background:#0d1628}header{height:74px}header,main,footer{width:min(90%,1180px);margin:auto}
+header nav{font-size:14px;gap:22px}
+header nav a:first-child{color:var(--pink)}
+main{padding:36px 0 12px}
+h1{font-size:28px;margin-bottom:13px}h2{font-size:23px;letter-spacing:-.025em}
+p{max-width:68ch}p+p{margin-top:14px}
+.index{display:flex;flex-wrap:wrap;gap:6px 24px;justify-content:flex-start;padding:18px 0;margin-top:10px}
+.index a{color:var(--ice);padding:7px 0;font-size:15px}
+.index a:hover{text-decoration:underline}
+section{padding:48px 0;border-top:1px solid var(--line)}
+.feature{display:grid;grid-template-columns:minmax(270px,1fr) minmax(0,1.82fr);gap:5%;align-items:center}
+.feature button{border:1px solid #ffffff29;cursor:zoom-in;border-radius:8px;overflow:hidden}
+.feature img{width:100%;display:block}
+kbd{font:14px Plex,monospace;padding:1px 5px;border-radius:4px;background:#202e42;color:#fbebf5;white-space:nowrap}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:5%}h3{font-size:17px;font-weight:650;color:#f2cce5;margin:0 0 9px}
+#companion .devices{margin:34px 0}
+#companion p{max-width:78ch}
+#cli code{display:block;padding:9px 0;color:var(--ice);font-size:14px}
+#cli div+div{background:#080e18;padding:18px 24px;border-radius:7px}
+.note{font-size:14px;margin:16px 0;color:#abbaD0}
+footer{border-top:1px solid var(--line)}
+#viewer img.wide{min-width:min(1100px,145vw);max-width:90vw;max-height:none}
+@media(max-width:820px){.feature,.split{grid-template-columns:1fr;gap:25px}section{padding:32px 0}main{padding-top:19px}header nav{gap:15px}header nav .guide{display:none}.feature p{max-width:none}#viewer img.wide{min-width:990px}.index{gap:2px 18px}}
+@media(max-width:440px){header nav{gap:12px;font-size:13px}header nav a:first-child{display:none}h1{font-size:25px}p{font-size:15px}}
+</style><a href="#main" class="skip">Skip to features</a><header id="top"><a class="brand" href="/"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav><a href="/features/" aria-current="page">Features</a><a class="guide" href="/guide/">Guide ↗</a><a href="/#install">Install</a><a href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></header>
+<main id="main"><h1>MusicTUI features</h1>
+<p>Start with the free Homebrew install on macOS 14 or later. Give your terminal permission to control Music and you can play your library, manage the queue and send music to AirPlay speakers.</p>
+<nav class="index" aria-label="Features"><a href="/tui/" style="color:var(--pink)">TUI capabilities →</a><a href="#now">Now</a><a href="#discover">Discover</a><a href="#library">Library</a><a href="#playlists">Playlists</a><a href="#radio">Radio</a><a href="#output">Output</a><a href="#dj">DJ</a><a href="#companion">Companion</a><a href="#cli">CLI</a></nav>
+<p class="note">These screens use sample data from the development build. Lyrics, in-app key help and Companion are coming in a future release. Select a screen to enlarge it. In MusicTUI, press <kbd>?</kbd> to see the keys for your current tab.</p><section class="feature" id="now"><div><h2>Now playing</h2><p>Use the arrow keys to pick a track in Up Next. Press <kbd>Enter</kbd> to jump in a supported queue. Press <kbd>←</kbd> to change shuffle or repeat, then <kbd>→</kbd> to return to the list.</p><p>Press <kbd>y</kbd> to show lyrics from LRCLIB. When synced lyrics are available, the words follow the track. Use <kbd>[</kbd> and <kbd>]</kbd> to seek in 30-second steps on MusicTUI output.</p></div><button data-photo aria-label="Enlarge Now screen"><img loading="lazy" src="/assets/now-ui.webp" alt="Andromeda by Gorillaz with the queue and DJ prompt"></button></section><section class="feature" id="discover"><div><h2>Discover</h2><p>Start with recently played music or browse recommendations and charts. Press <kbd>→</kbd> to look inside a playlist or album without starting it. Press <kbd>p</kbd> to play the whole selection.</p><p>The feed needs Companion or MusicKit API setup. For catalog search in this tab, choose Companion as your data source and press <kbd>/</kbd>.</p></div><button data-photo aria-label="Enlarge Discover screen"><img loading="lazy" src="/assets/discover-ui.webp" alt="Recently played albums and electronic music recommendations"></button></section><section class="feature" id="library"><div><h2>Library</h2><p>Use <kbd>[</kbd> and <kbd>]</kbd> to switch between artists, albums and songs. Press <kbd>/</kbd> to filter while you type. Under Artists, <kbd>a</kbd> cycles through All, 12″/EP and Albums.</p><p>Want two albums back to back? Mark each with <kbd>m</kbd>, then press <kbd>p</kbd>. MusicTUI queues them in the order you marked them.</p></div><button data-photo aria-label="Enlarge Library screen"><img loading="lazy" src="/assets/library-ui.webp" alt="Two marked Gorillaz albums and the track list for Humanz"></button></section><section class="feature" id="playlists"><div><h2>Playlists</h2><p>Press <kbd>→</kbd> to inspect the track list while the current song keeps playing. Highlight a track and press <kbd>Enter</kbd> to start there.</p><p>On the playlist list, <kbd>m</kbd> marks selections for combined playback. Press <kbd>s</kbd> to shuffle them or <kbd>p</kbd> to play in order.</p></div><button data-photo aria-label="Enlarge Playlists screen"><img loading="lazy" src="/assets/playlists-ui.webp" alt="Gorillaz playlist with a track selected"></button></section><section class="feature" id="radio"><div><h2>Radio</h2><p>Copy a station’s share link from Apple Music, press <kbd>a</kbd> in Radio and paste the link. You can save a favorite even when catalog search misses the station.</p><p>Press <kbd>f</kbd> to toggle a favorite. MusicTUI saves the list locally on your Mac. Use <kbd>Enter</kbd> to tune in.</p></div><button data-photo aria-label="Enlarge Radio screen"><img loading="lazy" src="/assets/radio-ui.webp" alt="Favorite radio stations saved on this Mac"></button></section><section class="feature" id="output"><div><h2>Output and EQ</h2><p>With MusicTUI output, highlight a speaker and press <kbd>Enter</kbd> to add or remove it. Adjust that room with <kbd>←</kbd> and <kbd>→</kbd>. The example sends the same track to the kitchen and living room at different volumes.</p><p>Press <kbd>e</kbd> to toggle the equalizer. Open Preset to choose a built-in or venue setting. EQ control needs Accessibility permission for your terminal.</p></div><button data-photo aria-label="Enlarge Output screen"><img loading="lazy" src="/assets/output-ui.webp" alt="Kitchen and Living Room selected with separate volume controls"></button></section>
+<section id="dj" class="split"><div><h2>Apple Music DJ</h2><p>On the Now tab, move down to “Make a request” and press <kbd>Enter</kbd> after typing. The on-device model needs a Mac with Apple Intelligence enabled and macOS 26 or later.</p></div><div><h3>“Jazz I haven’t heard lately”</h3><p>Pull a mix from your own library, starting with songs you’ve gone longest without playing.</p><br><h3>“Gorillaz mix”</h3><p>Build an artist mix from the Apple Music catalog. This needs Companion for both data and playback on a paired device.</p></div></section>
+<section id="companion"><h2>MusicTUI Companion</h2><p>Coming soon for Mac, iPhone and iPad. Connect the Mac app from Output to search the full catalog without your own developer key. Choose where music plays separately from where the library data comes from.</p><div class="devices"><button data-photo><img loading="lazy" src="/assets/mac.webp" alt="Mac Companion with track progress and 44.1 kHz own-rate readout"><span>Mac</span></button><button data-photo><img loading="lazy" src="/assets/phone.webp" alt="iPhone Companion with playback controls and DAC status"><span>iPhone</span></button><button data-photo><img loading="lazy" src="/assets/pad.webp" alt="iPad Companion playing Andromeda in landscape"><span>iPad</span></button></div>
+<div class="split"><div><h3>On your Mac</h3><p>Music plays through Apple’s Music app. On the Companion USB DAC route, the Mac app can switch the device’s sample rate for each song. The readout shows the reported rate and whether conversion was necessary.</p></div>
+<div><h3>On an iPhone or iPad</h3><p>Pair the device through Companion on your Mac and select it in Output. Choose music in the terminal while the device plays through its attached DAC. The device shows cover art, transport controls and connection status.</p></div></div>
+<p class="note"><a href="https://github.com/anthonymaley/MusicTUI/releases">Check releases ↗</a></p></section>
+<section id="cli" class="split"><div><h2>Commands for your shell</h2><p>Run <code>music</code> to open the interface, or use individual commands in a script. These examples look up a library artist, print the current track as JSON and check AirPlay routes during playback.</p><p><a href="/guide/#commands">More commands ↗</a></p></div>
+<div><code>music search "Gorillaz" --library</code><code>music now --json</code><code>music speaker verify</code></div></section>
+</main><footer><a href="#top">Back to top ↑</a><nav><a href="/">Home</a><a href="/#install">Install MusicTUI</a><a href="/guide/">Guide ↗</a></nav></footer><dialog id="viewer" aria-label="Screen preview"><div class="row"><span></span><button>Close ×</button></div><div tabindex="0"><img alt=""></div></dialog>
+<script>
+const viewer=document.getElementById('viewer');
+document.querySelectorAll('[data-photo]').forEach(b=>b.onclick=()=>{let photo=b.querySelector('img'),big=viewer.querySelector('img');big.classList.toggle('wide',!!b.closest('.feature'));big.src=photo.src;big.alt=photo.alt;viewer.querySelector('span').textContent=photo.alt;viewer.showModal();big.parentElement.scrollTo(0,0)});
+viewer.querySelector('button').onclick=()=>viewer.close();
+viewer.onclick=e=>{if(e.target===viewer)viewer.close()};
+</script>
+</html>

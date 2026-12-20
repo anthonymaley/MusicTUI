@@ -1,24 +1,14 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#080e18">
-  <meta name="description" content="Your music. Your terminal. MusicTUI brings Apple Music to the command line on macOS. Free, open source, and made for your keyboard.">
-  <meta property="og:title" content="MusicTUI: an Apple Music TUI for macOS">
-  <meta property="og:description" content="Apple Music, at your command. A native terminal app for macOS.">
-  <meta property="og:image" content="https://musictui.com/assets/og.png">
-  <meta property="og:type" content="website">
-  <title>MusicTUI: an Apple Music TUI for macOS</title>
-  <script>document.documentElement.classList.add('js')</script>
-  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="preload" as="image" href="assets/hero.jpg?v=product-2" fetchpriority="high">
-  <link rel="stylesheet" href="assets/manrope.css?v=product-3">
-  <link rel="stylesheet" href="assets/mono.css?v=product-3">
-  <link rel="stylesheet" href="style.css?v=product-4">
-  <script defer src="app.js?v=safari-2"></script>
-  <link rel="canonical" href="https://musictui.com/">
-  <meta property="og:url" content="https://musictui.com/">
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MusicTUI · Apple Music in your Mac terminal</title>
+<meta name="description" content="Browse your library, play albums and control AirPlay speakers from a native macOS terminal app. Install MusicTUI for free with Homebrew.">
+<meta name="theme-color" content="#090e17">
+<link rel="canonical" href="https://musictui.com/">
+<link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+<meta property="og:title" content="MusicTUI · Apple Music in your Mac terminal">
+<meta property="og:description" content="Browse your library, play albums and control AirPlay speakers from a native macOS terminal app. Install MusicTUI for free with Homebrew.">
+<meta property="og:image" content="https://musictui.com/assets/og.png">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://musictui.com/">
+<meta name="twitter:card" content="summary_large_image">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -36,90 +26,661 @@
 }
 </script>
   <script defer src="https://cloud.umami.is/script.js" data-website-id="5303dfa0-cc8b-47bf-b04a-12fc2222462b"></script>
-  <meta property="og:site_name" content="MusicTUI">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="MusicTUI: an Apple Music TUI for macOS">
-  <meta name="twitter:description" content="Free, open-source Apple Music TUI + CLI for macOS: verified multi-room AirPlay, real cover art, radio stations, and natural-language control from Claude Code.">
-  <meta name="twitter:image" content="https://musictui.com/assets/og.png">
-</head>
-<body>
-  <a class="skip-link" href="#main">Skip to content</a>
-  <div class="hero" id="top">
-    <video class="hero-video" id="hero-video" poster="assets/hero.jpg?v=product-2" loop muted playsinline preload="none" aria-hidden="true" tabindex="-1">
-      <source src="assets/hero.webm?v=product-2" type="video/webm">
-      <source src="assets/hero.mp4?v=product-2" type="video/mp4">
-    </video>
-    <div class="hero-shade" aria-hidden="true"></div>
-    <header class="header">
-      <a class="wordmark" href="#top" aria-label="MusicTUI home">
-        <svg class="brand-icon" viewBox="0 0 28 28" fill="none" aria-hidden="true"><path d="M3 11v6M8.5 6v16M14 2v24M19.5 8v12M25 11v6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-        <span>Music<span class="wordmark-light">TUI</span><span class="brand-period">.</span></span>
-      </a>
-      <nav aria-label="Main navigation">
-        <a class="explore-nav" href="#the-app">The app</a>
-        <a href="guide/">Guide</a>
-        <a class="github-nav" data-umami-event="github-nav" href="https://github.com/anthonymaley/musictui" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a>
-        <a class="nav-install" href="#install">Install <span aria-hidden="true">↗</span></a>
-      </nav>
-    </header>
-    <main id="main" class="hero-content" tabindex="-1">
-      <p class="eyebrow hero-eyebrow"><span class="status-dot" aria-hidden="true"></span> A LITTLE CLOSER TO YOUR MUSIC</p>
-      <h1>Your music.<br>Your terminal.</h1>
-      <p class="hero-description">Apple Music, at your command.</p>
-      <div class="hero-actions">
-        <a class="primary-button" href="#install">Get MusicTUI <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <a class="quiet-link" href="#the-app">Take a look <span aria-hidden="true">↓</span></a>
-      </div>
-      <p class="hero-note">FOR macOS <span aria-hidden="true">/</span> FREE &amp; OPEN SOURCE</p>
-    </main>
-    <div class="hero-bottom">
-      <a class="scroll-cue" href="#the-app"><span class="scroll-line" aria-hidden="true"></span> LESS INTERFACE. MORE MUSIC.</a>
-      <button class="scene-toggle" id="scene-toggle" type="button" aria-controls="hero-video" aria-pressed="false" aria-label="Pause background animation"><span class="scene-label">Pause scene</span><svg class="pause-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M6.5 5v8M11.5 5v8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><svg class="play-icon" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="m6.5 4.5 7 4.5-7 4.5v-9Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
-    </div>
-  </div>
+<style>
+@font-face{font-family:Man;src:url(/assets/manrope-var.woff2)}@font-face{font-family:Plex;src:url(/assets/plex-mono-400.woff2)}
 
-  <section class="app-section section-shell" id="the-app" aria-labelledby="app-title">
-    <div class="app-story">
-      <p class="eyebrow section-eyebrow">THE APP</p>
-      <h2 id="app-title">One window.<br>All your music.</h2>
-      <p class="section-description">Your library, your stations, your speakers.<br> A few keys away.</p>
-      <div class="demo-controls">
-        <button class="demo-toggle" id="demo-toggle" type="button" aria-controls="demo-video" aria-pressed="true" aria-label="Play app demo"><svg class="demo-play" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m7 4.5 8 5.5-8 5.5v-11Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><svg class="demo-pause" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="M7 5v10M13 5v10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span class="demo-toggle-label">Play demo</span></button>
-        <span class="demo-duration">01:05</span>
-      </div>
-    </div>
-    <div class="app-panel">
-      <div class="terminal-window">
-        <div class="terminal-titlebar" aria-hidden="true"><span class="window-dots"><i></i><i></i><i></i></span><span>music — zsh</span><span class="terminal-corner">⌘</span></div>
-        <video id="demo-video" controls loop muted playsinline preload="metadata" poster="assets/demo-poster.webp" width="2200" height="1640" aria-label="MusicTUI walkthrough: now playing, library and playlists, radio favorites, AirPlay speakers, and venue equalizer presets" aria-describedby="demo-description">
-          <source src="assets/demo.mp4" type="video/mp4">
-          <p><a href="assets/demo.mp4">Watch the MusicTUI walkthrough.</a></p>
-        </video>
-      </div>
-      <div class="screen-caption"><p id="demo-description">Library, playlists, radio, and AirPlay. See it all in action.</p><a id="full-size-link" href="assets/demo.mp4" target="_blank" rel="noopener noreferrer">FULL SIZE <span aria-hidden="true">↗</span></a></div>
-    </div>
-  </section>
+*{box-sizing:border-box}
+html{font:16px Man,sans-serif;background:#090e17;color:#f5f6fa;--pink:#ffc4e6;--ice:#9fe3ed;--muted:#c1cbd9;--line:#2a3544;--mono:Plex,monospace}
+body,h1,p,h2{margin:0}
+button,a{color:inherit;background:none;font:inherit;text-decoration:none;border:none;padding:0;cursor:pointer}
+a:hover,button:hover{color:var(--ice)}
+:focus-visible{outline:2px solid var(--ice);outline-offset:4px}
+.wrap{width:min(88%,1190px);margin:auto}
+header,nav,footer,.bar,.command,.choices,.row,.under{display:flex;align-items:center;justify-content:space-between;gap:20px}
+header{height:92px}
+.brand{font-weight:760;font-size:24px;letter-spacing:-1px}
+.brand span{font-weight:460}
+.brand svg{width:34px;vertical-align:middle;margin-right:8px;color:var(--pink)}
+.brand b, .prompt{color:var(--pink)}
+nav{font-size:15px;gap:32px;font-weight:570}
+.hero{position:relative;isolation:isolate;min-height:clamp(540px,44vw,780px);display:flex;flex-direction:column}
+video,.hero:after{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;object-position:50% 57%}
+.hero:after{content:'';z-index:-1;background:linear-gradient(90deg,#080f1df0,#080f1db5 35%,transparent 70%),linear-gradient(0deg,#090e17,transparent 23%,transparent 77%,#080f1d9c)}
+.intro{padding:60px 0 110px}
+h1{font-size:clamp(22px,1.95vw,30px);max-width:20em;line-height:1.4;font-weight:530;letter-spacing:-.032em;text-wrap:pretty}
+.command{max-width:515px;background:#080e18ef;border:1px solid #ffffff52;box-shadow:0 6px 20px #0002;border-radius:7px;font:14px var(--mono);padding:7px 8px 7px 17px;gap:12px;margin:26px 0 15px}
+code{font:inherit;font-family:var(--mono);overflow-wrap:anywhere}
+#install-code{flex:1;color:white}
+#copy{min-height:42px;padding:0 14px;background:var(--pink);border-radius:4px;color:#191120;font:600 14px Man,sans-serif}
+#copy:hover{background:#fff}
+p{line-height:1.65;color:var(--muted);text-wrap:pretty}
+.intro p{font-size:15px;color:#e2e9f4;max-width:515px}
+p a,.under a,article a{color:var(--ice);text-decoration:underline;text-decoration-color:#9fe3ed66;text-underline-offset:4px}
+p a:hover,article a:hover,.under a:hover{color:white}
+.intro p+p{margin-top:10px}
+.intro code{color:var(--pink)}
+#motion{position:absolute;right:4%;bottom:38px;border-radius:50%;width:44px;height:44px;background:#09111dc9;border:1px solid #ffffff66;display:grid;place-items:center}
+#motion svg{width:19px;fill:currentColor}
+#motion[aria-pressed=true] .play,#motion[aria-pressed=false] .pause{display:none}
+#tour{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,1fr);gap:7%;align-items:center;margin-top:-10px;position:relative;scroll-margin-top:30px}
+.terminal{background:#11161b;border:1px solid #ffffff36;border-radius:10px;overflow:hidden;box-shadow:0 16px 50px #0004}
+.bar{background:#192230;height:44px;padding:0 16px;color:#cfdaea;font:13px var(--mono)}
+.bar button{height:44px}
+.dots{height:10px;width:10px;background:#fa8e8b;border-radius:50%;box-shadow:17px 0 #f4c267,34px 0 #7ad2ac;margin-right:34px}
+img,#preview{width:100%;display:block}
+#preview{padding:8px;cursor:zoom-in}
+#preview img{aspect-ratio:1.34;object-fit:contain}
+.choices{gap:0;flex-direction:column;align-items:stretch;border-top:1px solid var(--line)}
+.choices button{padding:13px 0;text-align:left;border-bottom:1px solid var(--line);font-size:18px;font-weight:520}
+.choices button[aria-pressed=true]{color:var(--pink)}
+.choices button[aria-pressed=true]:after{content:'←';float:right}
+#caption{min-height:5em;margin-top:22px}
+.under{font-size:14px;flex-wrap:wrap;margin-top:16px;gap:14px}
+article{display:grid;grid-template-columns:1fr 1.65fr;gap:8%;margin:74px 0 0;border-block:1px solid var(--line);padding:54px 0}
+h2{font-size:24px;letter-spacing:-.035em;font-weight:580;margin-bottom:12px}
+article p+p{margin-top:14px}
+article a{display:inline-block;margin-top:18px;font-size:15px}
+article strong{font-weight:620;color:white}
+footer{padding:32px 0 48px;color:var(--muted);font-size:14px;flex-wrap:wrap}
+footer nav{font-size:14px;flex-wrap:wrap}
+dialog{background:#111928;color:white;border:1px solid #485568;border-radius:12px;max-width:96vw;width:1200px;padding:12px;max-height:90dvh}
+dialog::backdrop{background:#030610db}
+dialog button{min-height:44px;color:var(--pink)}
+dialog div:last-child{overflow:auto;max-height:74dvh}
+dialog img{min-width:890px}
+.skip{position:absolute;top:-100px;background:black;padding:14px;z-index:3}.skip:focus{top:0}
+@media(max-width:1100px){
+.hero:after{background:linear-gradient(90deg,#080f1def,#080f1dc4 44%,transparent 85%),linear-gradient(0deg,#090e17,transparent 35%,transparent 75%,#080f1dbb)}
+#tour{gap:4%}.choices button{padding:10px 0;font-size:16px}
+#caption{font-size:15px;min-height:4.9em}.under{margin-top:10px}
+}
+@media(max-width:820px){
+#tour,article{grid-template-columns:1fr;gap:24px}
+.choices{flex-direction:row;flex-wrap:wrap;border:none;column-gap:17px;justify-content:flex-start}
+.choices button[aria-pressed=true]{border-color:var(--pink)}
+.choices button[aria-pressed=true]:after{display:none}
+#caption{min-height:3.3em;margin-top:16px}
+article{margin-top:46px;padding:36px 0}
+nav{gap:18px}.extra{display:none}
+}
+@media(max-width:620px){
+.wrap{width:90%}header{height:70px;gap:10px}.brand{font-size:19px}.brand svg{width:23px;margin-right:4px}nav{font-size:14px;gap:14px}
+.hero{min-height:0}.intro{padding:164px 0 72px}video{object-position:87% center;height:80%}
+.hero:after{background:linear-gradient(0deg,#090e17 21%,#090e17cd 48%,transparent 76%,#080f1de0)}
+h1{font-size:21px}.intro p{font-size:14px}
+.command{font-size:13px;gap:8px;padding-left:10px;margin:19px 0 13px}.prompt{display:none}#copy{padding:0 11px}
+#motion{bottom:auto;top:166px;width:42px;height:42px}
+.bar{font-size:11px}#preview{padding:4px}
+.choices{gap:0 14px}.choices button{font-size:15px}
+footer nav{gap:15px}article p{font-size:15px}
+}
+@media(max-width:375px){header .guide{display:none}.choices{column-gap:11px}.choices button{font-size:14px}}
 
-  <section class="install-section section-shell" id="install" aria-labelledby="install-title">
-    <p class="eyebrow section-eyebrow">MAKE YOURSELF AT HOME</p>
-    <h2 id="install-title">A good place to press play.</h2>
-    <p class="install-intro">Install with Homebrew. Then type <code>music</code>.</p>
-    <div class="install-command">
-      <span class="command-prompt" aria-hidden="true">$</span>
-      <code id="install-code">brew install anthonymaley/musictui/musictui</code>
-      <button id="copy-command" data-umami-event="install-copy" type="button" aria-label="Copy Homebrew install command"><svg class="copy-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="1.5" stroke="currentColor" stroke-width="1.3"/><path d="M12.5 4H4.5v9" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="copy-label">Copy</span></button>
-    </div>
-    <p class="copy-status" id="copy-status" role="status" aria-live="polite"></p>
-    <details class="requirements">
-      <summary>Setup &amp; requirements <span aria-hidden="true">+</span></summary>
-      <div><p>Requires macOS 14+ and Apple Music. Playback, AirPlay, and local library browsing work with Homebrew alone. Catalog and personalized API features may need additional MusicKit setup.</p><a href="guide/#setup">Read the setup guide <span aria-hidden="true">↗</span></a></div>
-    </details>
-  </section>
+html{background:#0d1628;color-scheme:dark}
+body[data-scene=coast]{--pink:#ffb573;--ice:#ffc58d}
+.hero{min-height:clamp(590px,47.5vw,1400px);overflow:hidden}
+.view{width:100%;height:100%;position:absolute;inset:0;z-index:-2;object-fit:cover;object-position:72% center;opacity:0;transition:opacity .65s ease-in-out;pointer-events:none}
+video.view{object-position:50% 21%}
+.view.current{opacity:1}
+.hero:after{background:linear-gradient(90deg,#0d192af2,#0c1729cf 31%,#0c172961 46%,transparent 60%),linear-gradient(0deg,#0d1628,transparent 14%,transparent 81%,#101323d9 95%)}
+header.wrap{height:68px}
+.intro{padding-top:clamp(70px,6vw,100px)}
+#tour{margin-top:20px}
+.deck{position:absolute;bottom:16px;right:4%;display:flex;align-items:center;padding:3px;background:#060e1edb;border:1px solid #ffffff47;border-radius:10px;max-width:94%;gap:2px}
+.deck button,.deck select,#motion{font:600 13px Man,sans-serif;height:40px;cursor:pointer;min-width:0;border:0;border-radius:6px;color:white;white-space:nowrap;background:transparent;position:static;padding:0 12px}
+.deck #motion,#next{flex:none;width:40px;padding:0}
+#next svg{vertical-align:middle}
+.deck select{color:var(--pink);background:#ffffff0c;max-width:248px;padding:0 6px;field-sizing:content}
+.deck button:hover,.deck select:hover,#motion:hover{background:#ffffff1a}
+option,optgroup{background:#101725;color:white}
+.cinema .hero{height:100dvh;min-height:0;background:#050912}
+.cinema .view{top:0;object-fit:contain;object-position:center;height:100%}
+.cinema :is(.hero:after,header,.intro,main>.wrap){display:none}
+@media(min-width:821px) and (max-width:1100px){
+.intro{padding-top:41px}.command{max-width:44vw;padding-left:10px;gap:8px;font-size:clamp(11px,1.26vw,14px)}canvas.view{object-position:43% center}.intro h1{max-width:44vw}.intro p{max-width:47vw}.prompt{display:none}}
+@media(max-width:820px){
+.hero{min-height:0}body:not(.cinema) .view{top:72px;object-position:89% center;height:clamp(286px,66vw,440px)}
+body:not(.cinema) video.view{object-position:82% center}
+header.wrap{height:72px}.intro{padding-top:calc(clamp(286px,66vw,440px) + 90px);padding-bottom:38px}
+.hero:after{display:none}
+body:not(.cinema) .deck{top:calc(clamp(286px,66vw,440px) + 87px);bottom:auto}
+.deck{right:3%;max-width:94%}.deck select,.deck button,#motion{font-size:12px;padding:0 6px}
+.deck #motion,#next{width:34px}.deck #cinema{flex:none}
+}
+@media(prefers-reduced-motion:reduce){.view{transition:none}}
 
-  <footer class="footer section-shell">
-    <a class="footer-brand" href="#top">MusicTUI<span>.</span></a>
-    <span class="footer-note">Made for the way you listen.</span>
-    <div><a href="guide/">Guide <span aria-hidden="true">↗</span></a><a href="compare.html">Compare <span aria-hidden="true">↗</span></a><a data-umami-event="github-footer" href="https://github.com/anthonymaley/musictui" target="_blank" rel="noopener noreferrer">GitHub <span aria-hidden="true">↗</span></a></div>
-  </footer>
-</body>
+.devices{grid-column:1/-1;display:grid;grid-template-columns:1.1fr .73fr 2.05fr;align-items:end;gap:3%;margin:24px 0 0}
+.devices img{border-radius:9px;border:1px solid #ffffff28}
+.devices button{cursor:zoom-in;display:grid;gap:12px;color:#c9d6e4;font:14px Man,sans-serif}
+#companion{row-gap:20px}
+#viewer{width:fit-content;max-width:96vw}#viewer img{min-width:0;width:auto;max-width:90vw;max-height:73dvh;margin:auto}
+#viewer .row{font-size:14px;padding:0 6px 8px}#viewer button{color:var(--pink)}
+#preview{background:#0e151e}
+#preview img{aspect-ratio:1.33}
+#tour{gap:5%;grid-template-columns:minmax(0,1.85fr) minmax(295px,1fr)}
+#tour .choices button{font-size:16px;padding:10px 0}
+@media(max-width:820px){#tour{grid-template-columns:1fr}.devices{grid-template-columns:1.48fr 1fr;gap:20px}.devices button:last-child{grid-column:1/-1}.devices img{width:100%}#tour .choices button{font-size:14px}#companion{gap:20px}}
+@media(max-width:420px){header nav{gap:12px;font-size:13px}}
+@media(max-width:540px){header.wrap{width:94%}header nav{gap:10px}header{gap:8px}header .brand{font-size:19px}header .brand svg{width:23px;margin-right:4px}}@media(max-width:360px){header .brand svg{display:none}}</style>
+<a href="#install" class="skip">Skip to install</a>
+<main id="main"><div class="hero" id="top">
+
+<header class="wrap"><a class="brand" href="#top"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav><a href="/features/">Features</a><a href="/tui/" title="TUI capabilities">TUI</a><a href="#companion">Companion</a><a class="extra" href="/guide/">Guide</a><a class="extra" href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></header>
+<div class="intro wrap" id="install">
+<h1>MusicTUI lets you browse your Apple Music library, play albums and control AirPlay speakers from the terminal.</h1>
+<div class="command"><span class="prompt" aria-hidden="true">$</span><code id="install-code">brew install anthonymaley/musictui/musictui</code><button id="copy" aria-live="polite" aria-label="Copy Homebrew command">Copy</button></div>
+<p>Run <code>music</code> and allow your terminal to control Music.</p>
+<p>Free and open source for macOS 14+. &nbsp;<a href="/guide/#start">Install guide</a></p>
+</div>
+<div class="deck"><select id="mode" aria-label="Background scene or schedule">
+<optgroup label="Automatic"><option value="clock">Local time</option><option value="system">System</option><option value="shuffle">Shuffle</option></optgroup>
+<optgroup label="Keep one scene"><option value="coast">Coastal Express</option><option value="aurora">Port Aurora</option><option value="night">Night City</option><option value="rain">Rain</option></optgroup></select>
+<button id="next" hidden title="Next scene" aria-label="Next scene"><svg viewBox="0 0 20 20" width="18" fill="currentColor"><path d="M3 4v12l10-6zM14 4h2v12h-2z"/></svg></button>
+<button id="cinema" title="Full scene (F)">Full scene</button><button id="motion" aria-label="Background animation" aria-pressed="false" title="Play background"><svg viewBox="0 0 20 20" aria-hidden="true"><path class="pause" d="M5 4h3v12H5zM12 4h3v12h-3z"/><path class="play" d="M5 3v14l12-7z"/></svg></button></div></div>
+<div class="wrap">
+<div id="the-app"></div><section id="tour" aria-label="MusicTUI screenshots"><div class="terminal"><div class="bar"><i class="dots"></i><span>music — preview</span><button id="zoom">Enlarge ⤢</button></div><button id="preview" aria-label="Enlarge the selected screenshot"><img id="shot" alt="Now playing Andromeda by Gorillaz with the Up Next queue and DJ request field" src="/assets/now-ui.webp"></button></div>
+
+<div><div class="choices" role="group" aria-label="Choose a MusicTUI tab"></div><p id="caption" aria-live="polite"></p><div class="under"><a id="more" href="/features/">Explore features →</a><a href="/guide/#controls">Keyboard shortcuts</a></div></div>
+</section>
+<article id="companion"><div><h2>MusicTUI Companion</h2><p>Coming soon for Mac, iPhone and iPad.</p><a href="/features/#companion">Preview Companion →</a></div>
+<div><p>Homebrew gives you library playback and AirPlay. Add Companion on your Mac to search the full Apple Music catalog and browse recommendations in Discover without a developer key.</p>
+<p>If you use a <strong>USB DAC</strong>, Companion can switch its sample rate to match each track on your Mac. You can also pair an <strong>iPhone or iPad</strong> in the Output tab and control playback on that device from your terminal.</p>
+<p>The planned release includes a 14-day trial and a one-time purchase.</p><p><a href="https://github.com/anthonymaley/MusicTUI/releases">Check releases ↗</a></p></div><div class="devices"><button data-photo><img loading="lazy" src="/assets/mac.webp" alt="Mac Companion with track progress and 44.1 kHz own-rate readout"><span>Mac</span></button><button data-photo><img loading="lazy" src="/assets/phone.webp" alt="iPhone Companion with playback controls and DAC status"><span>iPhone</span></button><button data-photo><img loading="lazy" src="/assets/pad.webp" alt="iPad Companion playing Andromeda in landscape"><span>iPad</span></button></div></article>
+<footer><a href="#top">MusicTUI ↑</a><nav><a href="/guide/">Guide</a><a href="https://github.com/anthonymaley/MusicTUI/releases">Releases</a><a href="https://github.com/anthonymaley/MusicTUI/discussions">Discussions</a><a class="extra" href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></footer></div></main>
+<dialog id="large" aria-label="Full size screenshot"><div class="row"><small>Scroll to inspect</small><button>Close ×</button></div><div tabindex="0"><img alt=""></div></dialog>
+<script>
+const $=s=>document.querySelector(s), views=[
+['Now',$('#shot').src,'Andromeda by Gorillaz with the queue and DJ prompt','See the cover, skip to a queued track or try synced lyrics with y in the upcoming release.'],
+['Discover','/assets/discover-ui.webp','Recently played albums and electronic music recommendations','Browse recommendations and charts. With Companion data, press / to search the Apple Music catalog.'],
+['Library','/assets/library-ui.webp','Two marked Gorillaz albums and the track list for Humanz','Filter as you type. Mark albums with m and play them together in the order you picked.'],
+['Playlists','/assets/playlists-ui.webp','Gorillaz playlist with a track selected','Open a playlist to see its tracks. Press Enter on the song you want to start with.'],
+['Radio','/assets/radio-ui.webp','Favorite radio stations saved on this Mac','Save a station from its Apple Music share link. Favorites stay on your Mac.'],
+['Output','/assets/output-ui.webp','Kitchen and Living Room selected with separate volume controls','Play in two rooms, adjust each speaker independently or switch to a paired Companion device.']];
+let buttons=views.map(([name],i)=>{let b=document.createElement('button');b.dataset.view=i;b.textContent=name;b.onclick=()=>show(i);b.onkeydown=e=>{if(!['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(e.key))return;e.preventDefault();let n=(i+(/Right|Down/.test(e.key)?1:-1)+views.length)%views.length;buttons[n].focus();show(n)};$('.choices').append(b);return b});
+function show(i){buttons.forEach((b,n)=>b.setAttribute('aria-pressed',i===n));$('#shot').src=views[i][1];$('#shot').alt=views[i][2];$('#caption').textContent=views[i][3];$('#more').href='/features/#'+views[i][0].toLowerCase()}show(0);
+$('#preview').onclick=$('#zoom').onclick=()=>{let im=$('#large img');im.src=$('#shot').src;im.alt=$('#shot').alt;$('#large').showModal();im.parentElement.scrollTo(0,0)};
+
+$('#large button').onclick=()=>$('#large').close();
+const clips={night:'/assets/night.mp4',rain:'/assets/rain.mp4'},factories={};
+factories.coast=canvas=>{let c=canvas.getContext('2d',{alpha:false}),T=2*Math.PI,{sin,cos,PI}=Math;
+let seed=4;function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+const mod=(a,n)=>(a%n+n)%n;
+function grad(x,y,X,Y,...cs){let g=c.createLinearGradient(x,y,X,Y);cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k));return g}
+function box(x,y,w,h,k,r=0){c.fillStyle=k;if(r){c.beginPath();c.roundRect(x,y,w,h,r);c.fill()}else c.fillRect(x,y,w,h)}
+function path(p,k,b,w=1){let v=new Path2D(p);if(k){c.fillStyle=k;c.fill(v)}if(b){c.strokeStyle=b;c.lineWidth=w;c.stroke(v)}}
+function oval(x,y,w,h,k,a=0){c.beginPath();c.ellipse(x,y,w,h,a,0,T);c.fillStyle=k;c.fill()}
+function line(x,y,u,v,k,w=1){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=k;c.lineWidth=w;c.stroke()}
+function at(x,y,a=0,z=1){c.save();c.translate(x,y);c.rotate(a);c.scale(z,z)}
+function end(){c.restore()}
+function label(s,x,y,size,k){c.font='bold '+size+'px monospace';c.fillStyle=k;c.fillText(s,x,y)}
+const ink='#101b29',black='#0c1420',sunX=1105;
+const noise=document.createElement('canvas');noise.width=noise.height=240;
+let nc=noise.getContext('2d'),n=nc.createImageData(240,240);for(let i=0;i<n.data.length;i+=4){n.data[i]=n.data[i+1]=n.data[i+2]=rand()*255;n.data[i+3]=19}nc.putImageData(n,0,0);
+const grain=c.createPattern(noise,'repeat');
+function cloud(x,y,w,h){
+ at(x,y);let a=rand();
+ for(let j=0;j<3;j++){
+ let col=['#ffdda3','#fa9876','#d96f72'][j];
+ for(let i=0;i<32;i++){
+ let u=rand()*2-1,f=(1-u*u)*(.6+.38*cos(6*u+a*6)),r=h*f*rand();
+ oval(u*w*.8,-r*.58+j*h*.095,w*(.05+.2*rand()),r*.54+1.5,col);
+ }}
+ for(let i=0;i<11;i++)oval(w*(rand()*2-1),h*(.05+rand()*.5),rand()*w*.4,rand()*2.4,'#ffc087');
+ end()
+}
+function island(x,y,w,h,col){
+ at(x,y);c.beginPath();c.moveTo(0,0);let a=rand()*4;
+ for(let i=0;i<=160;i++){let u=i/160;c.lineTo(w*u,-h*Math.pow(sin(PI*u),1.55)*(.74+.14*sin(u*15+a)+.08*sin(u*34)+.025*cos(u*112)+.042*rand()))}
+ c.lineTo(w,0);c.fillStyle=col;c.fill();end()
+}
+function sea(t){
+ seed=405;
+ box(0,0,1600,760,grad(0,10,0,399,'#335474','#7786a5','#f68a84','#ffa468','#ffe5a4'));
+ const glow=c.createRadialGradient(sunX,300,40,sunX,300,372);
+ glow.addColorStop(0,'#fff699ce');glow.addColorStop(.36,'#ffc65271');glow.addColorStop(1,'#ff976600');box(600,0,1000,415,glow);
+ oval(sunX,300,78,78,'#fffaca');
+ for(let i=0;i<12;i++){let X=mod(rand()*2280-1.9*t,2280)-330;cloud(X,104+rand()*126,65+rand()*176,14+rand()*52)}
+ for(let i=0;i<24;i++){oval(mod(rand()*1900-t*3,1900)-130,260+rand()*95,rand()*113,rand()*3,'#ffe2a099')}
+ // Far coast and haze
+ island(1240-t*.32,375,505,146,'#c87a78');island(443-t*.36,374,585,90,'#cf7f79');
+ box(0,371,1600,240,grad(0,371,0,575,'#e79075','#a47785','#496783','#245572','#124458'));
+ for(let i=0;i<950;i++){
+ let x=mod(rand()*1720-t*(4+rand()*3),1720)-60,y=373+rand()*215;
+ box(x,y,rand()*44+1,rand()*1.9+.5,i%3?'#253d6538':'#ffba9170')
+ }
+ let refl=grad(0,370,0,570,'#fff9b3','#ffb764','#ff786078');
+ for(let i=0;i<315;i++){
+ let u=rand(),f=rand()*6.28,x=sunX+(rand()-.5)*(97+200*u)+12*sin(t*1.2+f),y=372+u*197;
+ c.globalAlpha=.25+.74*(.5+.5*sin(f+t*(2+i%4)));
+ oval(x,y,2+rand()*34,.5+rand()*1.9,refl);
+ }c.globalAlpha=1;
+ for(let i=0;i<12;i++){let a=i*85+5*t,x=sunX+sin(i*45)*80,y=386+mod(i*37,123),z=5*Math.pow(.5+.5*sin(a),5);oval(x,y,z*2,.65,'#fffbd8');oval(x,y,.65,z,'#fffbd8')}
+ island(mod(1500-t*2,2800)-880,388,420,120,'#875876');
+ island(mod(2220-t*2,2800)-880,389,760,144,'#905975');
+ for(let i=0;i<3;i++){
+ let x=mod(877+i*417-t*(7+i),2160)-60,y=416+i*29+sin(t*2+i);
+ at(x,y,.04*sin(t*2+i),.76+i*.24);
+ path('M-26 0 L24 0 L15 6 L-17 6Z','#38344e');line(1,0,1,-52,ink,1.4);
+ path('M-2 -50 L-3 -4 L-24 -6 Q-10 -23 -2 -50','#ffe5af');
+ path('M4 -40 L4 -4 L21 -4Z','#db8263');oval(0,10,27,1.2,'#ffb17a');end()
+ }
+ // Gulls glide and flap independently
+ for(let i=0;i<7;i++){
+ let x=mod(990+i*38+t*11,2200)-50,y=227-29*sin(i*.69)+11*cos(t*.6+i)+i*4;
+ at(x,y,-.2+.2*sin(i+t),.65+.28*cos(i));let f=6+7*sin(3.7*t+i);
+ path('M-17 '+(-f)+' Q-8 '+(-f-1)+' 0 -1 Q9 '+(-f-1)+' 18 '+(-f)+' Q8 '+(-f+2)+' 0 3 Q-10 '+(-f+2)+' -17 '+(-f),'#4c3951');end()
+ }
+}
+function coast(t){
+ // Headlands with a small lighthouse on every third point
+ for(let i=0;i<4;i++){
+ seed=i+100;let x=mod(2100+i*1600-t*35,6400)-750;
+ if(x>1600)continue;
+ at(x,0);island(0,487,690,160,'#334159');island(100,496,655,125,'#26374a');
+ if(i%2===0){
+ at(361,403);
+ path('M-17 0L-10 -77H10L17 0Z','#ffd39d');path('M0 0L3 -77H10L17 0Z','#b85d5d');
+ box(-14,-83,28,6,ink);box(-10,-98,20,15,'#ffab43');
+ path('M-15 -98L0 -112L15 -98Z','#873844');box(-2,-119,3,10,ink);
+ for(let j=0;j<3;j++)box(-8+j*7,-98,2,15,ink);
+ box(-4,-52,5,10,ink);box(-4,-25,5,12,ink);
+ c.globalAlpha=.5+.48*cos(t*2);oval(0,-92,9,6,'#fff9ce');c.globalAlpha=1;
+ end()}
+ for(let j=0;j<40;j++){let X=200+rand()*359,Y=402+rand()*53;box(X,Y,8+rand()*8,7,'#694456');box(X+2,Y+3,3,2,'#ffdb80')}
+ for(let j=0;j<22;j++)oval(380+rand()*260,495+rand()*27,rand()*49,rand()*1.7,'#25394cc9');
+ end()
+ }
+ // Near embankment, telegraph poles and wires
+ for(let i=0;i<3;i++){
+ let x=mod(2160+i*1430-t*290,4290)-1830;
+ at(x,0);
+ path('M0 125 Q715 250 1430 125 M0 143 Q715 274 1430 143',null,'#443343cc',1.7);
+ box(-7,85,15,522,'#2b2937');box(6,86,2,513,'#ffa268');
+ for(let j=0;j<2;j++){let y=118+j*19;box(-40,y,80,6,'#323040');for(let k of [-31,29])box(k,y-10,5,11,'#33283a',2)}
+ line(0,180,36,139,'#312b3e',4);end()
+ }
+ seed=90;for(let i=0;i<400;i++){
+ let x=mod(i*4.5-t*412,1800)-100,y=569+13*sin(i*.14)+rand()*30,h=9+rand()*41;
+ line(x,y,x+15,y-h,i%3?'#15283c':'#3c333e',3);oval(x+15,y-h,2,11,i%5?'#393542':'#ff9965',.5)
+ }
+}
+function walkman(t){
+ at(1060,564,-.078);
+ oval(5,83,189,20,'#1d1623ae');oval(-4,82,176,12,'#0d1524');
+ box(-150,-98,300,182,'#0e1723',17);
+ box(-150,-103,296,179,grad(0,-100,0,90,'#ffdb85','#fb8b38','#c1502e'),14);
+ box(-145,-97,281,165,grad(0,-95,0,70,'#ffaf46','#ff7829'),10);
+ box(-133,-87,209,145,'#321e29',7);
+ box(-130,-84,203,139,'#1d2a39',6);
+ box(-120,-74,183,117,'#0e1523',6);
+ box(-113,-67,169,103,'#343443',5);box(-109,-63,161,74,'#fce6bc',5);
+ box(-109,-44,161,7,'#f37a39');box(-109,-36,161,5,'#d84741');box(-109,-30,161,4,'#80273b');
+ label('COASTAL MIX',-86,-49,13,'#1f2532');label('A',-104,-49,11,ink);label('60',31,-49,10,ink);
+ box(-89,-24,122,34,'#161d2a',16);
+ box(-53,-18,49,20,'#6f4850',3);
+ for(let j=0;j<8;j++)box(-49+j*5,-12,1,j%2?8:5,'#ffca8c');
+ for(let x of [-72,16]){
+ at(x,-7,x<0?t*2.6:t*3.6);
+ oval(0,0,14,14,'#f9ddb1');oval(0,0,10,10,'#171f2a');
+ for(let k=0;k<6;k++){c.rotate(PI/3);box(-1.7,6,3.4,5,'#efd2a5')}
+ end()}
+ path('M-86 36L-78 16H22L30 36Z','#151e2d');
+ for(let x of [-70,-54,-2,14])oval(x,27,4,4,'#514454');
+ path('M-114 -67H-15L-85 38H-114Z','#fff7db15');
+ label('MusicTUI',89,48,10,ink);label('STEREO',91,59,8,ink);
+ box(85,-86,44,112,'#ee752b',4);
+ for(let j=0;j<14;j++){box(89,-80+j*6,35,3.5,'#612d2e',2);box(90,-76+j*6,33,1,'#ffd787',1)}
+ oval(95,13,4,4,'#8c2c24');oval(95,13,2.8,2.8,'#ffdec3');label('ON',105,16,9,ink);
+ for(let j=0;j<4;j++){box(-107+43*j,-109,38,9,black,2);box(-106+43*j,-111,35,5,j===1?'#f47837':'#aea899',2)}
+ box(90,-110,35,9,ink,2);for(let j=0;j<8;j++)box(90+j*4,-109,2,6,'#5b5555');
+ box(143,-58,32,15,black,3);box(145,-58,7,15,'#d89b5c');box(157,-58,3,15,'#706472');
+ path('M170 -51C246 -55 211 59 321 27S396 95 330 87S223 129 294 194',null,'#101625',7);
+ path('M170 -53C246 -57 211 57 321 25S396 93 330 85S223 127 294 192',null,'#653c3d',1.4);
+ end()
+}
+function inside(t){
+ let jitter=.8*sin(t*6)+.45*sin(t*11);
+ at(0,jitter);
+ // Rounded observation window
+ let frame=new Path2D();frame.rect(-20,-20,1640,820);frame.roundRect(252,63,1285,516,71);
+ c.fillStyle=grad(500,0,1570,0,'#101b29','#2a2632','#22212b','#5b3940');c.fill(frame,'evenodd');
+ for(let [w,col] of [[31,'#80514a'],[26,'#161826'],[14,'#392e39'],[7,'#131928']]){
+ c.beginPath();c.roundRect(250,58,1290,526,77);c.strokeStyle=col;c.lineWidth=w;c.stroke()}
+ path('M724 75L833 75L580 567H471Z M851 75H897L644 567H598Z M1378 75H1391L1138 567H1125Z','#fff5c413');
+ box(0,589,1600,210,grad(900,590,940,720,'#d78855','#8e4942','#462937'));
+ box(0,584,1600,7,'#ffbf73');
+ for(let k=0;k<12;k++)line(720,593+k*10,1600,594+k*10,'#431b2b37',1);
+ path('M723 590L1318 590L1460 718L454 730Z','#ffbf6640');
+ // Plush seat at left and pleated curtain
+ path('M0 -20H632Q613 199 563 321L648 604H0Z',grad(0,0,630,0,'#13212f','#1c2636','#332737'));
+ for(let j=0;j<7;j++){
+ let x=442+j*31;
+ path('M'+x+' 48q-9 155 -55 286l76 261h-18l-79 -261Z',grad(x-65,0,x+16,0,'#161d2b','#48313b','#ffac6255'))}
+ path('M280 302Q465 334 578 304L578 337Q513 357 280 345Z','#30232f');
+ path('M0 67H287Q358 67 392 171L512 753H0Z',grad(40,190,445,136,'#131f2e','#162838','#1c3443','#ba6450'));
+ path('M0 78H280Q354 78 380 171L499 760',null,'#ffbb777d',3);
+ walkman(t);
+ // Enamel coffee mug
+ at(1394,561);
+ oval(-21,77,118,18,'#3b2232b0');
+ path('M46 -21C134 -62 137 70 44 53',null,'#362432',20);
+ path('M45 -26C130 -63 127 67 48 48',null,'#d37b49',13);
+ box(-65,-51,131,122,grad(-65,0,68,0,'#fff1b3','#ffc682','#f2ac63','#944443','#603343'),15);
+ oval(0,61,64,13,'#9f5145');oval(0,-49,68,16,'#392937');oval(0,-51,67,14,'#ffe6ac');oval(0,-50,61,11,'#63353b');oval(0,-47,58,8,'#2d1f2b');
+ for(let k=0;k<5;k++){let h=[11,22,38,22,11][k];box(-35+9*k,-h/2+5,4,h,'#33303b',2)}
+ for(let k=0;k<3;k++)for(let j=0;j<48;j++){
+ let x=-23+k*14+sin(t*1.3-j*.14+k)*(.4*j+2)-j*.22;oval(x,-57-2*j,3+j*.14,4,'rgba(255,242,209,'+(.035*sin(j/48*PI))+')')}
+ end();end();
+ box(0,0,1600,760,grain)
+}
+let isWide=false;return (t,focus)=>{isWide=focus;const scale=canvas.width/1600;c.setTransform(scale,0,0,scale,0,0);sea(t);coast(t);inside(t)}};
+factories.aurora=canvas=>{let c=canvas.getContext('2d',{alpha:false}),T=2*Math.PI,{sin,cos,PI}=Math;
+let seed=4;function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+const mod=(a,n)=>(a%n+n)%n;
+function grad(x,y,X,Y,...cs){let g=c.createLinearGradient(x,y,X,Y);cs.forEach((k,i)=>g.addColorStop(i/(cs.length-1),k));return g}
+function box(x,y,w,h,k,r=0){c.fillStyle=k;if(r){c.beginPath();c.roundRect(x,y,w,h,r);c.fill()}else c.fillRect(x,y,w,h)}
+function path(p,k,b,w=1){let v=new Path2D(p);if(k){c.fillStyle=k;c.fill(v)}if(b){c.strokeStyle=b;c.lineWidth=w;c.stroke(v)}}
+function oval(x,y,w,h,k,a=0){c.beginPath();c.ellipse(x,y,w,h,a,0,T);c.fillStyle=k;c.fill()}
+function line(x,y,u,v,k,w=1){c.beginPath();c.moveTo(x,y);c.lineTo(u,v);c.strokeStyle=k;c.lineWidth=w;c.stroke()}
+function at(x,y,a=0,z=1){c.save();c.translate(x,y);c.rotate(a);c.scale(z,z)}
+function end(){c.restore()}
+function label(s,x,y,size,k){c.font='bold '+size+'px monospace';c.fillStyle=k;c.fillText(s,x,y)}
+const ink='#101b29',black='#0c1420',sunX=1105;
+const noise=document.createElement('canvas');noise.width=noise.height=240;
+let nc=noise.getContext('2d'),n=nc.createImageData(240,240);for(let i=0;i<n.data.length;i+=4){n.data[i]=n.data[i+1]=n.data[i+2]=rand()*255;n.data[i+3]=19}nc.putImageData(n,0,0);
+const grain=c.createPattern(noise,'repeat');
+const cyan='#64faff',pink='#ff649c',snow='#fff1ed',night='#090f25';
+function halo(x,y,r,k,h=r){at(x,y);c.scale(1,h/r);let g=c.createRadialGradient(0,0,0,0,0,r);g.addColorStop(0,k);g.addColorStop(1,k.slice(0,7)+'00');box(-r,-r,2*r,2*r,g);end()}
+function neon(x,y,u,v,k,w=2){line(x,y,u,v,k+'1a',w*6);line(x,y,u,v,k+'44',w*2);line(x,y,u,v,k,w)}
+function ring(x,y,w,h,k,l){c.beginPath();c.ellipse(x,y,w,h,0,0,T);c.strokeStyle=k;c.lineWidth=l;c.stroke()}
+function smooth(x){x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)}
+function paint(w,h,fn){let out=document.createElement('canvas'),save=c;out.width=w;out.height=h;c=out.getContext('2d');fn();c=save;return out}
+const sky=paint(1800,480,()=>{
+ seed=122;
+ box(0,0,1800,470,grad(0,40,0,430,'#081633','#203a74','#775396','#f77694','#ffc58c'));
+ halo(1010,302,315,'#ff6c7790');
+ for(let i=0;i<460;i++){let x=rand()*1750,y=rand()*298,r=rand();oval(x,y,r,r,'#ffeff4a1');if(r>.963)halo(x,y,7,'#abe5ff87')}
+ at(1020,218,-.23);
+ for(let i=0;i<18;i++)ring(0,0,133+i*2,14+i*.29,'#ffd7b457',i%4?1:2);
+ oval(0,0,81,81,grad(12,-81,0,83,'#fffdd7','#ffd796','#ff8994','#d25191'));
+ c.save();c.clip();for(let i=0;i<40;i++){let y=rand()*160-80;box(-85,y,170,rand()*3,'#fff3d426')}end();
+ for(let i=0;i<24;i++){c.beginPath();c.ellipse(0,0,130+i*1.8,14+i*.29,0,0,PI);c.strokeStyle=i%5?'#fffbda52':'#ed78a4';c.lineWidth=1.1;c.stroke()}
+ end();
+ for(let i=0;i<38;i++){let x=rand()*1800,y=165+rand()*180;oval(x,y,rand()*110,.3+rand()*2,'#ffcec652')}
+});
+function tower(x,base,w,h,far,index){
+ at(x,base-h);let k=[cyan,pink,'#ae93ff','#ffb47d'][index%4],edge=w*.74;
+ let side=grad(0,0,0,h,far?'#3a3260':'#101938',far?'#61457c':'#212e5e',far?'#8a5282':'#383159');
+ let ht=rand()*20;
+ box(0,0,w,h,side);box(edge,0,w-edge,h,'#070c2b88');box(0,0,edge,3,k+'ad');box(0,0,2,h,'#ff9d9982');
+ box(w*.14,-ht,w*.48,ht,side);
+ if(index%3){line(w*.35,-ht,w*.35,-ht-28,'#27284a',2);oval(w*.35,-ht-28,1.6,1.6,pink);halo(w*.35,-ht-28,8,'#ff548e9f')}
+ for(let y=9;y<h-4;y+=far?6:9){
+ if(rand()<.14){box(0,y,w,2,'#060e273d');continue}
+ let col=rand()<.68?k:'#ffdbb0';
+ for(let i=5;i<w-3;i+=far?5:8){if(rand()>.54)box(i,y,far?2:4,far?1.7:3,col+['50','8b','de'][Math.floor(rand()*3)])}
+ }
+ if(index%3===0){neon(edge,1,edge,h*.91,k,1.6);neon(2,3,edge,3,k,1.5)}
+ if(!far&&h>180){
+ if(index%4===1){
+ let y=h*.21;box(5,y,edge-8,102,'#160f30');box(9,y+4,edge-16,94,grad(0,y,0,y+95,'#6835a0','#fe5788','#202751'));
+ oval(edge/2,y+41,edge*.32,edge*.32,'#ffcb8f');
+ for(let i=0;i<8;i++)box(9,y+42+i*5,edge-16,i*.52,'#dd4681');
+ label('FM',edge*.27,y+91,17,snow);halo(edge/2,y+57,85,'#ff398e47');
+ }else if(index%4===2){box(8,16,26,138,'#080c27');neon(8,16,8,154,k);for(let i=0;i<5;i++)label('RADIO'[i],15,40+i*25,18,k)}
+ else{for(let j=0;j<3;j++)neon(8+j*6,14,8+j*6,h*.67-j*15,k,2.4)}
+ }
+ end()
+}
+const distant=paint(3300,450,()=>{seed=830;for(let i=0,x=0;x<3300;i++){let w=17+rand()*49,h=42+rand()*112+72*cos(x*.005);tower(x,450,w,Math.max(22,h),true,i);x+=w*.96}});
+const city=paint(4100,460,()=>{
+ seed=305;for(let i=0,x=0;x<4100;i++){
+ let w=47+rand()*77,h=76+rand()*208+60*sin(x*.013);
+ if(x<390)h*=.46+x*.001;
+ tower(x,450,w,h,false,i);x+=w*.95}
+ for(let x of [585,1630,2870]){
+ at(x,77);path('M-36 358L-9 135L-5 6H5L9 135L36 358Z','#1d244e');neon(0,10,0,250,pink,3);
+ for(let y of [65,82,97]){oval(0,y,47,11,'#242150');ring(0,y,47,11,cyan,2);halo(0,y,67,'#498dff6a',16)}
+ halo(0,8,14,'#ff608cce');oval(0,8,3,3,snow);end()}
+ box(0,431,4100,23,'#14152e');neon(0,433,4100,433,pink,2);
+});
+function flying(x,y,z,dir){
+ at(x,y,0,z);c.scale(dir,1);
+ path('M-26 0L-17 -3L-8 -10H8L19 -4L29 0L24 4H-22Z','#141937','#8286c4',.8);
+ path('M-12 -4L-6 -9H7L15 -4Z','#ffb0ac');neon(20,0,28,0,cyan,2);
+ neon(-24,0,-18,0,pink,2);halo(-24,0,26,'#ff286680',7);halo(29,0,24,'#58eaff98',6);
+ box(-69,0,45,1,grad(-69,0,-22,0,'#ff4b9400',pink));end()
+}
+function vista(t,d){
+ c.drawImage(sky,-d*.016,0);
+ c.drawImage(distant,510-d*.12,0);
+ let offset=1235-d*.30;
+ c.drawImage(city,offset,0);
+ seed=20;box(0,450,1600,145,grad(0,451,0,551,'#714784','#234470','#0e2040'));
+ for(let i=0;i<103;i++){
+ let x=mod(1450+rand()*2200-d*.30,2200),k=[pink,cyan,'#ffac70','#b98aff'][i%4];
+ if(x<offset)continue;
+ for(let j=0;j<13;j++){let y=453+j*7;
+ box(x+sin(t*2+i+j)*6,y,10+15*sin(t*2+j+i),2,k+(j<5?'85':'45'))}}
+ for(let i=0;i<10;i++){
+ let dir=i%3===1?-1:1;
+ flying(mod(380+i*287+dir*t*(50+i*8)-d*.12,1960)-160,150+mod(i*77,216)+sin(t+i)*6,.32+i*.063,dir)}
+ for(let x=mod(-d*.54,165)-165;x<1600;x+=165){box(x,422,13,120,'#181c39');line(x,450,x+42,420,'#171935',7)}
+ box(0,408,1600,17,'#171531');neon(0,414,1600,414,'#fb7db7',2);
+ let ex=mod(t*365-d*.54+412,2680)-840;
+ for(let i=0;i<7;i++){
+ at(ex+i*107,386);
+ box(0,0,105,23,grad(0,0,0,23,'#b3d9ff','#534684','#161d3d'),5);
+ for(let j=0;j<9;j++)box(5+11*j,5,8,8,j%4?'#ffcbac':'#bc7591',1);
+ box(0,16,105,2,cyan);end()}
+ halo(ex+749,397,34,'#9ffbffbc',10);
+ for(let x=mod(-d+125,960);x<1680;x+=960){
+ box(x,0,19,570,night);box(x+14,90,3,366,'#50437d');neon(x+3,312,x+3,392,pink,2);line(x,235,x+140,0,night,10)}
+ for(let x=mod(-d*1.3,170);x<1600;x+=170)box(x,500,7,95,night);
+ box(0,503,1600,11,night);neon(0,504,1600,504,'#a893ff',1);
+}
+function station(t,d){
+ let sx=5700-d;if(sx>1600||sx< -1950)return;
+ at(sx,0);box(0,491,1900,100,grad(0,490,0,578,'#565084','#161732'));box(0,0,1900,131,grad(0,60,0,131,'#0c112c','#331941'));
+ for(let x=18;x<1900;x+=375){
+ box(x,113,32,381,night);box(x+2,133,5,357,'#574278');neon(x+22,205,x+22,400,cyan,3);
+ line(x+17,210,x+95,124,night,16);line(x+17,210,x-65,124,night,16);
+ neon(x+39,116,x+348,116,'#f8d0ff',6);halo(x+198,116,200,'#e18dff61',36);
+ box(x+68,453,190,9,'#211b39');box(x+79,462,6,30,night);box(x+239,462,6,30,night);
+ }
+ neon(0,514,1900,514,pink,3);neon(0,536,1900,536,cyan,2);
+ at(816,176);
+ box(18,-50,5,51,night);box(302,-50,5,51,night);box(-3,-3,331,94,cyan,7);box(0,0,325,88,'#0b1127',6);
+ label('PORT AURORA',21,43,34,snow);label('BAY LINE   /   CENTRAL',22,70,14,cyan);
+ box(265,14,43,58,pink,3);label('P',277,54,31,night);halo(161,0,161,'#56e3ff38',21);end();
+ end()
+}
+function terminal(t){
+ at(1054,519,-.047);
+ oval(5,126,235,23,'#090c20cc');
+ // Machined pocket terminal on a folding keyboard
+ path('M-187 87L184 87L229 122L226 132L-176 132L-199 121Z','#060a18','#586084',2);
+ path('M-185 84H184L228 122H-199Z',grad(0,87,0,122,'#22213c','#61618e'));
+ for(let i=0;i<4;i++)for(let j=0;j<19;j++){
+ let x=-170+j*19+i*2,y=93+i*7;
+ box(x,y,16,5,'#0b1328',1);box(x+4,y+1,5,1,j<6?'#74e8ff':'#fd8bce')}
+ neon(-180,124,221,124,'#8485bf',1);
+ box(-192,-119,389,219,grad(-193,-108,200,94,'#92e9fe','#343051','#e598bd'),16);
+ box(-190,-117,385,215,'#0b1020',15);
+ box(-178,-105,337,191,'#030e1a',7);
+ label('♫ MusicTUI',-165,-80,17,cyan);label('Now   Library   Radio',-42,-81,13,snow);
+ box(-165,-69,311,1,'#464e6b');
+ // Album sleeve
+ at(-164,-56);
+ box(0,0,111,111,grad(0,0,0,111,'#20204c','#e6568c','#ffb473'));
+ oval(55,45,26,26,'#ffe3a0');
+ for(let y=45;y<70;y+=5)box(0,y,111,2,'#e4618a');
+ path('M0 53L22 65L36 56L64 79L96 48L111 58V111H0Z','#4f285f');
+ path('M0 62L46 83L68 76L87 83L111 70V111H0Z','#111634');
+ label('NIGHT LINE',12,101,14,'#ffcebf');end();
+ label('Harbour Lights',-38,-36,19,snow);label('Night Line',-38,-14,14,'#acb2d8');
+ for(let i=0;i<34;i++){
+ let h=2+16*(.52+.27*sin(9*t+i*.59)+.21*sin(i*3+t*7));
+ box(-37+i*5,15-h*.5,3,h,i<20?cyan:pink)}
+ box(-37,36,169,2,'#4b466a');let pos=mod(70+t,244);box(-37,36,169*pos/244,2,cyan);
+ oval(-37+169*pos/244,37,3,3,snow);label('▶ '+Math.floor(pos/60)+':'+String(Math.floor(pos%60)).padStart(2,'0'),-37,58,12,cyan);label('4:04',102,58,12,snow);
+ for(let j=0;j<2;j++){oval(177,-73+j*41,12,12,'#3c4359');oval(177,-73+j*41,9,9,night);line(177,-73+j*41,180,-80+j*41,cyan,2)}
+ for(let j=0;j<10;j++)box(170,11+j*5,13,2,'#33314c',1);
+ oval(176,77,3,3,cyan);halo(176,77,12,'#66ffff85');
+ path('M-178 -104H-33L-121 85H-178Z','#7fb7dd0c');
+ path('M194 78C235 73 222 151 312 147S433 147 462 232',null,'#070d19',7);
+ path('M194 76C235 71 222 149 312 145S433 145 462 230',null,'#64739a',1);
+ end()
+}
+function journey(t){
+ let u=mod(t+1.32,32);
+ let d=u<12?380*u:u<18?5700-190/3*(18-u)**2:u<22?5700:u<26?5700+47.5*(u-22)**2:6460+380*(u-26);
+ vista(t,d);station(t,d);
+ // Pass beneath the city before emerging at the next bay
+ let x=(8740-d)*3;if(u<2)x=-3*d;
+ if(x<1600&&x>-1600){
+ at(x,0);box(0,0,1600,600,'#0a1328');
+ for(let j=0;j<8;j++){box(j*210,0,24,590,'#151c35');neon(j*210+54,180,j*210+147,180,cyan,4);neon(j*210+54,437,j*210+147,437,pink,4)}end()}
+ inside(t,d)
+}
+function inside(t,d){
+ let jitter=(.8*sin(t*6)+.45*sin(t*11))*smooth(Math.abs(d-5700)/400);
+ at(0,jitter);
+ // Rounded observation window
+ let frame=new Path2D();frame.rect(-20,-20,1640,820);frame.roundRect(252,63,1285,516,71);
+ c.fillStyle=grad(500,0,1570,0,'#101b29','#2a2632','#22212b','#344363');c.fill(frame,'evenodd');
+ for(let [w,col] of [[31,'#593d73'],[26,'#161826'],[14,'#534365'],[7,'#131928']]){
+ c.beginPath();c.roundRect(250,58,1290,526,77);c.strokeStyle=col;c.lineWidth=w;c.stroke()}
+ path('M724 75L833 75L580 567H471Z M851 75H897L644 567H598Z M1378 75H1391L1138 567H1125Z','#fff5c413');
+ box(0,589,1600,210,grad(900,590,940,720,'#48395e','#25213f','#0d1628'));
+ box(0,584,1600,7,'#80e9ff');
+ for(let k=0;k<12;k++)line(720,593+k*10,1600,594+k*10,'#431b2b37',1);
+ path('M723 590L1318 590L1460 718L454 730Z','#df85fd10');
+
+ path('M0 -10H589L627 63L598 513L702 612L598 760H0Z',grad(0,0,610,0,'#0f1c35','#181e32','#302743'));
+ path('M581 -10L627 63L598 513L702 612',null,'#775d8d',5);
+ neon(617,122,601,402,cyan,1);
+ halo(1134,585,334,'#ee509357',75);
+ halo(884,607,159,'#59d4ee50',60);
+ if(isWide){
+ at(88,206);box(0,0,424,194,'#394462',17);box(2,2,420,190,'#090f23',16);
+ label('BAY LINE',28,45,21,cyan);label('07',355,45,22,pink);
+ path('M32 119H140L180 87H384',null,'#445377',5);
+ let p=Math.min(1,d/5700);
+ c.save();c.beginPath();c.rect(0,0,33+351*p,170);c.clip();
+ path('M32 119H140L180 87H384',null,cyan,4);end();
+ for(let i=0;i<7;i++){let x=[32,86,140,180,248,316,384][i],y=i<3?119:87;
+ oval(x,y,6,6,x<34+351*p?cyan:'#667592');oval(x,y,3,3,night)}
+ let xx=32+352*p,yy=119-32*Math.min(1,Math.max(0,(xx-140)/40));
+ halo(xx,yy,19+5*sin(4*t),'#ff5d94d0');oval(xx,yy,6,6,pink);
+ label(d<5620?'NEXT   PORT AURORA':d<5770?'NOW    PORT AURORA':'NEXT   EAST QUAY',28,165,18,snow);end();
+ }
+ terminal(t);
+ // Enamel coffee mug
+ at(1390,561);
+ oval(-21,77,118,18,'#3b2232b0');
+ path('M46 -21C134 -62 137 70 44 53',null,'#362432',20);
+ path('M45 -26C130 -63 127 67 48 48',null,'#9c6e9c',13);
+ box(-65,-51,131,122,grad(-65,0,68,0,'#98edff','#6279a4','#5b4274','#493965','#ae759d'),15);
+ oval(0,61,64,13,'#573453');oval(0,-49,68,16,'#392937');oval(0,-51,67,14,'#d4e8ff');oval(0,-50,61,11,'#63353b');oval(0,-47,58,8,'#2d1f2b');
+ for(let k=0;k<5;k++){let h=[11,22,38,22,11][k];box(-35+9*k,-h/2+5,4,h,'#96fffe',2)}
+ for(let k=0;k<3;k++)for(let j=0;j<48;j++){
+ let x=-23+k*14+sin(t*1.3-j*.14+k)*(.4*j+2)-j*.22;oval(x,-57-2*j,3+j*.14,4,'rgba(255,242,209,'+(.035*sin(j/48*PI))+')')}
+ end();end();
+ box(0,0,1600,760,grain)
+}
+let isWide=false;return (t,focus)=>{isWide=focus;const scale=canvas.width/1600;c.setTransform(scale,0,0,scale,0,0);journey(t)}};
+const select=$('#mode'), motion=$('#motion'), next=$('#next'), dark=matchMedia('(prefers-color-scheme:dark)'),reduce=matchMedia('(prefers-reduced-motion:reduce)');
+const names={coast:'Coastal Express',aurora:'Port Aurora',night:'Night City',rain:'Rain'};
+const ids=Object.keys(names),layers={},clocks={coast:0,aurora:0},renderers={};
+let active,visible=true,playing=!reduce.matches,wide=false,frame,last=0,elapsed=0,bag=[],revision=0;
+function read(k){try{return localStorage.getItem('mtui-'+k)}catch{return null}}
+function save(k,v){try{localStorage.setItem('mtui-'+k,v)}catch{}}
+const stored=read('mode');
+if([...select.options].some(o=>o.value===stored))select.value=stored;
+function byHour(h){return h<6?'rain':h<16?'coast':h<20?'aurora':'night'}
+function pick(){
+ if(!bag.length)bag=ids.slice();
+ let last=active||read('last'),pool=bag.filter(id=>id!==last);
+ if(!pool.length){bag=ids.slice();pool=bag.filter(id=>id!==last)}
+ const result=pool[Math.floor(Math.random()*pool.length)];
+ bag.splice(bag.indexOf(result),1);save('last',result);return result;
+}
+function info(){
+ const labels={clock:'Local time',system:'System',shuffle:'Shuffle'};
+ for(let option of select.options)if(labels[option.value])option.textContent=labels[option.value]+(option.selected?' · '+names[active]:'');
+ next.hidden=select.value!=='shuffle';
+ motion.setAttribute('aria-pressed',String(playing));
+ motion.title=playing?'Pause scene':'Play scene';
+ motion.setAttribute('aria-label',motion.title);
+}
+function run(ms){
+ if(!playing||!visible||document.hidden)return;
+ if(!last||ms-last>=31){
+ const dt=last?Math.min(ms-last,250)/1000:0;last=ms;
+ if(select.value==='shuffle'&&(elapsed+=dt)>=60){switchTo(pick());return}
+ if(renderers[active]){clocks[active]+=Math.min(dt,.09);renderers[active](clocks[active],wide)}
+ }
+ frame=requestAnimationFrame(run)
+}
+function sync(){
+ cancelAnimationFrame(frame);last=0;
+ const on=playing&&visible&&!document.hidden,layer=layers[active];
+ for(const el of Object.values(layers))if(el.tagName==='VIDEO'&&(!on||layer!==el))el.pause();
+ if(on){
+ if(layer.tagName==='VIDEO')layer.play().catch(e=>{if(layer===layers[active]&&e.name!=='AbortError'){playing=false;sync()}});
+ if(renderers[active]||select.value==='shuffle')frame=requestAnimationFrame(run)
+ }
+ info()
+}
+function switchTo(id){
+ const stamp=++revision;elapsed=0;
+ let el=layers[id];
+ if(!el){
+ if(factories[id]){
+ el=document.createElement('canvas');el.width=1920;el.height=912;
+ renderers[id]=factories[id](el);
+ }else{
+ el=document.createElement('video');el.loop=true;el.muted=true;el.playsInline=true;el.preload='auto';el.onerror=()=>{if(active===id)switchTo('aurora')};el.src=clips[id];
+ }
+ el.className='view';el.setAttribute('aria-hidden','true');$('.hero').prepend(el);layers[id]=el;
+ }
+ active=id;
+ function reveal(){
+ if(stamp!==revision)return;
+ for(let [key,item] of Object.entries(layers))item.classList.toggle('current',key===id);
+ document.body.dataset.scene=id;
+ }
+ if(renderers[id])renderers[id](clocks[id],wide);
+ if(el.tagName==='VIDEO'&&el.readyState<2)el.addEventListener('loadeddata',reveal,{once:true});else reveal();
+ sync()
+}
+function apply(force=false){
+ let mode=select.value,id=mode==='clock'?byHour(new Date().getHours()):mode==='system'?(dark.matches?'aurora':'coast'):mode==='shuffle'?(force?pick():active):mode;
+ if(active!==id)switchTo(id);else info()
+}
+select.onchange=()=>{save('mode',select.value);elapsed=0;apply(true);sync()};
+next.onclick=()=>switchTo(pick());
+motion.onclick=()=>{playing=!playing;sync()};
+reduce.onchange=()=>{playing=!reduce.matches;sync()};
+dark.onchange=()=>{if(select.value==='system')apply()};
+setInterval(()=>{if(select.value==='clock'&&!document.hidden)apply()},15000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)apply();sync()});
+new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;sync()}).observe($('.hero'));
+$('#cinema').onclick=()=>{wide=document.body.classList.toggle('cinema');$('#cinema').textContent=wide?'Back':'Full scene';scrollTo(0,0);if(renderers[active])renderers[active](clocks[active],wide)};
+document.addEventListener('keydown',e=>{if(e.target!==select&&!$('#large').open&&!$('#viewer').open&&!e.metaKey&&!e.ctrlKey&&(e.key==='f'||e.key==='Escape'&&wide))$('#cinema').click()});
+apply(true);
+const btn=$('#copy'),cmd=$('#install-code');
+let timer;
+btn.onclick=async()=>{
+try{await navigator.clipboard.writeText(cmd.textContent);btn.textContent='Copied'}
+catch{let r=document.createRange();r.selectNodeContents(cmd);getSelection().removeAllRanges();getSelection().addRange(r);btn.textContent='Selected'}
+btn.setAttribute('aria-label',btn.textContent);clearTimeout(timer);timer=setTimeout(()=>{btn.textContent='Copy';btn.setAttribute('aria-label','Copy Homebrew command')},3000)};
+</script><dialog id="viewer" aria-label="Screen preview"><div class="row"><span></span><button>Close ×</button></div><div tabindex="0"><img alt=""></div></dialog>
+<script>
+const viewer=document.getElementById('viewer');
+document.querySelectorAll('[data-photo]').forEach(b=>b.onclick=()=>{let photo=b.querySelector('img'),big=viewer.querySelector('img');big.src=photo.src;big.alt=photo.alt;viewer.querySelector('span').textContent=photo.alt;viewer.showModal();big.parentElement.scrollTo(0,0)});
+viewer.querySelector('button').onclick=()=>viewer.close();
+viewer.onclick=e=>{if(e.target===viewer)viewer.close()};
+</script>
 </html>
