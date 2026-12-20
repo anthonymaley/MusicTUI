@@ -887,7 +887,10 @@ final class DiscoverScene: Scene {
         }
         // What the boundary decided, for the work after it: a prompt to show,
         // or an add-and-verify (and its reservation) to run.
-        var promptToShow: (request: LibraryAddConsentRequest, routeOn: Bool)?
+        // The prompt's fence is minted HERE, inside the branch that raises it
+        // (review B3): a switch or any newer play between the prompt and the
+        // [A] replay's write supersedes the yes.
+        var promptToShow: (request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence)?
         var phaseB: DiscoverLibraryPhaseB?
         // The [A] path re-runs this same play with the minted consent.
         let replay: (LibraryAddConsent) throws -> Void = { [weak self] consent in
@@ -899,7 +902,12 @@ final class DiscoverScene: Scene {
         do {
             // `searchOrigin`: a search play refuses on the MusicTUI output
             // inside the coordinator, before any body below runs.
-            try routing.perform(action, expecting: expecting, origin: origin, searchOrigin: searchOrigin,
+            // A replay of a prompted play is refused before admission when
+            // another play was admitted since the prompt: admitting it would
+            // itself supersede that newer play's reservation.
+            try routing.perform(action, expecting: expecting,
+                                expectingPlaySerial: given?.fence?.replayAfterPlaySerial,
+                                origin: origin, searchOrigin: searchOrigin,
                 musicApp: { path in
                     switch path {
                     case .shipped:
@@ -907,6 +915,16 @@ final class DiscoverScene: Scene {
                         // build a temporary playlist from catalogue ids, which
                         // adds its songs to the library and keeps them (N3,
                         // CH28). Refuses before anything else, albums too.
+                        //
+                        // DELIBERATE BOUNDARY (review I6, 2026-12-20): songs he
+                        // already owns refuse here too; they are NOT routed
+                        // through membership and the planner. On web data the
+                        // only membership read is the web API's `relate=library`,
+                        // which proves ownership with a LIBRARY id, not the
+                        // persistent ID every Option B play goes by, and nothing
+                        // on this path can resolve one to the other without a
+                        // title match (never proof). Companion's data is the
+                        // supported route. Pinned by DiscoverWebDataRefusalTests.
                         throw ActionError(message: Self.webDataPlayRefused(musicAppTitle))
                     case .add, .addContainer:
                         // Option B (B4): a Discover song, album, playlist or
@@ -944,10 +962,10 @@ final class DiscoverScene: Scene {
                         case .unavailable(let why):
                             throw ActionError(message: why)
                         case .cantCheck(let request):
-                            promptToShow = (request, routeOn)
+                            promptToShow = (request, routeOn, LibraryAddFence.routingForReplay(routing))
                         case .needsConsent(let plan, let request):
                             guard let consent = given ?? askConsent?(request) else {
-                                promptToShow = (request, routeOn)
+                                promptToShow = (request, routeOn, LibraryAddFence.routingForReplay(routing))
                                 return
                             }
                             // Exactly the songs he agreed to, under the fence he
@@ -1005,7 +1023,8 @@ final class DiscoverScene: Scene {
         }
         // Outside the boundary from here on.
         if let promptToShow {
-            askForConsent(promptToShow.request, routeOn: promptToShow.routeOn, replay: replay)
+            askForConsent(promptToShow.request, routeOn: promptToShow.routeOn, fence: promptToShow.fence,
+                          replay: replay)
             return
         }
         if let phaseB { try runPhaseB(phaseB) }
@@ -1015,7 +1034,7 @@ final class DiscoverScene: Scene {
 
     /// The consent prompt, on the shell. [A] re-runs the play with the
     /// consent the prompt minted; [Esc] adds nothing and plays nothing.
-    private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool,
+    private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence,
                                replay: @escaping (LibraryAddConsent) throws -> Void) {
         guard let center = promptCenter else {
             // No prompt to ask with (a test that set no seam): refuse, as
@@ -1024,11 +1043,10 @@ final class DiscoverScene: Scene {
             return
         }
         let name = promptOutputName?(routeOn) ?? livePromptOutputName(routeOn: routeOn)
-        let routing = self.routing
         let status = self.status
         let actions = self.actions
         center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn),
-                       fence: { LibraryAddFence.routing(routing) },
+                       fence: { fence },
                        onChoice: { choice in
                            switch choice {
                            case .cancel:

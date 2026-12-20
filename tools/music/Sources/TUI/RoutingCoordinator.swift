@@ -662,6 +662,15 @@ final class RoutingCoordinator {
                 // player). The route is the Mac row's saved choice AND the
                 // selection is SpanDAC data on the MusicTUI output; anything
                 // else still refuses.
+                //
+                // DELIBERATE BOUNDARY (review I6, 2026-12-20): on AirPlay and
+                // plain-Mac MusicTUI outputs a search play is NOT routed
+                // through membership and the planner, owned songs included:
+                // Anthony's ruling of 2026-11-03 17:40 keeps search plays on
+                // the Companion output. The Mac DAC route's `.add` path goes
+                // through membership, the planner and the consent prompt.
+                // Lifting this is his call (the Option B plan's §1.1 names
+                // Search on AirPlay; the ruling has not been revisited).
                 if searchOrigin, action.playsChosenMusic, !isMacRouteSelection(now) {
                     throw ActionError(message: searchPlaysOnSpanDACOnly)
                 }
@@ -741,6 +750,14 @@ final class RoutingCoordinator {
     var playSerial: Int {
         state.lock(); defer { state.unlock() }
         return _playSerial
+    }
+
+    /// Both epochs and the play serial, read together: what a library-add
+    /// consent's fence binds to (`LibraryAddFence.routing`, review B3), so a
+    /// newer play on the SAME output supersedes a yes as a switch does.
+    var consentStamp: (epoch: Int, dataEpoch: Int, playSerial: Int) {
+        state.lock(); defer { state.unlock() }
+        return (_epoch, _dataEpoch, _playSerial)
     }
 
     // MARK: - The rows the current SpanDAC play sent

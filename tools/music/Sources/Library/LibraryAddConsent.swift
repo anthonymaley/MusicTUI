@@ -116,6 +116,9 @@ struct LibraryWrite: Equatable, CustomStringConvertible {
     /// `ownedTrackIdentity(title:artist:)`.
     let ids: [String]
     let destination: LibraryWriteDestination
+    /// When the writer knows it (the web API's storefront; nil from
+    /// Companion, which does not report one). Checked against the consent's
+    /// only when both name one.
     var storefront: String? = nil
     var account: String? = nil
 
@@ -212,23 +215,51 @@ struct LibraryAddFence {
     let minted: [Int]
     /// The fence now; nil when it cannot be read, which supersedes too.
     let read: () -> [Int]?
+    /// For a fence minted for a REPLAY (`routingForReplay`): the play serial
+    /// the replay must be admitted after, so it can pass it to the
+    /// coordinator's `expectingPlaySerial` and be refused before admission
+    /// (an admitted stale replay would itself supersede a newer play's
+    /// reservation). Nil for any other fence.
+    var replayAfterPlaySerial: Int? = nil
 
-    init(label: String, minted: [Int], read: @escaping () -> [Int]?) {
+    init(label: String, minted: [Int], read: @escaping () -> [Int]?, replayAfterPlaySerial: Int? = nil) {
         self.label = label
         self.minted = minted
         self.read = read
+        self.replayAfterPlaySerial = replayAfterPlaySerial
     }
 
-    /// The routing coordinator's two epochs: an output switch or a data-source
-    /// flip after the person agreed supersedes the consent.
+    /// The routing coordinator's two epochs AND its play serial, as they stand
+    /// now: an output switch, a data-source flip or any newer chosen-music
+    /// play (even on the same output) after this supersedes the consent. Use
+    /// it for a consent the play running NOW consumes (inside its branch).
     static func routing(_ coordinator: RoutingCoordinator) -> LibraryAddFence {
-        let stamp = coordinator.stamp
-        return LibraryAddFence(label: "routing", minted: [stamp.epoch, stamp.dataEpoch],
-                               read: { [weak coordinator] in
-                                   guard let coordinator else { return nil }
-                                   let now = coordinator.stamp
-                                   return [now.epoch, now.dataEpoch]
-                               })
+        let now = coordinator.consentStamp
+        return routing(coordinator, minted: [now.epoch, now.dataEpoch, now.playSerial])
+    }
+
+    /// The fence for a consent a LATER play consumes: the prompt's [A]
+    /// re-runs the play that raised the prompt, and that replay's own
+    /// admission moves the play serial by exactly one. So the fence binds to
+    /// the serial the prompt was raised under PLUS ONE. Mint it inside the
+    /// branch that raises the prompt. Any other chosen-music play admitted
+    /// between the prompt and the replay, or while the replay's add and wait
+    /// run, makes the serial differ and supersedes the yes; so does a switch.
+    /// Until the replay is admitted `isCurrent` is false by design.
+    static func routingForReplay(_ coordinator: RoutingCoordinator) -> LibraryAddFence {
+        let now = coordinator.consentStamp
+        var fence = routing(coordinator, minted: [now.epoch, now.dataEpoch, now.playSerial + 1])
+        fence.replayAfterPlaySerial = now.playSerial
+        return fence
+    }
+
+    private static func routing(_ coordinator: RoutingCoordinator, minted: [Int]) -> LibraryAddFence {
+        LibraryAddFence(label: "routing", minted: minted,
+                        read: { [weak coordinator] in
+                            guard let coordinator else { return nil }
+                            let now = coordinator.consentStamp
+                            return [now.epoch, now.dataEpoch, now.playSerial]
+                        })
     }
 
     var isCurrent: Bool { read() == minted }
@@ -279,8 +310,6 @@ enum LibraryAddConsentError: Error, Equatable, LocalizedError {
     case wrongDestination(consented: String, attempted: String)
     case wrongStorefront(consented: String, attempted: String)
     case wrongAccount
-    /// A re-send named a write the consent was not spent on.
-    case notAResend
 
     var errorDescription: String? {
         switch self {
@@ -291,7 +320,7 @@ enum LibraryAddConsentError: Error, Equatable, LocalizedError {
         case .superseded:
             return "Nothing was added to your library: something changed after you said yes. Try again."
         case .wrongOperation, .undeclaredSideEffects, .wrongIDs, .wrongDestination, .wrongStorefront,
-             .wrongAccount, .notAResend:
+             .wrongAccount:
             return "Nothing was added to your library: the add didn't match what you agreed to."
         case .tooMany(let max, let attempted):
             return "Nothing was added to your library: \(attempted) songs is more than the \(max) you agreed to."
@@ -316,13 +345,24 @@ func libraryConsentRequiredLine(_ request: LibraryAddConsentRequest) -> String {
 
 /// Consent to ONE library mutation. A reference type: being spent is state
 /// every holder of it shares, so a copy cannot be spent twice.
+///
+/// Two ways to spend it, never both:
+///   - `consume(for:)`: the whole agreed write, once.
+///   - `consumeBatch(for:)` (`.addSongs` only): the agreed songs split across
+///     several writes, as Companion's 100-id limit needs. Each agreed song may
+///     be sent in at most ONE batch (a song is never re-added under it), a
+///     song not agreed to never, the fence is checked at every batch, and the
+///     distinct songs across all batches never exceed `maxAddCount`.
 final class LibraryAddConsent: Equatable, CustomStringConvertible {
     let origin: LibraryAddConsentOrigin
     let operation: LibraryWriteOperation
     let sideEffects: LibraryWriteSideEffects
     /// Ordered, duplicates kept.
     let ids: [String]
-    /// The most distinct ids one write may carry.
+    /// The most distinct ids the write (or all batches together) may carry.
+    /// For a play's `.addSongs` request it is the request's `addCount`, the
+    /// songs CONFIRMED absent: never the id count, so a request whose songs
+    /// could not be checked (`addCount == 0`) adds nothing at all.
     let maxAddCount: Int
     let destination: LibraryWriteDestination
     let storefront: String?
@@ -330,8 +370,16 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
     let fence: LibraryAddFence?
     let nonce: UUID
 
+    private enum Use {
+        case unspent
+        /// Spent whole on this write.
+        case spent(LibraryWrite)
+        /// Spent in batches; the distinct ids sent so far, in order.
+        case batches(sent: [String])
+    }
+
     private let lock = NSLock()
-    private var spentOn: LibraryWrite?
+    private var use: Use = .unspent
 
     private init(origin: LibraryAddConsentOrigin, operation: LibraryWriteOperation,
                  sideEffects: LibraryWriteSideEffects, ids: [String], maxAddCount: Int,
@@ -362,8 +410,9 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
     }
 
     /// The TUI prompt's [A], for exactly the request the play path refused
-    /// with. `fence` is the routing fence at the moment the person pressed A
-    /// (`LibraryAddFence.routing(_:)`): a switch after it supersedes the yes.
+    /// with. `fence` is the routing fence the replay must still hold when it
+    /// writes (`LibraryAddFence.routingForReplay(_:)`, minted where the prompt
+    /// was raised): a switch or a newer play after it supersedes the yes.
     static func fromConsentPrompt(_ request: LibraryAddConsentRequest,
                                   fence: LibraryAddFence?) -> LibraryAddConsent {
         LibraryAddConsent(request, origin: .consentPrompt, fence: fence)
@@ -378,43 +427,128 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
 
     private convenience init(_ request: LibraryAddConsentRequest, origin: LibraryAddConsentOrigin,
                              fence: LibraryAddFence?) {
+        // A play's add is bounded by what membership CONFIRMED absent
+        // (`addCount`), never by how many ids the request carries (B2).
+        // Playlist-shaped writes are bound to their exact ids instead.
+        let max = request.operation == .addSongs
+            ? min(Swift.max(request.addCount, 0), distinctCount(request.ids))
+            : distinctCount(request.ids)
         self.init(origin: origin, operation: request.operation, sideEffects: request.sideEffects,
-                  ids: request.ids, maxAddCount: distinctCount(request.ids), destination: request.destination,
+                  ids: request.ids, maxAddCount: max, destination: request.destination,
                   storefront: request.storefront, account: request.account, fence: fence)
     }
 
     // MARK: Checking
 
-    var isSpent: Bool { lock.lock(); defer { lock.unlock() }; return spentOn != nil }
+    /// Whether it has been used at all (whole, or any batch).
+    var isSpent: Bool {
+        lock.lock(); defer { lock.unlock() }
+        if case .unspent = use { return false }
+        return true
+    }
 
     /// The boundary's check: throws, and leaves the consent unspent, when
     /// `write` is not exactly what was agreed; otherwise spends it. Call it
     /// immediately before the write, and write only when it returns.
     func consume(for write: LibraryWrite) throws {
         lock.lock(); defer { lock.unlock() }
-        guard spentOn == nil else { throw LibraryAddConsentError.alreadyUsed }
+        guard case .unspent = use else { throw LibraryAddConsentError.alreadyUsed }
         try validate(write)
-        spentOn = write
+        use = .spent(write)
     }
 
     /// Whether `consume(for: write)` would succeed now, without spending it.
     func permits(_ write: LibraryWrite) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard spentOn == nil else { return false }
+        guard case .unspent = use else { return false }
         return (try? validate(write)) != nil
     }
 
-    /// An identical re-send of the write this consent was already spent on (a
-    /// Companion ensure re-sent by the same exact name to read the playlist's
-    /// identity, which finds rather than creates). Anything else throws.
-    func authorizeResend(of write: LibraryWrite) throws {
+    /// The batch boundary's check (`.addSongs` only): throws, spending
+    /// nothing, unless `write` is one more batch of songs agreed to and not
+    /// sent in an earlier batch, under a fence that still holds, with the
+    /// distinct songs of all batches within `maxAddCount`. Otherwise records
+    /// the batch as sent. Call it immediately before each batch's write.
+    func consumeBatch(for write: LibraryWrite) throws {
         lock.lock(); defer { lock.unlock() }
-        guard let spent = spentOn, spent == write else { throw LibraryAddConsentError.notAResend }
+        let sent: [String]
+        switch use {
+        case .spent: throw LibraryAddConsentError.alreadyUsed
+        case .unspent: sent = []
+        case .batches(let earlier): sent = earlier
+        }
+        try validateBatch(write, sent: sent)
+        use = .batches(sent: sent + write.ids)
+    }
+
+    /// Whether `consumeBatch(for: write)` would succeed now, without spending.
+    func permitsBatch(_ write: LibraryWrite) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let sent: [String]
+        switch use {
+        case .spent: return false
+        case .unspent: sent = []
+        case .batches(let earlier): sent = earlier
+        }
+        return (try? validateBatch(write, sent: sent)) != nil
+    }
+
+    /// The agreed songs no batch has sent yet, in agreed order, each once
+    /// (empty once the consent was spent whole).
+    var unsentBatchIDs: [String] {
+        lock.lock(); defer { lock.unlock() }
+        switch use {
+        case .spent: return []
+        case .unspent: return orderedDistinct(ids)
+        case .batches(let sent):
+            let done = Set(sent)
+            return orderedDistinct(ids).filter { !done.contains($0) }
+        }
+    }
+
+    /// Throws `.superseded` when the fence has moved (or cannot be read);
+    /// spends nothing. For a caller between batches or before a final play.
+    func checkFence() throws {
         if let fence, !fence.isCurrent { throw LibraryAddConsentError.superseded(fence: fence.label) }
     }
 
+    /// Whether the fence has moved (a switch, a source flip or a newer play).
+    var isSuperseded: Bool { (try? checkFence()) == nil }
+
+    private func validateBatch(_ write: LibraryWrite, sent: [String]) throws {
+        guard operation == .addSongs else {
+            throw LibraryAddConsentError.wrongOperation(consented: operation, attempted: write.operation)
+        }
+        try validateShape(write)
+        // A batch names each song once, only songs agreed to, none sent before.
+        guard Set(write.ids).count == write.ids.count, write.ids.allSatisfy(Set(ids).contains) else {
+            throw LibraryAddConsentError.wrongIDs
+        }
+        guard Set(write.ids).isDisjoint(with: Set(sent)) else { throw LibraryAddConsentError.alreadyUsed }
+        let total = Set(sent).union(write.ids).count
+        guard total <= maxAddCount else { throw LibraryAddConsentError.tooMany(max: maxAddCount, attempted: total) }
+    }
+
     private func validate(_ write: LibraryWrite) throws {
-        if let fence, !fence.isCurrent { throw LibraryAddConsentError.superseded(fence: fence.label) }
+        try validateShape(write)
+        let attempted = distinctCount(write.ids)
+        guard attempted <= maxAddCount else {
+            throw LibraryAddConsentError.tooMany(max: maxAddCount, attempted: attempted)
+        }
+        switch operation {
+        case .addSongs:
+            // Fewer is allowed (a song that turned up owned in the meantime is
+            // not re-added); anything not agreed to is not.
+            guard isSubMultiset(write.ids, of: ids) else { throw LibraryAddConsentError.wrongIDs }
+        case .createPlaylist, .addToPlaylist, .addCatalogPlaylist:
+            // A playlist is its order: exactly what was agreed.
+            guard write.ids == ids else { throw LibraryAddConsentError.wrongIDs }
+        }
+    }
+
+    /// Fence, operation, side effects, destination, storefront and account.
+    private func validateShape(_ write: LibraryWrite) throws {
+        try checkFence()
         guard write.operation == operation else {
             throw LibraryAddConsentError.wrongOperation(consented: operation, attempted: write.operation)
         }
@@ -429,19 +563,6 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
         }
         if let mine = account, let theirs = write.account, mine != theirs {
             throw LibraryAddConsentError.wrongAccount
-        }
-        let attempted = distinctCount(write.ids)
-        guard attempted <= maxAddCount else {
-            throw LibraryAddConsentError.tooMany(max: maxAddCount, attempted: attempted)
-        }
-        switch operation {
-        case .addSongs:
-            // Fewer is allowed (a song that turned up owned in the meantime is
-            // not re-added); anything not agreed to is not.
-            guard isSubMultiset(write.ids, of: ids) else { throw LibraryAddConsentError.wrongIDs }
-        case .createPlaylist, .addToPlaylist, .addCatalogPlaylist:
-            // A playlist is its order: exactly what was agreed.
-            guard write.ids == ids else { throw LibraryAddConsentError.wrongIDs }
         }
     }
 
@@ -480,6 +601,14 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
 
 /// The capability a Companion advertises when it validates a `consent` object
 /// on its own side (Phase 2, private repo).
+///
+/// RELEASE GATE (review B3, 2026-12-20): in Phase 1 this capability is
+/// OPTIONAL. A Companion without it still receives writes (no consent object
+/// on the wire), because Anthony live-tests Phase 1 against the installed
+/// Companion, which predates it; enforcement is client-side only until then.
+/// TODO(before v3.31.0): once Phase 2 ships Companion's server-side
+/// validation, make it REQUIRED: `SpanDACLibraryAdd.canAdd` must also demand
+/// it, so no write goes to a Companion that cannot check the consent.
 let companionLibraryConsentCapability = "library.consent_v1"
 
 // MARK: - Helpers

@@ -86,6 +86,10 @@ final class A2Fixture {
     private(set) var adoptCalls: [String] = []
     private(set) var sequenceTxns: [String] = []
     private(set) var coordinator: DiscoverLifecycleCoordinator!
+    /// The read-only find of the container by its exact name: each look takes
+    /// the next answer; `[]` once they run out.
+    var findResults: [[String]?] = []
+    private(set) var finds: [String] = []
 
     /// `fileBacked`: the real journal and before-set store in a temporary
     /// directory (their invariants are enforced on every write).
@@ -126,6 +130,10 @@ final class A2Fixture {
                                          delay: { clock.advance(to: $0) }),
             onTransition: { [unowned self] _, state in states.append(state) },
             launchExecutor: { $0() })
+        seams.findPlaylistsByName = { [unowned self] name in
+            finds.append(name)
+            return findResults.isEmpty ? [] : findResults.removeFirst()
+        }
         seams.copy = copySeams
         if albumWired { seams.album = albumSeams }
         coordinator = DiscoverLifecycleCoordinator(seams: seams)
@@ -535,8 +543,7 @@ final class DiscoverAlbumTransactionTests: XCTestCase {
 
     func testNoAliasWithinTheWaitRefusesAndLeavesTheIntentForReconcile() throws {
         let f = F()
-        f.library.ensureResults = [.success((created: true, id: "p.album", alias: nil)),
-                                   .success((created: false, id: "p.album", alias: nil))]
+        f.library.ensureResults = [.success((created: true, id: "p.album", alias: nil))]
         let ended = try XCTUnwrap(state(f.play()))
         XCTAssertEqual(ended, .failedBeforePlay(f.name!, .identity))
         let entry = try XCTUnwrap(f.entry)
@@ -545,19 +552,34 @@ final class DiscoverAlbumTransactionTests: XCTestCase {
         XCTAssertNotNil(entry.writeSentAt)
         XCTAssertEqual(f.deleteIfOwnedCount, 0)
         XCTAssertEqual(f.sequenceTxns, [])
-        XCTAssertGreaterThan(f.library.calls.count, 1)   // the alias wait re-sent the same ensure
-        XCTAssertEqual(Set(f.library.calls).count, 1)
+        // Review B3: the wait never re-sends the ensure; it looks by name, read-only.
+        XCTAssertEqual(f.library.calls.count, 1)
+        XCTAssertGreaterThan(f.finds.count, 1)
+        XCTAssertEqual(Set(f.finds), [f.name!])
         XCTAssertEqual(f.toasts.last, f.refused(discoverAlbumNoIDText(album: albumTestAlbum)))
     }
 
-    func testAnAliasThatArrivesDuringTheWaitPlays() throws {
+    func testAContainerThatAppearsByNameDuringTheWaitPlays() throws {
         let f = F()
-        f.library.ensureResults = [.success((created: true, id: "p.album", alias: nil)),
-                                   .success((created: false, id: "p.album", alias: nil)),
-                                   .success((created: false, id: "p.album", alias: F.containerAlias))]
+        f.library.ensureResults = [.success((created: true, id: "p.album", alias: nil))]
+        f.findResults = [[], nil, [F.containerHex]]
         let ended = try XCTUnwrap(state(f.play()))
         XCTAssertEqual(ended, .listening(f.name!))
-        XCTAssertEqual(f.library.calls.count, 3)
+        XCTAssertEqual(f.library.calls.count, 1, "one ensure, never re-sent")
+        XCTAssertEqual(f.finds, [f.name!, f.name!, f.name!], "an unreadable look waits for the next")
+    }
+
+    /// Two playlists with the minted name: neither is provably this play's,
+    /// so the wait ends at once and nothing plays.
+    func testTwoContainersWithTheNameEndTheWaitAndPlayNothing() throws {
+        let f = F()
+        f.library.ensureResults = [.success((created: true, id: "p.album", alias: nil))]
+        f.findResults = [[F.containerHex, "00000000000000AB"]]
+        let ended = try XCTUnwrap(state(f.play()))
+        XCTAssertEqual(ended, .failedBeforePlay(f.name!, .identity))
+        XCTAssertEqual(f.finds.count, 1)
+        XCTAssertEqual(f.library.calls.count, 1)
+        XCTAssertEqual(f.sequenceTxns, [])
     }
 
     // MARK: Design test 8: E before the next player call; a failed record

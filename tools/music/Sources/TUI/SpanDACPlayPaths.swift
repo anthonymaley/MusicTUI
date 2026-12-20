@@ -101,7 +101,7 @@ struct RefusingHandoff: MusicTUIHandoff {
 ///
 /// **R1 (2026-12-20).** The two `send…` requirements are TRANSPORT ONLY and
 /// are called from nowhere but the consent-checking wrappers in the extension
-/// below (`add`, `ensurePlaylist`, `ensurePlaylistAgain`); a source-scan test
+/// below (`add`, `addBatch`, `ensurePlaylist`); a source-scan test
 /// pins that. So every conformer, the real client and every test fake alike,
 /// is reached only after the consent was checked and spent.
 protocol SpanDACLibraryAdding {
@@ -118,8 +118,22 @@ protocol SpanDACLibraryAdding {
 extension SpanDACLibraryAdding {
     /// Adds catalogue songs to the library. A WRITE: `consent` is checked and
     /// spent first; a mismatch throws `LibraryAddConsentError` and sends nothing.
-    func add(catalogueIDs: [String], consent: LibraryAddConsent) throws {
-        try consent.consume(for: .addSongs(catalogueIDs))
+    /// `storefront`: the writer's, when known (checked against the consent's).
+    func add(catalogueIDs: [String], consent: LibraryAddConsent, storefront: String? = nil) throws {
+        try consent.consume(for: .addSongs(catalogueIDs, storefront: storefront))
+        try sendLibraryAdd(catalogueIDs: catalogueIDs, consent: consent)
+    }
+
+    /// ONE batch of a consented add that is split across several writes
+    /// (Companion takes at most `companionMaxIDsPerCall` ids a call). A WRITE:
+    /// `consent.consumeBatch` checks the fence and that every id is agreed to
+    /// and not sent in an earlier batch, and records the batch, before
+    /// anything is sent; a mismatch throws and sends nothing.
+    func addBatch(catalogueIDs: [String], consent: LibraryAddConsent, storefront: String? = nil) throws {
+        guard catalogueIDs.count <= companionMaxIDsPerCall else {
+            throw LibraryAddConsentError.tooMany(max: companionMaxIDsPerCall, attempted: catalogueIDs.count)
+        }
+        try consent.consumeBatch(for: .addSongs(catalogueIDs, storefront: storefront))
         try sendLibraryAdd(catalogueIDs: catalogueIDs, consent: consent)
     }
 
@@ -128,16 +142,6 @@ extension SpanDACLibraryAdding {
     func ensurePlaylist(name: String, catalogueIDs: [String],
                         consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
         try consent.consume(for: .createPlaylist(name, ids: catalogueIDs))
-        return try sendEnsurePlaylist(name: name, catalogueIDs: catalogueIDs, consent: consent)
-    }
-
-    /// The SAME ensure again (same exact name, same songs) after `consent` was
-    /// spent on it: Companion finds the playlist it made rather than making a
-    /// second, and the reply may now carry its identity. Anything but an
-    /// identical re-send throws `notAResend` and sends nothing.
-    func ensurePlaylistAgain(name: String, catalogueIDs: [String],
-                             after consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
-        try consent.authorizeResend(of: .createPlaylist(name, ids: catalogueIDs))
         return try sendEnsurePlaylist(name: name, catalogueIDs: catalogueIDs, consent: consent)
     }
 }

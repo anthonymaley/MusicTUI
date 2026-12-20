@@ -167,16 +167,17 @@ func discoverAlbumPreflightRefusal(relations: SpanDACLibraryRelationsReading, re
 /// Steps 4 to 10 of the album's phase B, for a transaction the coordinator has
 /// already preflighted, admitted, minted (`name`, protected in the table from
 /// both sweeps) and reconciled. `transition` records a state in the
-/// coordinator's table under `name`; `post` is its toast seam; `awaitAlias` is
-/// the coordinator's shipped alias wait (re-sends the same ensure).
+/// coordinator's table under `name`; `post` is its toast seam; `awaitIdentity`
+/// is the coordinator's read-only wait for the container's persistent ID by
+/// its exact name (review B3: the ensure is never re-sent).
 struct DiscoverAlbumTransaction {
     let copy: DiscoverCopySeams
     let album: DiscoverAlbumSeams
     let post: (DiscoverToast) -> Void
     let transition: (DiscoverTransactionState) -> Void
-    /// The last argument is the consent the ensure was spent on: each re-send
-    /// is `ensurePlaylistAgain` under it.
-    let awaitAlias: (_ name: String, _ ids: [String], _ playlistID: String, _ consent: LibraryAddConsent) -> String?
+    /// The container's persistent ID (hex), found read-only by its exact
+    /// name; nil when it did not appear in time or was not alone.
+    let awaitIdentity: (_ name: String) -> String?
 
     private final class Progress {
         var state: DiscoverTransactionState
@@ -355,8 +356,8 @@ struct DiscoverAlbumTransaction {
 
         // S4. Made by this play: play it by identity only.
         transition(.created(name))
-        let alias = ensured.alias ?? awaitAlias(name, ids, ensured.id, consent)
-        guard let alias, let hex = persistentIDHex(fromAlias: alias) else {
+        let found: String? = ensured.alias.map { persistentIDHex(fromAlias: $0) } ?? awaitIdentity(name)
+        guard let hex = found else {
             // The entry stays `intent` with `writeSentAt`, for reconcile (design test 7).
             mark(txn) { $0.listeningEnded = true }
             return fail(.identity, discoverAlbumNoIDText(album: albumTitle))

@@ -128,12 +128,184 @@ final class LibraryAddConsentTests: XCTestCase {
         assertRefused(.superseded(fence: "f")) { try gone.consume(for: .addSongs(["1"])) }
     }
 
-    func testTheRoutingFenceMovesWithTheCoordinatorsEpochs() {
+    func testTheRoutingFenceMovesWithTheCoordinatorsEpochsAndPlaySerial() throws {
         let rig = SceneDataRig(output: .musicApp, accepted: true)
         let routing = rig.coordinator()
         let fence = LibraryAddFence.routing(routing)
         XCTAssertTrue(fence.isCurrent)
-        XCTAssertEqual(fence.minted, [routing.stamp.epoch, routing.stamp.dataEpoch])
+        XCTAssertEqual(fence.minted, [routing.stamp.epoch, routing.stamp.dataEpoch, routing.playSerial])
+        XCTAssertNil(fence.replayAfterPlaySerial)
+        // Review B3: a newer play on the SAME output (no switch, no flip)
+        // supersedes the yes.
+        try admitAPlay(routing)
+        XCTAssertFalse(fence.isCurrent)
+        let consent = LibraryAddConsent.fromConsentPrompt(.addSongs(title: "T", ids: ["1"]), fence: fence)
+        assertRefused(.superseded(fence: "routing")) { try consent.consume(for: .addSongs(["1"])) }
+    }
+
+    /// The prompt's fence binds to the play its [A] replay will be admitted
+    /// as: the serial at the prompt plus one. Exactly that replay finds it
+    /// current; any other play admitted first, or after, supersedes it.
+    func testTheReplayFenceIsCurrentOnlyForTheVeryNextPlay() throws {
+        let rig = SceneDataRig(output: .musicApp, accepted: true)
+        let routing = rig.coordinator()
+        let before = routing.playSerial
+        let fence = LibraryAddFence.routingForReplay(routing)
+        XCTAssertEqual(fence.replayAfterPlaySerial, before)
+        XCTAssertEqual(fence.minted.last, before + 1)
+        XCTAssertFalse(fence.isCurrent, "not current until the replay is admitted")
+
+        try admitAPlay(routing)                       // the replay
+        XCTAssertTrue(fence.isCurrent)
+        let consent = LibraryAddConsent.fromConsentPrompt(.addSongs(title: "T", ids: ["1"]), fence: fence)
+        XCTAssertTrue(consent.permits(.addSongs(["1"])))
+
+        try admitAPlay(routing)                       // a newer play while the add runs
+        XCTAssertFalse(fence.isCurrent)
+        assertRefused(.superseded(fence: "routing")) { try consent.consume(for: .addSongs(["1"])) }
+        XCTAssertFalse(consent.isSpent)
+
+        // The replay itself is refused before admission once another play
+        // got in first, so a stale [A] never supersedes the newer play.
+        let stale = LibraryAddFence.routingForReplay(routing)
+        try admitAPlay(routing)
+        XCTAssertThrowsError(try admitAPlay(routing, expectingPlaySerial: stale.replayAfterPlaySerial)) {
+            XCTAssertEqual(($0 as? ActionError)?.message, anotherPlayAdmittedNothingPlayed)
+        }
+    }
+
+    /// One chosen-music play admitted by the coordinator, on the MusicTUI
+    /// output with Companion data (the `.add` path), with no body.
+    private func admitAPlay(_ routing: RoutingCoordinator, expectingPlaySerial: Int? = nil) throws {
+        let serial = routing.playSerial
+        try routing.perform(.discoverTrackPlay, expecting: nil, expectingPlaySerial: expectingPlaySerial,
+                            origin: .spandacCatalogue, musicApp: { _ in }, source: { _ in }, unaffected: {})
+        XCTAssertEqual(routing.playSerial, serial + 1, "the play was not admitted")
+    }
+
+    // MARK: B2: a play's consent is bound to what membership CONFIRMED absent
+
+    func testAPlaysConsentIsBoundToItsAddCountNeverItsIDCount() throws {
+        // Two ids, one confirmed absent: at most one song.
+        let one = LibraryAddConsent.fromAddToLibraryFlag(.addSongs(title: "T", ids: ["1", "2"], addCount: 1))
+        XCTAssertEqual(one.maxAddCount, 1)
+        assertRefused(.tooMany(max: 1, attempted: 2)) { try one.consume(for: .addSongs(["1", "2"])) }
+        try one.consume(for: .addSongs(["2"]))
+
+        // Nothing confirmed absent (could not be checked): adds nothing at all.
+        for mint in [{ LibraryAddConsent.fromAddToLibraryFlag($0) },
+                     { LibraryAddConsent.fromConsentPrompt($0, fence: nil) }] as [(LibraryAddConsentRequest) -> LibraryAddConsent] {
+            let none = mint(.addSongs(title: "T", ids: ["1"], addCount: 0, cantCheck: 1))
+            XCTAssertEqual(none.maxAddCount, 0)
+            assertRefused(.tooMany(max: 0, attempted: 1)) { try none.consume(for: .addSongs(["1"])) }
+            assertRefused(.tooMany(max: 0, attempted: 1)) { try none.consumeBatch(for: .addSongs(["1"])) }
+        }
+
+        // Playlist-shaped writes stay bound to their exact ids.
+        let copy = testCatalogPlaylistConsent("pl.1")
+        try copy.consume(for: .addCatalogPlaylist("pl.1"))
+    }
+
+    /// Review B3: a storefront known at the decision reaches the request, so
+    /// the consent carries it, and the plan, so the add can declare it.
+    func testAKnownStorefrontIsPropagatedToTheRequestThePlanAndTheConsent() throws {
+        guard case .needsConsent(let plan, let request) = decideDiscoverMusicAppPlay(
+            title: "Kid A", ids: ["1", "2"], statuses: ["1": .absent, "2": .owned(alias: "5")], pending: [],
+            surface: .discoverRail, kind: .album, output: .musicAppAirPlay, storefront: "ie") else {
+            return XCTFail("an absent song must ask")
+        }
+        XCTAssertEqual(request.storefront, "ie")
+        XCTAssertEqual(plan.storefront, "ie")
+        let consent = LibraryAddConsent.fromConsentPrompt(request, fence: nil)
+        XCTAssertEqual(consent.storefront, "ie")
+        XCTAssertFalse(consent.permitsBatch(.addSongs(["1"], storefront: "us")))
+        XCTAssertTrue(consent.permitsBatch(.addSongs(["1"], storefront: "ie")))
+        XCTAssertTrue(consent.permitsBatch(.addSongs(["1"])), "a writer that does not know one is not refused")
+    }
+
+    // MARK: Batches (Companion's 100-id limit): one consent, several writes
+
+    func testBatchesSpendOneConsentAcrossWritesWithoutReAddingOrWideningIt() throws {
+        let consent = prompt(["1", "2", "3", "4", "5"])
+        XCTAssertTrue(consent.permitsBatch(.addSongs(["1", "2"])))
+        XCTAssertFalse(consent.isSpent, "permitsBatch spends nothing")
+        try consent.consumeBatch(for: .addSongs(["1", "2"]))
+        XCTAssertTrue(consent.isSpent)
+        XCTAssertEqual(consent.unsentBatchIDs, ["3", "4", "5"])
+
+        // A re-add of a song an earlier batch sent: refused, nothing recorded.
+        assertRefused(.alreadyUsed) { try consent.consumeBatch(for: .addSongs(["2", "3"])) }
+        // A song not agreed to: refused.
+        assertRefused(.wrongIDs) { try consent.consumeBatch(for: .addSongs(["9"])) }
+        // A batch that names a song twice: refused.
+        assertRefused(.wrongIDs) { try consent.consumeBatch(for: .addSongs(["3", "3"])) }
+        XCTAssertEqual(consent.unsentBatchIDs, ["3", "4", "5"])
+
+        try consent.consumeBatch(for: .addSongs(["3", "4", "5"]))
+        XCTAssertEqual(consent.unsentBatchIDs, [])
+        assertRefused(.alreadyUsed) { try consent.consumeBatch(for: .addSongs(["5"])) }
+
+        // Whole and batched never mix.
+        assertRefused(.alreadyUsed) { try consent.consume(for: .addSongs(["1"])) }
+        let whole = prompt(["1", "2"])
+        try whole.consume(for: .addSongs(["1", "2"]))
+        assertRefused(.alreadyUsed) { try whole.consumeBatch(for: .addSongs(["1"])) }
+        XCTAssertFalse(whole.permitsBatch(.addSongs(["1"])))
+    }
+
+    func testBatchesAreCappedAcrossAllWritesAndOnlyForSongAdds() throws {
+        let capped = LibraryAddConsent.fromConsentPrompt(.addSongs(title: "T", ids: ["1", "2", "3"], addCount: 2),
+                                                         fence: nil)
+        try capped.consumeBatch(for: .addSongs(["1"]))
+        try capped.consumeBatch(for: .addSongs(["2"]))
+        assertRefused(.tooMany(max: 2, attempted: 3)) { try capped.consumeBatch(for: .addSongs(["3"])) }
+
+        let playlist = LibraryAddConsent.explicitCommand(.mix, for: .createPlaylist("Mix", ids: ["1"]))
+        assertRefused(.wrongOperation(consented: .createPlaylist, attempted: .addSongs)) {
+            try playlist.consumeBatch(for: .addSongs(["1"]))
+        }
+        // The shape is checked per batch too.
+        let us = LibraryAddConsent.fromAddToLibraryFlag(.addSongs(title: "T", ids: ["1"], storefront: "us"))
+        assertRefused(.wrongStorefront(consented: "us", attempted: "gb")) {
+            try us.consumeBatch(for: .addSongs(["1"], storefront: "gb"))
+        }
+    }
+
+    /// Between batches the fence is read again: a switch or a newer play
+    /// after the first batch stops the second, which sends nothing.
+    func testAMovedFenceStopsTheNextBatchAndRecordsNothing() throws {
+        var generation = 1
+        let fence = LibraryAddFence(label: "routing", minted: [1], read: { [generation] })
+        let consent = LibraryAddConsent.fromConsentPrompt(.addSongs(title: "T", ids: ["1", "2"]), fence: fence)
+        try consent.consumeBatch(for: .addSongs(["1"]))
+        XCTAssertFalse(consent.isSuperseded)
+        XCTAssertNoThrow(try consent.checkFence())
+        generation = 2
+        XCTAssertTrue(consent.isSuperseded)
+        assertRefused(.superseded(fence: "routing")) { try consent.checkFence() }
+        assertRefused(.superseded(fence: "routing")) { try consent.consumeBatch(for: .addSongs(["2"])) }
+        XCTAssertEqual(consent.unsentBatchIDs, ["2"])
+    }
+
+    func testTheCompanionBatchWrapperSendsOnlyWhatTheConsentAllows() throws {
+        let wire = Wire()
+        let client = SpanDACLibraryAdd(path: "/x", transport: wire.transport)
+        let ids = (1...120).map { "\($0)" }
+        let consent = prompt(ids)
+
+        // Over Companion's protocol limit in one call: refused, nothing sent.
+        assertRefused(.tooMany(max: companionMaxIDsPerCall, attempted: 101)) {
+            try client.addBatch(catalogueIDs: Array(ids.prefix(101)), consent: consent)
+        }
+        XCTAssertFalse(consent.isSpent)
+        for batch in ids.chunked(companionIDsPerBatch) {
+            try client.addBatch(catalogueIDs: batch, consent: consent)
+        }
+        XCTAssertEqual(wire.writes.map { ($0["ids"] as? [String])?.count ?? -1 }, [50, 50, 20])
+        XCTAssertEqual(wire.writes.flatMap { $0["ids"] as? [String] ?? [] }, ids)
+        // A re-send of any batch: refused at the boundary, nothing sent.
+        assertRefused(.alreadyUsed) { try client.addBatch(catalogueIDs: ["7"], consent: consent) }
+        XCTAssertEqual(wire.writes.count, 3)
     }
 
     func testPermitsNeverSpends() {
@@ -143,15 +315,16 @@ final class LibraryAddConsentTests: XCTestCase {
         XCTAssertFalse(consent.isSpent)
     }
 
-    func testAResendIsOnlyTheIdenticalWriteTheConsentWasSpentOn() throws {
+    /// Review B3: a spent consent authorises nothing more, not even an
+    /// identical write (the old `authorizeResend` let a legacy ensure be
+    /// re-sent under it).
+    func testASpentConsentAuthorisesNoFurtherWriteNotEvenAnIdenticalOne() throws {
         let request = discoverContainerConsentRequest(title: "T", catalogIDs: ["1"])
         let consent = LibraryAddConsent.fromConsentPrompt(request, fence: nil)
         let name = discoverPlaylistPrefix + "x — T"
-        assertRefused(.notAResend) { try consent.authorizeResend(of: .createPlaylist(name, ids: ["1"])) }
         try consent.consume(for: .createPlaylist(name, ids: ["1"]))
-        try consent.authorizeResend(of: .createPlaylist(name, ids: ["1"]))
-        assertRefused(.notAResend) { try consent.authorizeResend(of: .createPlaylist(name, ids: ["1", "2"])) }
-        assertRefused(.notAResend) { try consent.authorizeResend(of: .createPlaylist(name + "2", ids: ["1"])) }
+        assertRefused(.alreadyUsed) { try consent.consume(for: .createPlaylist(name, ids: ["1"])) }
+        XCTAssertFalse(consent.permits(.createPlaylist(name, ids: ["1"])))
     }
 
     func testTheRefusalLinesSayWhatWouldBeAddedAndThatNothingWas() {
@@ -247,10 +420,6 @@ final class LibraryAddConsentTests: XCTestCase {
         let client = SpanDACLibraryAdd(path: "/x", transport: wire.transport)
         assertRefused(.wrongIDs) { try client.add(catalogueIDs: ["2"], consent: self.prompt(["1"])) }
         assertRefused { _ = try client.ensurePlaylist(name: "n", catalogueIDs: ["1"], consent: self.prompt(["1"])) }
-        assertRefused(.notAResend) {
-            _ = try client.ensurePlaylistAgain(name: "n", catalogueIDs: ["1"],
-                                               after: .explicitCommand(.playlistCreate, for: .createPlaylist("n", ids: ["1"])))
-        }
         XCTAssertTrue(wire.sent.isEmpty, "\(wire.sent)")
 
         let catalog = SpanDACCatalogPlaylist(path: "/x", transport: wire.transport, addTransport: wire.transport)
@@ -289,16 +458,15 @@ final class LibraryAddConsentTests: XCTestCase {
         XCTAssertEqual(quiet.sent.map { $0["op"] as? String }, ["slice.libraryAdd"])
     }
 
-    func testAnEnsureMayBeResentOnlyAfterItsConsentWasSpentOnIt() throws {
+    func testAnEnsureIsSentOnceUnderItsConsentAndNeverAgain() throws {
         let wire = Wire()
         wire.reply = #"{"ok":true,"created":true,"playlist":{"id":"p.1","alias":null}}"#
         let client = SpanDACLibraryAdd(path: "/x", transport: wire.transport)
         let consent = LibraryAddConsent.explicitCommand(.playlistCreate, for: .createPlaylist("n", ids: ["1"]))
         _ = try client.ensurePlaylist(name: "n", catalogueIDs: ["1"], consent: consent)
-        _ = try client.ensurePlaylistAgain(name: "n", catalogueIDs: ["1"], after: consent)
-        XCTAssertEqual(wire.writes.count, 2)
+        XCTAssertEqual(wire.writes.count, 1)
         assertRefused(.alreadyUsed) { _ = try client.ensurePlaylist(name: "n", catalogueIDs: ["1"], consent: consent) }
-        XCTAssertEqual(wire.writes.count, 2)
+        XCTAssertEqual(wire.writes.count, 1)
     }
 
     // MARK: The players refuse without a consent (no write)

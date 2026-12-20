@@ -87,6 +87,8 @@ final class DiscoverLifecycleTests: XCTestCase {
         /// the identity read, both from the fake library a test wires in.
         var containerTrackIDs: ((String) -> [String]?)?
         var trackReader: PersistentIDTrackReading?
+        /// SpanDAC data: the read-only find of a container by its exact name.
+        var findByName: ((String) -> [String]?)?
 
         private let lock = NSLock()
         private(set) var exitScripts: [String] = []
@@ -158,6 +160,10 @@ final class DiscoverLifecycleTests: XCTestCase {
                     self.rec.add("verifyTracks")
                     guard let reader = self.trackReader else { throw SeamError(text: "no reader") }
                     return try reader.tracks(persistentIDs: hexes)
+                },
+                findPlaylistsByName: { [self] name in
+                    self.rec.add("findByName")
+                    return self.findByName?(name) ?? nil
                 })
             coordinator = DiscoverLifecycleCoordinator(seams: seams)
         }
@@ -797,6 +803,7 @@ extension DiscoverLifecycleTests {
         let mac = FakeSpanDACMac(library: FakeAppleLibrary())
         f.containerTrackIDs = { [unowned mac] in mac.containerTrackIDs($0) }
         f.trackReader = mac.library.persistentIDReader
+        f.findByName = { [unowned mac] in mac.findPlaylists(named: $0) }
         return mac
     }
 
@@ -952,22 +959,25 @@ extension DiscoverLifecycleTests {
 
     // MARK: A playlist just made answers with no persistent ID at first
 
-    /// Observed live: the create reply carries `alias: null`, and a few seconds
-    /// later the SAME ensure (same name) answers `created: false` with it.
-    /// The client re-sends that same ensure about once a second; on the third
-    /// re-send the ID arrives, the tracks check out in order, and it plays.
-    func testAliasArrivingOnTheThirdReEnsurePlaysExactly() {
+    /// Observed live: the create reply carries `alias: null` for a playlist
+    /// just made. Review B3: the ensure is NEVER re-sent (that re-used a spent
+    /// consent); the container is found READ-ONLY by its exact minted name,
+    /// about once a second. On the third look it is there, the tracks check
+    /// out in order, and it plays. One ensure, ever.
+    func testAContainerWithNoIDInTheReplyIsFoundReadOnlyByItsNameAndPlaysExactly() {
         let f = Fixture()
         let mac = spandac(f)
-        mac.aliasAfterEnsures = 3
+        mac.aliasAfterEnsures = 1
+        mac.findsBeforeVisible = 2
         f.readCountValue = 3
         let start = f.clock.now
 
         let r = request(f, mac, ids: ["1", "2", "3"])
 
         guard case .completed(.confirmedPlaying(let name)) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(ensured(mac), Array(repeating: name, count: 4), "the create, then three re-sends of the SAME name")
-        XCTAssertEqual(mac.creates, 1, "the re-sends made nothing")
+        XCTAssertEqual(ensured(mac), [name], "one ensure; nothing was re-sent")
+        XCTAssertEqual(f.rec.all.filter { $0 == "findByName" }.count, 3, "three read-only looks by name")
+        XCTAssertEqual(mac.creates, 1)
         XCTAssertEqual(f.allMintedNames, [name], "one token throughout")
         let hex = String(format: "%016llX", 0xF01 as UInt64)
         let events = f.rec.all
@@ -978,26 +988,28 @@ extension DiscoverLifecycleTests {
         XCTAssertLessThan(events.firstIndex(of: "readTrackIDsByID:\(hex)") ?? .max, play ?? -1, "checked before the play")
         XCTAssertLessThan(events.firstIndex(of: "verifyTracks") ?? .max, play ?? -1)
         XCTAssertEqual(f.clock.now.timeIntervalSince(start), 3 * DiscoverScheduler.aliasCadence, accuracy: 0.001,
-                       "one re-send a second, on the injected clock")
+                       "one look a second, on the injected clock")
         XCTAssertEqual(f.allToasts.last, .outcome(.playing(title: "Kid A"), title: "Kid A"))
     }
 
-    /// The ID never arrives: after ten seconds of re-sending the same name the
-    /// play refuses with the existing sentence, plays nothing, and never makes
-    /// a second playlist or mints a second token.
+    /// The ID never arrives: after ten seconds of looking by name the play
+    /// refuses with the existing sentence, plays nothing, and never sends a
+    /// second ensure, makes a second playlist or mints a second token.
     func testAliasNeverArrivingRefusesWithTheSameTokenAndNoSecondCreate() {
         let f = Fixture()
         let mac = spandac(f)
         mac.playlistAlias = false
+        mac.playlistVisibleByName = false
         let start = f.clock.now
 
         let r = request(f, mac)
 
         guard case .completed(.failedBeforePlay(let name, .identity)) = r else { return XCTFail("\(r)") }
         let names = ensured(mac)
-        XCTAssertEqual(names.count, 1 + Int(DiscoverScheduler.aliasWindow / DiscoverScheduler.aliasCadence),
-                       "the create, then one re-send a second for ten seconds")
-        XCTAssertEqual(Set(names), [name], "the same token throughout")
+        XCTAssertEqual(names, [name], "one ensure, never re-sent")
+        XCTAssertEqual(f.rec.all.filter { $0 == "findByName" }.count,
+                       Int(DiscoverScheduler.aliasWindow / DiscoverScheduler.aliasCadence),
+                       "one read-only look a second for ten seconds")
         XCTAssertEqual(f.allMintedNames, [name])
         XCTAssertEqual(mac.creates, 1, "no second create")
         XCTAssertLessThanOrEqual(f.clock.now.timeIntervalSince(start), DiscoverScheduler.aliasWindow)
@@ -1038,15 +1050,17 @@ extension DiscoverLifecycleTests {
     func testASelectionChangeDuringTheWaitPlaysNothing() {
         let f = Fixture()
         let mac = spandac(f)
-        mac.aliasAfterEnsures = 3
+        mac.aliasAfterEnsures = 1
+        mac.findsBeforeVisible = 2
         f.readCountValue = 2
         let lock = NSLock()
         var current: MusicTUIHandoffStamp? = Self.steadyStamp
-        mac.onEnsure = { _ in
-            // The switch lands between the second and third re-send.
-            if mac.ops("slice.libraryEnsurePlaylist").count == 3 {
-                lock.lock(); current = MusicTUIHandoffStamp(epoch: 2, dataEpoch: 1); lock.unlock()
-            }
+        var looks = 0
+        f.findByName = { [unowned mac] name in
+            // The switch lands between the second and third look by name.
+            looks += 1
+            if looks == 3 { lock.lock(); current = MusicTUIHandoffStamp(epoch: 2, dataEpoch: 1); lock.unlock() }
+            return mac.findPlaylists(named: name)
         }
 
         let r = request(f, mac, ids: ["1", "2"], stamp: { lock.lock(); defer { lock.unlock() }; return current })

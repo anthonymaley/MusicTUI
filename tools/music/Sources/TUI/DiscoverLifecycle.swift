@@ -384,6 +384,11 @@ final class DiscoverLifecycleCoordinator {
         var readTracksByPersistentID: (_ hexes: [String]) throws -> [String: [HandoffTrackHit]] = { _ in
             throw ActionError(message: pickASpanDACOutput)
         }
+        /// SpanDAC data only, READ-ONLY: the persistent IDs (hex) of every user
+        /// playlist whose name is exactly `name` (`discoverAlbumFindContainerScript`);
+        /// nil when the read failed. How a container made with no identity in
+        /// the ensure's reply is found (review B3: the ensure is never re-sent).
+        var findPlaylistsByName: (_ name: String) -> [String]? = { _ in nil }
         /// Play from here on Apple's own copy of a playlist. Nil: not wired,
         /// and every reconcile call is a no-op.
         var copy: DiscoverCopySeams? = nil
@@ -648,12 +653,12 @@ final class DiscoverLifecycleCoordinator {
         transition(id, to: .created(name))
 
         // Play by identity only. A playlist just made may answer without its
-        // persistent ID for a few seconds: the same ensure, same name, is
-        // re-sent until it arrives. None in time: nothing plays, and the
-        // container, now unprotected, is left for the sweep.
-        let alias = ensured.alias ?? awaitAlias(name: name, catalogIDs: attempt.catalogIDs,
-                                                playlistID: ensured.id, library: library, consent: consent)
-        guard let alias, let hex = persistentIDHex(fromAlias: alias) else {
+        // persistent ID for a few seconds: it is looked up READ-ONLY by its
+        // exact minted name until it shows (the ensure is never re-sent,
+        // review B3). None in time: nothing plays, and the container, now
+        // unprotected, is left for the sweep.
+        let found: String? = ensured.alias.map { persistentIDHex(fromAlias: $0) } ?? awaitIdentity(name: name)
+        guard let hex = found else {
             let state = finish(id, .failedBeforePlay(name, .identity))
             seams.post(.outcome(.refused(pickASpanDACOutput), title: title))
             return state
@@ -679,27 +684,25 @@ final class DiscoverLifecycleCoordinator {
         return spent(id, state)
     }
 
-    /// Re-sends the SAME ensure (same name, same tracks; never a new name)
-    /// every `aliasCadence` until the reply carries the persistent ID, for at
-    /// most `aliasWindow`. The playlist exists, so each re-send finds it. A
-    /// reply that says it made a playlist, or names a different one, ends the
-    /// wait at once: that is not the playlist this attempt made. Anything
-    /// else that is not the ID (a lost or refused re-send) waits for the next.
+    /// Finds the container just made, READ-ONLY, by its exact minted name,
+    /// every `aliasCadence` for at most `aliasWindow`, until exactly one user
+    /// playlist has the name: its persistent ID (hex). More than one ends the
+    /// wait at once (it is not provably this attempt's); none yet, or a read
+    /// that failed, waits for the next look.
     ///
-    /// Each re-send is `ensurePlaylistAgain`, allowed only as an identical
-    /// re-send of the ensure `consent` was spent on.
-    private func awaitAlias(name: String, catalogIDs: [String], playlistID: String,
-                            library: SpanDACLibraryAdding, consent: LibraryAddConsent) -> String? {
+    /// Review B3: this used to RE-SEND the same ensure under the consent the
+    /// first ensure spent (`authorizeResend`), which made a spent consent
+    /// authorise further writes. Nothing is written here now.
+    private func awaitIdentity(name: String) -> String? {
         let scheduler = seams.scheduler
         let deadline = scheduler.now().addingTimeInterval(DiscoverScheduler.aliasWindow)
         while true {
             let next = scheduler.now().addingTimeInterval(DiscoverScheduler.aliasCadence)
             if next > deadline { return nil }
             scheduler.delay(next)
-            guard let again = try? library.ensurePlaylistAgain(name: name, catalogueIDs: catalogIDs,
-                                                               after: consent) else { continue }
-            guard !again.created, again.id == playlistID else { return nil }
-            if let alias = again.alias { return alias }
+            guard let hexes = seams.findPlaylistsByName(name) else { continue }
+            if hexes.count > 1 { return nil }
+            if let hex = hexes.first { return hex }
         }
     }
 
@@ -900,7 +903,7 @@ final class DiscoverLifecycleCoordinator {
     /// mint (so the table protects the container's name from both sweeps from
     /// the first moment), reconcile, then the album transaction. One relations
     /// reader and one library per play: the capability read and S1-S2 ask the
-    /// same one, and the alias wait re-sends through the library the ensure used.
+    /// same one; the identity wait looks the container up by name, read-only.
     private func runAlbumPlay(_ request: DiscoverCopyRequest, copy: DiscoverCopySeams,
                               gate: @escaping DiscoverCopyGate) -> DiscoverPlayRequestOutcome {
         // Unreachable: `reserveCopyPlay` answers `.notWired` for an album without these seams.
@@ -930,9 +933,7 @@ final class DiscoverLifecycleCoordinator {
         let transaction = DiscoverAlbumTransaction(
             copy: copy, album: album, post: seams.post,
             transition: { [self] state in transition(id, to: state) },
-            awaitAlias: { [self] name, ids, playlistID, consent in
-                awaitAlias(name: name, catalogIDs: ids, playlistID: playlistID, library: library, consent: consent)
-            })
+            awaitIdentity: { [self] name in awaitIdentity(name: name) })
         return .completed(transaction.run(name: name, txn: id.uuidString, request: request, gate: gate))
     }
 
@@ -1075,6 +1076,9 @@ func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: Statu
             try AppleScriptPersistentIDReader(run: { script in
                 try backend.runMusicBlocking(script, timeout: 60)
             }).tracks(persistentIDs: hexes)
+        },
+        findPlaylistsByName: { name in
+            parseDiscoverAlbumFoundContainers(try? backend.runMusicBlocking(discoverAlbumFindContainerScript(name: name)))
         })
     seams.copy = copy
     seams.album = album

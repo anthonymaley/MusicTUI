@@ -215,6 +215,11 @@ final class FakeSpanDACMac {
     /// How many ensure replies for one playlist carry `alias: null` before it
     /// is reported (a playlist just made has no persistent ID for a moment).
     var aliasAfterEnsures = 0
+    /// The read-only find by exact name (`findPlaylists(named:)`): how many
+    /// looks at a playlist answer `[]` before Music shows it, and whether it
+    /// ever does.
+    var findsBeforeVisible = 0
+    var playlistVisibleByName = true
     /// Rewrites a playlist's track order as AppleScript reads it back.
     var containerOrder: (([String]) -> [String])?
     /// Runs inside an ensure before it answers (how a test looks at the
@@ -229,6 +234,7 @@ final class FakeSpanDACMac {
     private(set) var playlists: [String: (id: String, pid: String)] = [:]
     private(set) var creates = 0
     private var ensureCounts: [String: Int] = [:]
+    private var findCounts: [String: Int] = [:]
     /// Playlist persistent ID -> its tracks' persistent IDs, in order.
     private var playlistTracks: [String: [String]] = [:]
 
@@ -241,6 +247,18 @@ final class FakeSpanDACMac {
     }
 
     init(library: FakeAppleLibrary) { self.library = library }
+
+    /// The persistent IDs of the playlists named exactly `name`, as the
+    /// read-only `discoverAlbumFindContainerScript` reads them: none for the
+    /// first `findsBeforeVisible` looks (a playlist just made is not in Music
+    /// yet), and never while `playlistVisibleByName` is false.
+    func findPlaylists(named name: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        guard let p = playlists[name] else { return [] }
+        findCounts[name, default: 0] += 1
+        guard playlistVisibleByName, findCounts[name, default: 0] > findsBeforeVisible else { return [] }
+        return [p.pid]
+    }
 
     func ops(_ op: String) -> [[String: Any]] {
         lock.lock(); defer { lock.unlock() }
