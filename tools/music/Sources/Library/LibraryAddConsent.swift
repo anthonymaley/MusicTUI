@@ -382,6 +382,9 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
     let account: String?
     let fence: LibraryAddFence?
     let nonce: UUID
+    /// When the yes was given (A3): Companion refuses a consent older than
+    /// 24 h, or more than 5 min in the future (`consent_refused`).
+    let mintedAt: Date
 
     private enum Use {
         case unspent
@@ -408,6 +411,7 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
         self.account = account
         self.fence = fence
         self.nonce = UUID()
+        self.mintedAt = Date()
     }
 
     // MARK: Minting (the ONLY three ways; the scan test pins where they are called)
@@ -619,6 +623,8 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
             "fence": fence.map { ["label": $0.label, "value": $0.minted] as [String: Any] } as Any? ?? NSNull(),
             "origin": origin.wireName,
             "nonce": nonce.uuidString,
+            // A3: Unix seconds.
+            "minted_at": Int(mintedAt.timeIntervalSince1970),
         ]
     }
 

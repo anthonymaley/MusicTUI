@@ -100,17 +100,31 @@ func cliListenRedirect(_ action: MusicTUIAction, json: Bool, env: CLIBridgeEnv) 
     default: return false
     }
     do {
-        let status: ListenStatus
-        if op == .status, record.phase == .active || record.phase == .paused {
-            // A read: no record transition, no lock.
-            guard let poll = listen.poll(), let s = poll.status else {
-                throw ActionError(message: listen.poll()?.problem ?? companionNotReachableLine)
+        var status: ListenStatus?
+        if op == .status {
+            // `music now` (Gemini I2): ONE poll; when it says the session
+            // needs settling, recover (in the fence) and say what that found.
+            let poll = listen.poll()
+            status = poll?.status
+            if poll?.needsRecovery == true || status == nil {
+                switch try listen.recover() {
+                case .ended(let line):
+                    env.out(json ? OutputFormat(mode: .json).render(["listening": false, "line": line]) : line)
+                    return true
+                case .unreachable(let line):
+                    if status == nil { throw ActionError(message: line) }
+                case .resumed, .inFlight, .none:
+                    break
+                }
+                if status == nil { status = listen.lastStatus }
             }
-            status = s
         } else {
             status = try listen.transport(op)
         }
-        let now = listen.current.heldRecord ?? record
+        guard let now = listen.refresh().heldRecord ?? listen.current.heldRecord ?? Optional(record) else {
+            env.out(notListeningOnMacLine)
+            return true
+        }
         if json {
             env.out(OutputFormat(mode: .json).render(listenNowJSON(record: now, status: status)))
         } else {
@@ -128,19 +142,17 @@ func cliListenSeek(position: String, json: Bool, env: CLIBridgeEnv) throws -> Bo
     guard let listen = env.listen, case .held = listen.refresh() else { return false }
     do {
         guard let target = parseSeekTarget(position) else { throw ActionError(message: seekPositionUsage) }
-        var seconds = Double(target.absolute ?? 0)
-        if let delta = target.delta {
-            guard let now = listen.poll()?.status?.position else {
-                throw ActionError(message: "Couldn't read where \(companionName) is in the song, so nothing was moved.")
-            }
-            seconds = now + Double(delta)
-        }
-        let status = try listen.transport(.status, seekSeconds: seconds)
+        // A relative seek reads the engine's position in the same fence as
+        // the seek (I4): never a position read earlier.
+        let status = try target.delta.map { try listen.seek(by: Double($0)) }
+            ?? listen.seek(toSeconds: Double(target.absolute ?? 0))
         let record = listen.current.heldRecord
         if json {
             env.out(OutputFormat(mode: .json).render(record.map { listenNowJSON(record: $0, status: status) } ?? [:]))
         } else {
-            env.out("Seeked to \(formatTime(Int(max(0, seconds)))) (listening on this Mac).")
+            // Gemini O3: where Companion says it is now (it clamps).
+            let at = status.position.map { Int($0) } ?? (target.absolute ?? 0)
+            env.out("Seeked to \(formatTime(max(0, at))) (listening on this Mac).")
         }
         return true
     } catch let error as ActionError {
@@ -158,6 +170,7 @@ func listenNowLines(record: ListenSessionRecord, status: ListenStatus?) -> [Stri
     let state: String
     switch status?.state {
     case .playing?: state = "Playing"
+    case .starting?: state = "Starting"
     case .paused?: state = "Paused"
     case .stopped?: state = "Stopped"
     case nil: state = record.phase == .recovering ? "\(companionName) not reachable" : "Listening"

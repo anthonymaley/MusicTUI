@@ -896,8 +896,8 @@ final class DiscoverScene: Scene {
         let status = self.status
         // Listening on this Mac: a play goes to Companion's engine, adding
         // nothing, and MusicTUI's paused player is never reached (§2.2).
-        if let listen = listenSession, case .held = listen.refresh() {
-            try startListening(listen, ids: catalogIDs, title: musicAppTitle)
+        if let listen = listenSession, case .held(let held) = listen.refresh() {
+            try startListening(listen, ids: catalogIDs, title: musicAppTitle, expectingFence: held.fence)
             return
         }
         let player = self.cataloguePlayer
@@ -1028,17 +1028,25 @@ final class DiscoverScene: Scene {
         let fence = LibraryAddFence.routingForReplay(routing, reservation: phaseA.reservation)
         // Phase 2's [Enter]: from the capabilities the reads above already
         // fetched (no second status read).
-        let listenOffered = listenSession != nil && (ops.advertisedCapabilities?.contains(listenMacCapability) ?? false)
+        // B1: never with nothing playable to listen to.
+        let listenOffered = listenSession != nil
+            && (ops.advertisedCapabilities?.contains(listenMacCapability) ?? false)
+            && catalogIDs.contains { validCatalogueSongID($0) != nil }
         switch decision {
         case .unavailable(let why):
             throw ActionError(message: why)
         case .cantCheck(let request):
             askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
-                          title: musicAppTitle, replay: replay)
+                          listenIDs: catalogIDs, title: musicAppTitle, replay: replay)
         case .needsConsent(let plan, let request):
+            // Gemini O2: with nothing else to offer, an older Companion is
+            // refused before the prompt, not after [A].
+            if given == nil, !listenOffered, !ops.consentValidated {
+                throw ActionError(message: updateCompanionToAddFromHere)
+            }
             guard let consent = given ?? askConsent?(request) else {
                 askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
-                          title: musicAppTitle, replay: replay)
+                          listenIDs: catalogIDs, title: musicAppTitle, replay: replay)
                 return
             }
             // An older Companion is never sent a write from a play surface.
@@ -1065,7 +1073,7 @@ final class DiscoverScene: Scene {
     /// The consent prompt, on the shell. [A] re-runs the play with the
     /// consent the prompt minted; [Esc] adds nothing and plays nothing.
     private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence,
-                               listenOffered: Bool = false, title: String = "",
+                               listenOffered: Bool = false, listenIDs: [String] = [], title: String = "",
                                replay: @escaping (LibraryAddConsent) throws -> Void) {
         guard let center = promptCenter else {
             // No prompt to ask with (a test that set no seam): refuse, as
@@ -1077,7 +1085,12 @@ final class DiscoverScene: Scene {
         let status = self.status
         let actions = self.actions
         let listen = listenOffered ? listenSession : nil
-        let ids = request.ids
+        // B1: [Enter] plays the ITEM: the play's own ordered catalogue ids,
+        // repeats, owned and pending songs included, never the consent's
+        // narrower set of songs to add. B6: and only under the session fence
+        // read now, when the prompt is raised.
+        let ids = listenIDs
+        let fenceAtPrompt = listenSession?.refresh().fence
         let label = title.isEmpty ? request.title : title
         center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn,
                                         listenOnMac: listen != nil),
@@ -1091,7 +1104,8 @@ final class DiscoverScene: Scene {
                            case .listen:
                                guard let listen else { return }
                                actions.run("Listen on this Mac") {
-                                   try self?.startListening(listen, ids: ids, title: label)
+                                   try self?.startListening(listen, ids: ids, title: label,
+                                                            expectingFence: fenceAtPrompt)
                                }
                            }
                        })
@@ -1099,8 +1113,9 @@ final class DiscoverScene: Scene {
 
     /// [Enter], or a play while a session holds: Companion's engine plays
     /// `ids` on this Mac, adding nothing. The line is the active one.
-    private func startListening(_ listen: ListenSessionController, ids: [String], title: String) throws {
-        let outcome = try listen.start(ids: ids, startIndex: 0, title: title)
+    private func startListening(_ listen: ListenSessionController, ids: [String], title: String,
+                                expectingFence: Int?) throws {
+        let outcome = try listen.start(ids: ids, startIndex: 0, title: title, expectingFence: expectingFence)
         let record: ListenSessionRecord
         switch outcome { case .started(let r, _), .replaced(let r, _): record = r }
         status.post(listenActiveLine(savedName: record.savedRoute.displayName, phase: record.phase, width: 200),
@@ -1283,7 +1298,11 @@ final class DiscoverScene: Scene {
     private func playUnderReservation(_ b: DiscoverLibraryPhaseB, hexByID: [String: String],
                                       note: String? = nil) throws {
         var thrown: Error?
-        let check = try routing.whileReserved(b.reservation) {
+        // Off the Mac DAC route the play runs under the output lock with the
+        // listening record checked there (B6); on it, the route's own M3
+        // checks the record under the lock.
+        let offRoute = !(cataloguePlayer.seams.route?.isOn() ?? false)
+        let check = try routing.whileReserved(b.reservation, holdingOutputLock: offRoute) {
             do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context, note: note) } catch { thrown = error }
         }
         if let thrown { throw thrown }

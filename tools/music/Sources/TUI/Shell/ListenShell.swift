@@ -56,7 +56,7 @@ func performListenGlobal(_ op: ListenGlobalOp, listen: ListenSessionController) 
 func listenRecoveryLine(_ outcome: ListenRecovery?) -> String? {
     switch outcome {
     case .ended(let line)?, .unreachable(let line)?: return line
-    case .resumed?, .none?, nil: return nil
+    case .resumed?, .inFlight?, .none?, nil: return nil
     }
 }
 

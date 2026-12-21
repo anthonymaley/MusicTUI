@@ -329,7 +329,8 @@ final class ListenIntegrationTests: XCTestCase {
         try performListenGlobal(.toggle, listen: listen)
         try performListenGlobal(.next, listen: listen)
         try performListenGlobal(.previous, listen: listen)
-        XCTAssertEqual(rig.companion.listenOps, ["listen.start", "listen.pause", "listen.next", "listen.previous"])
+        XCTAssertEqual(rig.companion.listenOps,
+                       ["listen.start", "listen.status", "listen.pause", "listen.next", "listen.previous"])
     }
 
     func testTheHelpNamesTheReturnKeyOnNowAndOutput() {

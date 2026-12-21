@@ -573,7 +573,13 @@ final class MacRoutePlayer {
                 return !self.closing
             },
             streamWait: streamWait)
-        let result = transition.run(RateTransitionPlan(command: command, sound: sound, isCurrent: isCurrent),
+        // B6: the listening record is checked again where the play happens,
+        // under the output lock (M3's revalidation), so a session that started
+        // since this play was reserved wins and nothing plays.
+        let result = transition.run(RateTransitionPlan(command: command, sound: sound,
+                                                       isCurrent: { [weak self] in
+                                                           isCurrent() && !(self?.listenHolds() ?? false)
+                                                       }),
                                     token: reserved)
         record(result, playlist: playlist, position: position, persistentID: persistentID)
         evidence.record(result)
@@ -642,7 +648,10 @@ final class MacRoutePlayer {
             allowCorrection: { false })
         let result = transition.run(
             RateTransitionPlan(command: .station, sound: .other(start: start),
-                               isCurrent: { [weak self] in isCurrent() && (self?.isLatestRequest(reservation.serial) ?? true) }),
+                               isCurrent: { [weak self] in
+                                   isCurrent() && (self?.isLatestRequest(reservation.serial) ?? true)
+                                       && !(self?.listenHolds() ?? false)
+                               }),
             token: reservation.token)
         evidence.record(result)
         reportStarted(result, persistentID: nil, subject: subject)

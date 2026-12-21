@@ -259,7 +259,7 @@ final class PlaybackPoller {
     /// Now, read from the listen engine.
     private func tickFromListen(_ poll: ListenPoll) {
         let outcome: PollOutcome
-        if let status = poll.status {
+        if let status = poll.status, status.state != .starting {
             outcome = listenOutcome(status)
             lastListenOutcome = outcome
         } else {
@@ -279,6 +279,8 @@ final class PlaybackPoller {
         case .playing: np.state = "playing"
         case .paused: np.state = "paused"
         case .stopped: return .stopped
+        // A start in flight: the screen keeps what it showed.
+        case .starting: return lastListenOutcome
         }
         let pos = Self.safeWholeSeconds(status.position)
         if let total = Self.safeWholeSeconds(status.duration), total >= 1 {

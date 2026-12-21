@@ -703,6 +703,87 @@ extension AddConsentPromptTests {
         _ = listen
     }
 
+    /// B1: [Enter] plays the ITEM, in its order, through the real prompt
+    /// callback: owned songs, repeats and pending additions included, never
+    /// the consent's narrower set of songs to add.
+    func testEnterPlaysTheWholeItemInOrderWhateverItsMembership() throws {
+        // Mixed ownership: 802 is his.
+        do {
+            let (r, l, _) = try listenRig(offered: true)
+            r.lib.own(catalogueID: "802", name: "Song 2", artist: "Artist", album: "Kid A")
+            playAlbum(r)
+            XCTAssertTrue(r.center.lines?.contains { $0.contains("Add 3 songs") } ?? false)
+            r.center.paint().handle(.enter)
+            drain(r.actions)
+            XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ["801", "802", "803", "804"])
+            XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
+        }
+        // Repeats: a playlist with a song twice.
+        do {
+            let (r, l, _) = try listenRig(offered: true)
+            let ids = ["801", "802", "801"]
+            r.scene.playCatalogSlice(catalogIDs: ids, containerTitle: "Mix", trackName: "Song 1", read: r.read,
+                                     copy: nil, albumTitle: nil, nowRows: nil)
+            drain(r.actions)
+            r.center.paint().handle(.enter)
+            drain(r.actions)
+            XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ids)
+        }
+        // Pending additions (an earlier add sent 803): no consent prompt
+        // asks for them, and [Enter] still plays them.
+        do {
+            let (r, l, _) = try listenRig(offered: true)
+            try r.scene.pendingAdds?.update { $0.append(PendingLibraryAdd(
+                txn: "earlier", title: "Kid A", storefront: nil, account: nil, destination: "library",
+                orderedIDs: ["803"], preexisting: [], authorized: ["803"],
+                batches: [PendingLibraryAddBatch(ids: ["803"], outcome: .sending)], songs: [:])) }
+            playAlbum(r)
+            r.center.paint().handle(.enter)
+            drain(r.actions)
+            XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ["801", "802", "803", "804"])
+        }
+        // Membership can't be checked at all: the consent request has NO ids,
+        // and [Enter] still plays the item.
+        do {
+            let (r, l, _) = try listenRig(offered: true)
+            r.mac.offersRelations = false
+            playAlbum(r)
+            XCTAssertTrue(r.center.lines?.contains { $0.contains("[Enter]") } ?? false)
+            r.center.paint().handle(.enter)
+            drain(r.actions)
+            XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ["801", "802", "803", "804"])
+            XCTAssertEqual(l.record?.phase, .active)
+        }
+    }
+
+    /// B6: the prompt's [Enter] is bound to the session fence when it was
+    /// raised. A session that started (or came and went) since refuses it.
+    func testEnterIsRefusedWhenTheSessionMovedSinceThePrompt() throws {
+        let (r, l, _) = try listenRig(offered: true)
+        playAlbum(r)
+        // Another process starts and ends a session while the prompt waits.
+        let cli = l.controller("cli 9")
+        try cli.start(ids: ["999"], title: "Elsewhere")
+        try cli.returnToSavedOutput()
+        let before = l.companion.requests.count
+        r.center.paint().handle(.enter)
+        drain(r.actions)
+        XCTAssertEqual(l.companion.requests.count, before, "nothing was sent")
+        XCTAssertEqual(r.status.current()?.text, listenChangedSinceLine)
+        XCTAssertNil(l.record)
+    }
+
+    /// Gemini O2: an older Companion (no consent validation) with nothing else
+    /// to offer is refused before the prompt, not after [A].
+    func testAnOlderCompanionWithNothingToOfferIsRefusedBeforeThePrompt() throws {
+        let r = try rig()
+        r.mac.validatesConsent = false
+        playAlbum(r)
+        XCTAssertFalse(r.center.isShowing)
+        XCTAssertEqual(r.status.current()?.text, updateCompanionToAddFromHere)
+        XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
+    }
+
     func testThePromptWithEnterRendersWholeAtNarrowAndWideWidths() {
         let request = LibraryAddConsentRequest.addSongs(title: "Kid A", ids: ["1", "2", "3"], addCount: 2, alreadyOwned: 1)
         for listen in [false, true] {

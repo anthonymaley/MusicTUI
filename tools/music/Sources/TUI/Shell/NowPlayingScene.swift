@@ -1598,8 +1598,9 @@ final class NowPlayingScene: Scene {
         actions.run("Seek") { [routing, backend, listenSession] in
             // Listening on this Mac: Companion's engine seeks (Option B §2.2).
             if let listen = listenSession, case .held = listen.refresh() {
-                let from = listen.lastStatus?.position ?? 0
-                _ = try listen.transport(.status, seekSeconds: max(0, from + offset))
+                // From where the engine IS, read in the seek's own fence
+                // (I4, Gemini I5): never a cached or missing position.
+                _ = try listen.seek(by: offset)
                 return
             }
             try routing.perform(.seek,
@@ -1628,7 +1629,7 @@ final class NowPlayingScene: Scene {
         let stamp = hit.stamp
         actions.run("Seek") { [routing, backend, listenSession] in
             if let listen = listenSession, case .held = listen.refresh() {
-                _ = try listen.transport(.status, seekSeconds: clamped)
+                _ = try listen.seek(toSeconds: clamped)
                 return
             }
             try routing.perform(.seek, expecting: stamp,

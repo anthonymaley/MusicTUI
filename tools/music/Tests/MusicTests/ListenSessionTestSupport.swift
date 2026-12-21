@@ -45,6 +45,7 @@ final class FakeListenCompanion {
     private(set) var position: Double = 0
     /// Ops after which the engine ANSWERS with a state other than the truth,
     /// for a start that says ok but is not playing.
+    /// The state a start leaves (and answers): `.starting` is A2's in flight.
     var startAnswersState: ListenStatus.State?
     /// A start whose reply carries another token.
     var startAnswersWrongToken = false
@@ -52,6 +53,13 @@ final class FakeListenCompanion {
     /// session id and token across a restart, which the contract does not
     /// promise: the client must still notice the instance changed).
     var answerAsAnotherInstance = false
+    /// A start that touches the old queue, installs the new identity, then
+    /// fails (A1: `player_failed` with the current listen).
+    var startFailsAfterMutation = false
+    /// A start in flight (A2) completes.
+    func finishStart() { lock.lock(); if state == .starting { state = .playing }; lock.unlock() }
+    /// Something resumed the session (a media key).
+    func resumeFromOutside() { lock.lock(); state = .playing; lock.unlock() }
     /// Whether a session refusal carries the current `listen` object, as
     /// MusicTUI Companion's does (false: an older one that sends none).
     var refusalCarriesListen = true
@@ -102,16 +110,30 @@ final class FakeListenCompanion {
         guard op.hasPrefix("listen."), servesListen else {
             return Self.error(op, "unknown_op", "unknown op \(op)")
         }
-        guard licensed else { return Self.error(op, "unlicensed", "MusicTUI Companion's trial has ended.") }
+        // Pause, stop and status are served unlicensed (so whatever plays can
+        // be seen and silenced); everything that plays is refused.
+        guard licensed || ["listen.pause", "listen.stop", "listen.status"].contains(op) else {
+            return Self.error(op, "unlicensed", "MusicTUI Companion's trial has ended.")
+        }
         let session = body["session_id"] as? String ?? ""
         let token = body["queue_token"] as? String ?? ""
         if op == "listen.start" {
+            // A1: `expect` must name the current session, or nothing changes.
+            if let expect = body["expect"] as? [String: Any],
+               expect["session_id"] as? String != sessionID || expect["queue_token"] as? String != queueToken {
+                return Self.error(op, "stale_session", "That listening session isn't the current one; nothing changed.",
+                                  listen: listenObject())
+            }
             ids = body["ids"] as? [String] ?? []
             index = body["start_index"] as? Int ?? 0
             sessionID = session; queueToken = token; position = 0
-            state = .playing
+            if startFailsAfterMutation {
+                // A1: the old queue was touched; the new identity is current, stopped.
+                state = .stopped
+                return Self.error(op, "player_failed", "The song couldn't be played.", listen: listenObject())
+            }
+            state = startAnswersState ?? .playing
             var reply = listenObject()
-            if let forced = startAnswersState { reply = listenObject(state: forced) }
             if startAnswersWrongToken { reply = listenObject(token: "not-yours") }
             return #"{"ok":true,"op":"listen.start","listen":\#(reply)}"#
         }
@@ -161,12 +183,18 @@ final class FakeListenWorld {
     var route = ListenSavedRoute(outputMode: "music_app", macDACRoute: false, airPlayNames: ["Kitchen", "Office"],
                                  dacUID: nil, dacName: nil, routingEpoch: 0, displayName: "Kitchen + Office")
     var restoreAnswer: ListenRouteRestore = .verified
+    /// Independent evidence that no Companion process exists (B4).
+    var companionAbsent = false
     private(set) var rateFence = 0
     private var ids = 0
     /// Whether MusicTUI's own player is playing, as the fake sees it.
     private(set) var musicTUIPlaying = true
 
     func note(_ e: String) { lock.lock(); events.append(e); lock.unlock() }
+
+    /// Something resumed MusicTUI's own player during the session.
+    func resumeMusicTUI() { lock.lock(); musicTUIPlaying = true; lock.unlock() }
+    var pauses: Int { lock.lock(); defer { lock.unlock() }; return events.filter { $0 == "pause" }.count }
 
     func seams(writer: String) -> ListenSessionSeams {
         ListenSessionSeams(
@@ -186,6 +214,7 @@ final class FakeListenWorld {
                 self.rateFence += 1
                 return self.rateFence
             },
+            companionAbsent: { [self] in self.companionAbsent },
             newID: { [self] in
                 self.lock.lock(); defer { self.lock.unlock() }
                 self.ids += 1

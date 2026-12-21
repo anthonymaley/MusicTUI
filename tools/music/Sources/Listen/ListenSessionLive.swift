@@ -15,23 +15,25 @@ func parseSelectedAirPlayNameList(_ raw: String?) -> [String]? {
         .filter { !$0.isEmpty }
 }
 
-/// Sets Music's AirPlay selection to exactly the named devices, by name.
-/// A name Music no longer has is skipped (the read-back then says so); with
-/// none found it changes nothing. Run inside `tell application "Music"`
-/// (`AppleScriptBackend.runMusicBlocking`). Variable names avoid Music's own
-/// terms (`active`, `left`, `name` and so on are taken).
-func setAirPlayDevicesByNameScript(_ names: [String]) -> String {
-    let list = names.map { "\"\(escapeAppleScriptString($0))\"" }.joined(separator: ", ")
+/// One AirPlay device selected or not, by name, as its OWN osascript call
+/// (the repo's per-device form, never a batched list: the -50 rule in
+/// SpeakersScene and RouteHealer). The device is resolved with `exists`
+/// inside `try`, so a speaker Music no longer has answers "missing" instead of
+/// failing the restore. Run inside `tell application "Music"`
+/// (`AppleScriptBackend.runMusicBlocking`). Answers "ok", "missing" or
+/// "failed". Variable names avoid Music's own terms.
+func setAirPlayDeviceSelectedScript(_ name: String, selected: Bool) -> String {
+    let esc = escapeAppleScriptString(name)
     return """
-    set wantedNames to {\(list)}
-    set pickedDevices to {}
-    repeat with oneName in wantedNames
-        try
-            set end of pickedDevices to (AirPlay device (contents of oneName))
-        end try
-    end repeat
-    if (count of pickedDevices) > 0 then set current AirPlay devices to pickedDevices
-    return (count of pickedDevices) as text
+    try
+        if exists AirPlay device "\(esc)" then
+            set selected of AirPlay device "\(esc)" to \(selected)
+            return "ok"
+        end if
+        return "missing"
+    on error errorText
+        return "failed"
+    end try
     """
 }
 
@@ -41,20 +43,40 @@ func sameAirPlaySelection(_ a: [String], _ b: [String]) -> Bool {
 }
 
 /// Restores the AirPlay selection by name and verifies it, through `run`
-/// (`(script) -> answer or nil`). The Mac DAC route has nothing to verify by
-/// name: its choice is `mac-route.json`, which a session never writes.
+/// (`(script) -> answer or nil`): each saved speaker is selected first, one
+/// call each, then each speaker not saved is deselected (so the selection is
+/// never emptied on the way), then it is read back. A selection that could
+/// not be read (at Start or now) is never mistaken for an empty one: it is an
+/// incomplete restore. The Mac DAC route has nothing to verify by name: its
+/// choice is `mac-route.json`, which a session never writes.
 func restoreAirPlaySelection(_ saved: ListenSavedRoute, run: (String) -> String?) -> ListenRouteRestore {
     if saved.macDACRoute { return .notChecked("the Mac DAC route") }
-    guard !saved.airPlayNames.isEmpty else { return .notChecked("no AirPlay speakers were selected") }
-    guard let now = parseSelectedAirPlayNameList(run(selectedAirPlayNamesScript())) else {
-        return .notChecked("the AirPlay selection could not be read")
+    guard let names = saved.airPlayNames else {
+        return .notChecked("the selection couldn't be read when listening started", incomplete: true)
     }
-    if sameAirPlaySelection(now, saved.airPlayNames) { return .verified }
-    _ = run(setAirPlayDevicesByNameScript(saved.airPlayNames))
-    guard let after = parseSelectedAirPlayNameList(run(selectedAirPlayNamesScript())) else {
-        return .notChecked("the AirPlay selection could not be read")
+    guard !names.isEmpty else { return .notChecked("no AirPlay speakers were selected") }
+    guard let now = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())) else {
+        return .notChecked("the selection couldn't be read", incomplete: true)
     }
-    return sameAirPlaySelection(after, saved.airPlayNames) ? .verified : .mismatch(found: after)
+    if sameAirPlaySelection(now, names) { return .verified }
+    var missing: [String] = []
+    for name in names where !now.contains(name) {
+        switch run(setAirPlayDeviceSelectedScript(name, selected: true))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "ok"?: break
+        default: missing.append(name)
+        }
+    }
+    if let middle = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())),
+       middle.contains(where: names.contains) {
+        for extra in middle where !names.contains(extra) {
+            _ = run(setAirPlayDeviceSelectedScript(extra, selected: false))
+        }
+    }
+    guard let after = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())) else {
+        return .notChecked("the selection couldn't be read back", incomplete: true)
+    }
+    return sameAirPlaySelection(after, names) ? .verified : .mismatch(found: after, missing: missing)
 }
 
 extension ListenSessionController {
@@ -73,13 +95,14 @@ extension ListenSessionController {
             confirmMusicTUIPaused: liveMusicAppPauseConfirmation,
             readRoute: {
                 let onRoute = routing.macRouteStore.isOn
-                let names = parseSelectedAirPlayNameList(run(selectedAirPlayNamesScript())) ?? []
+                // Nil when the read failed: never confused with no speakers.
+                let names = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript()))
                 var dacName: String?
                 if onRoute {
                     dacName = ((try? routing.dataClient().control.status())?.output?.name).flatMap { $0.isEmpty ? nil : $0 }
                 }
                 let display = onRoute ? (dacName ?? "your DAC")
-                    : (names.isEmpty ? musicTUIOutputName : names.joined(separator: " + "))
+                    : ((names ?? []).isEmpty ? musicTUIOutputName : (names ?? []).joined(separator: " + "))
                 return ListenSavedRoute(outputMode: routing.mode.storedValue, macDACRoute: onRoute,
                                         airPlayNames: names, dacUID: nil, dacName: dacName,
                                         routingEpoch: routing.epoch, displayName: display)
@@ -88,6 +111,12 @@ extension ListenSessionController {
             suspendRateFollow: {},
             resumeRateFollow: { _ in },
             takeRateFence: { try RateFence(lock: lock).beginHoldingLock(.pause, owner: owner).fence },
+            // B4: no Companion process, established independently of a
+            // connect (LaunchServices AND no socket file).
+            companionAbsent: {
+                !routing.macStarter.isRunning
+                    && !FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
+            },
             writer: "\(surface.rawValue) \(getpid())")
         return ListenSessionController(store: store, ordering: routing, engine: { ListenWireClient.mac() },
                                        seams: seams, surface: surface)

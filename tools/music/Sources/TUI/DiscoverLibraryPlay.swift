@@ -233,6 +233,34 @@ func selectedAirPlayNamesScript() -> String {
     """
 }
 
+/// The selected AirPlay device names, telling a selection that could not be
+/// read ("<<unreadable>>", or no answer at all) from a genuinely empty one
+/// (I1): every answer that is a reading starts "<<ok>>". Read-only.
+func selectedAirPlayNamesStrictScript() -> String {
+    """
+    set fs to (ASCII character 31)
+    set out to ""
+    try
+        set selNames to name of (every AirPlay device whose selected is true)
+    on error
+        return "<<unreadable>>"
+    end try
+    repeat with i from 1 to (count of selNames)
+        if out is not "" then set out to out & fs
+        set out to out & (item i of selNames)
+    end repeat
+    return "<<ok>>" & out
+    """
+}
+
+/// The names of a `selectedAirPlayNamesStrictScript` answer; nil when it is
+/// not a reading (empty array: genuinely none selected).
+func parseSelectedAirPlayNamesStrict(_ raw: String?) -> [String]? {
+    guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), raw.hasPrefix("<<ok>>") else { return nil }
+    return String(raw.dropFirst("<<ok>>".count)).split(separator: asFieldSep)
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+}
+
 /// "Kitchen + Office" from the script's answer; nil when it named none.
 func parseSelectedAirPlayNames(_ raw: String?) -> String? {
     guard let raw else { return nil }

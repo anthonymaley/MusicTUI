@@ -296,7 +296,12 @@ func runShell(noMouse: Bool = false) {
     poller.listen = listen
     poller.onListenNeedsRecovery = {
         listenRecovery.schedule(enqueue: { actions.enqueueQuiet($0) }, recover: {
-            if let line = listenRecoveryLine(try? listen.recover()) { status.post(line, untilStateChange: true) }
+            // A short wait for the lock: a transition another process is
+            // running is left to finish, not judged abandoned (B3).
+            let outcome = try? listen.recover(lockTimeout: listenPollRecoveryLockWait)
+            if let line = listenRecoveryLine(outcome) { status.post(line, untilStateChange: true) }
+            // Gemini O5: an ended session announces the Mac route again, as `o` does.
+            if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
         })
     }
     // One owner for Discover containers: admission after the launch sweep,

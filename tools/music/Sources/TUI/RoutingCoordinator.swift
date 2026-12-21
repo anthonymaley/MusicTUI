@@ -79,6 +79,10 @@ struct RoutingReservation: Equatable {
     let epoch: Int
     let dataEpoch: Int
     let playSerial: Int
+    /// The durable listening-session fence at the reservation (B6): another
+    /// process's listen start or Return moves it, which this process's epochs
+    /// and play serial never see. Nil: no listening record composed.
+    var listenFence: Int? = nil
 }
 enum RoutingReservationCheck: Equatable { case holds, sourceChanged, superseded }
 
@@ -856,7 +860,8 @@ final class RoutingCoordinator {
         guard case .consistent(.spandacMac, .musicApp) = composedSelection() else {
             throw ActionError(message: sourceChangedNothingPlayed)
         }
-        return RoutingReservation(epoch: _epoch, dataEpoch: _dataEpoch, playSerial: _playSerial)
+        return RoutingReservation(epoch: _epoch, dataEpoch: _dataEpoch, playSerial: _playSerial,
+                                  listenFence: listenStore?.read().fence)
     }
 
     /// Whether `reservation` still holds, read without entering the ordering
@@ -867,7 +872,18 @@ final class RoutingCoordinator {
         state.lock(); defer { state.unlock() }
         guard case .consistent(.spandacMac, .musicApp) = composedSelection(),
               (_epoch, _dataEpoch) == (reservation.epoch, reservation.dataEpoch) else { return .sourceChanged }
-        return _playSerial == reservation.playSerial ? .holds : .superseded
+        guard _playSerial == reservation.playSerial else { return .superseded }
+        // A listening session started, or came and went, since: it speaks
+        // for itself, and this play says nothing.
+        return listenFenceHolds(reservation) ? .holds : .superseded
+    }
+
+    /// Whether no listening session holds and the durable session fence is
+    /// still the reservation's (B6).
+    private func listenFenceHolds(_ reservation: RoutingReservation) -> Bool {
+        guard let listenStore else { return true }
+        let read = listenStore.read()
+        return !read.holds && read.fence == reservation.listenFence
     }
 
     /// PHASE B's gate. Enters the ordering boundary with the same re-entry
@@ -877,9 +893,16 @@ final class RoutingCoordinator {
     /// order: `.sourceChanged` first, then `.superseded`. `body` ran only for
     /// `.holds`. Throws only the re-entry error, or what `body` throws.
     ///
-    /// It does not take the cross-process output lock: a play never does, only
-    /// a switch.
-    func whileReserved(_ reservation: RoutingReservation,
+    /// It takes the cross-process output lock only with `holdingOutputLock`
+    /// (below); otherwise, as before, only a switch does.
+    ///
+    /// B6: the durable listening-session fence is checked too (another
+    /// process's listen start or Return supersedes the reservation). With
+    /// `holdingOutputLock`, the check and `body` run under the output lock, so
+    /// no listen start can come between them; a body that takes the lock
+    /// itself (the Mac DAC route's transition, whose M3 checks the record
+    /// under it) passes false.
+    func whileReserved(_ reservation: RoutingReservation, holdingOutputLock: Bool = false,
                        _ body: () throws -> Void) throws -> RoutingReservationCheck {
         try exclusively {
             state.lock()
@@ -890,8 +913,20 @@ final class RoutingCoordinator {
             guard case .consistent(.spandacMac, .musicApp) = now,
                   epochs == (reservation.epoch, reservation.dataEpoch) else { return .sourceChanged }
             guard serial == reservation.playSerial else { return .superseded }
-            try body()
-            return .holds
+            guard listenFenceHolds(reservation) else { return .superseded }
+            guard holdingOutputLock, listenStore != nil, let outputLock else {
+                try body()
+                return .holds
+            }
+            do {
+                return try outputLock.withLock {
+                    guard listenFenceHolds(reservation) else { return .superseded }
+                    try body()
+                    return .holds
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
         }
     }
 
@@ -1075,11 +1110,12 @@ final class RoutingCoordinator {
     /// against the one held in memory (another process that moved it refuses,
     /// as a switch does). No coordinator branch may call it: it is not
     /// re-entrant.
-    func withListenFence<T>(_ body: () throws -> T) throws -> T {
+    func withListenFence<T>(timeout: TimeInterval = OutputLock.defaultTimeout,
+                            _ body: () throws -> T) throws -> T {
         try exclusively {
             guard let outputLock else { return try body() }
             do {
-                return try outputLock.withLock {
+                return try outputLock.withLock(timeout: timeout) {
                     guard store.mode() == mode else {
                         throw ActionError(message: surface == .cli ? OutputLock.cliModeChangedMessage(now: store.mode())
                                                                    : OutputLock.tuiModeChangedMessage)
