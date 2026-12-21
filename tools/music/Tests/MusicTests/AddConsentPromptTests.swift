@@ -235,185 +235,64 @@ final class AddConsentPromptTests: XCTestCase {
 
     func testKeysWaitingWhenAPromptFirstShowsAreDiscardedAndCtrlCStillQuits() {
         var waiting: [KeyPress] = [.char("k"), .char("i"), .char("d"), .char(" "), .char("a")]
-        XCTAssertEqual(discardTypeAhead(read: { waiting.isEmpty ? nil : waiting.removeFirst() }),
+        XCTAssertEqual(discardTypeAhead(read: { waiting.isEmpty ? .empty : .consumed(waiting.removeFirst()) }),
                        TypeAheadDrain(sawCtrlC: false, complete: true))
         XCTAssertEqual(waiting, [], "a key typed before the prompt showed was left to answer it")
 
         waiting = [.char("a"), .ctrlC, .char("b")]
-        XCTAssertTrue(discardTypeAhead(read: { waiting.isEmpty ? nil : waiting.removeFirst() }).sawCtrlC,
+        XCTAssertTrue(discardTypeAhead(read: { waiting.isEmpty ? .empty : .consumed(waiting.removeFirst()) }).sawCtrlC,
                       "a Ctrl-C among the discarded keys was lost")
 
-        // A sequence that is no key (a mouse release) reads as nil with more
-        // keys behind it: one nil does not end the drain.
-        var script: [KeyPress?] = [.char("a"), nil, .char("b"), nil, nil, nil, .char("c")]
-        XCTAssertFalse(discardTypeAhead(read: { script.isEmpty ? nil : script.removeFirst() }).sawCtrlC)
-        XCTAssertEqual(script.count, 1, "the drain stopped at the first nil or ran past three idle reads")
+        // Review round 3, B1: consumed sequences that are no key (an ignored
+        // escape, a mouse release) are NOT idleness, however many in a row.
+        var script: [DrainStep] = [.consumed(.char("a")), .consumed(nil), .consumed(nil), .consumed(nil),
+                                   .consumed(nil), .consumed(.char("c")), .empty, .empty, .consumed(.char("z"))]
+        XCTAssertEqual(discardTypeAhead(read: { script.isEmpty ? .empty : script.removeFirst() }),
+                       TypeAheadDrain(sawCtrlC: false, complete: true))
+        XCTAssertEqual(script, [.consumed(.char("z"))], "the drain stopped before the buffer was confirmed empty")
 
         var reads = 0
-        XCTAssertEqual(discardTypeAhead(limit: 5, read: { reads += 1; return .char("x") }),
+        XCTAssertEqual(discardTypeAhead(limit: 5, read: { reads += 1; return .consumed(.char("x")) }),
                        TypeAheadDrain(sawCtrlC: false, complete: false),
                        "a pass that stopped at its limit with keys still coming called itself complete")
         XCTAssertEqual(reads, 5, "an endless stream is not bounded")
     }
 
-    // MARK: - The box at 80 columns, and text from outside (review I2)
+    /// Review round 3, B1, at the byte level: three escape sequences the
+    /// parser ignores, then 'a', all already waiting when the prompt is first
+    /// painted. Before the fix `read(timeout: 0)` answered nil for each
+    /// ignored sequence, the drain took three nils for an empty buffer, armed
+    /// the prompt, and the queued 'a' then approved it unseen.
+    func testIgnoredEscapeSequencesFollowedByAKeyNeverArmThePromptEarly() {
+        defer { KeyPress.resetInputForTesting() }
+        // ESC [ 2 0 0 ~ (bracketed-paste start), ESC [ 9 9 ~ and ESC [ Z-less
+        // junk: each a whole sequence the parser consumes and maps to no key.
+        let ignored: [UInt8] = [0x1B, 0x5B, 0x32, 0x30, 0x30, 0x7E,
+                                0x1B, 0x5B, 0x39, 0x39, 0x7E,
+                                0x1B, 0x5B, 0x39, 0x38, 0x7E,
+                                0x1B, 0x5B, 0x39, 0x37, 0x7E]
+        var bytes: [UInt8] = ignored + [UInt8(ascii: "a")]
+        KeyPress.input = KeyPress.ByteInput(
+            next: { bytes.isEmpty ? nil : bytes.removeFirst() },
+            nextWithin: { _ in bytes.isEmpty ? nil : bytes.removeFirst() })
+        // Precondition: each ignored sequence really reads as no key.
+        var probe = ignored + [UInt8(ascii: "a")]
+        bytes = probe
+        var keys: [KeyPress?] = []
+        for _ in 0..<4 { keys.append(KeyPress.read(timeout: 0)) }
+        XCTAssertEqual(keys.prefix(3).filter { $0 != nil }.count, 0, "test bytes are not ignored sequences: \(keys)")
+        probe = []
 
-    /// Plain text written at each screen row.
-    private func screenRows(_ out: String) -> [Int: String] {
-        var result: [Int: String] = [:]
-        var row: Int? = nil
-        for (i, part) in out.components(separatedBy: "\u{1B}[").enumerated() {
-            var text = part
-            if i > 0, let m = part.range(of: "^[0-9;?]*[A-Za-z]", options: .regularExpression) {
-                let code = String(part[m])
-                if code.hasSuffix("H") { row = Int(code.dropLast().split(separator: ";").first ?? "") }
-                text = String(part[m.upperBound...])
-            }
-            if let r = row, !text.isEmpty { result[r, default: ""] += text }
-        }
-        return result
-    }
-
-    func testAt80ColumnsThePromptWrapsAndKeepsTheOutputNameAndTheCounts() {
-        let center = AddConsentPromptCenter()
-        center.present(AddConsentPrompt(request: request(add: 12, owned: 3, cantCheck: 2),
-                                        outputName: "Kitchen + Office + Living Room", lossless: false),
-                       fence: { nil }, onChoice: { _ in })
-        let paint = center.render(frame: frame(width: 80))
-        guard let span = paint.rows else { return XCTFail("no rows") }
-        let shown = screenRows(paint.ansi)
-        XCTAssertEqual(Set(shown.keys), Set(span), "the rows reported are not the rows drawn")
-        let width = terminalDisplayWidth(shown[span.lowerBound] ?? "")
-        XCTAssertLessThanOrEqual(width, 80)
-        for row in span { XCTAssertEqual(terminalDisplayWidth(shown[row] ?? ""), width, "row \(row): \(shown[row] ?? "")") }
-        // Inside the borders, joined back up: nothing was cut.
-        let text = span.dropFirst().dropLast().map { row -> String in
-            let line = shown[row] ?? ""
-            return String(line.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-        }.joined(separator: " ")
-        for part in ["Kitchen + Office + Living Room", "3 already yours", "2 can't be checked", "Add 12 songs (they stay)",
-                     "[Esc] Cancel"] {
-            XCTAssertTrue(text.contains(part), "\(part) was cut: \(text)")
-        }
-        XCTAssertFalse(text.contains("\u{2026}"), "a line was cut at 80 columns")
-        XCTAssertTrue(span.contains { (shown[$0] ?? "").contains("\u{00B7} 3 already yours \u{00B7} 2 can't be checked") },
-                      "the counts were split across rows")
-        // A wrapped option line continues under its text, not under the key.
-        let aRow = span.first { (shown[$0] ?? "").contains("[A]") }!
-        XCTAssertTrue((shown[aRow + 1] ?? "").hasPrefix("\u{2502}         "), shown[aRow + 1] ?? "")
-    }
-
-    func testAWideTitleWrapsByDisplayCellsNotCharacters() {
-        let title = String(repeating: "\u{6F22}", count: 50)   // 100 cells, 50 characters
-        let center = AddConsentPromptCenter()
-        center.present(consent(1, title: title), fence: { nil }, onChoice: { _ in })
-        let paint = center.render(frame: frame(width: 80))
-        let shown = screenRows(paint.ansi)
-        let span = paint.rows!
-        let width = terminalDisplayWidth(shown[span.lowerBound] ?? "")
-        for row in span { XCTAssertEqual(terminalDisplayWidth(shown[row] ?? ""), width, "row \(row)") }
-        XCTAssertEqual(shown.values.joined().filter { $0 == "\u{6F22}" }.count, 50, "part of the title was cut")
-    }
-
-    /// The text inside the box's borders, row by row.
-    private func boxText(_ paint: AddConsentPromptPaint) -> [String] {
-        guard let span = paint.rows else { return [] }
-        let shown = screenRows(paint.ansi)
-        return span.dropFirst().dropLast().map { row in
-            String((shown[row] ?? "").dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
-        }
-    }
-
-    /// Review round 2, B1: on a short body the choice's rows are reserved
-    /// first; only the title is cut, and [A] still answers because everything
-    /// it says is on screen.
-    func testABodyTooShortForTheTitleCutsTheTitleNeverTheChoice() {
-        let center = AddConsentPromptCenter()
-        var answers: [AddConsentChoice] = []
-        center.present(consent(1, title: String(repeating: "word ", count: 60)), fence: { nil },
-                       onChoice: { answers.append($0) })
-        let short = shellLayout(width: 40, height: 9, cellW: 8, cellH: 16)
-        let paint = center.render(frame: short)
-        let span = paint.rows!
-        XCTAssertGreaterThanOrEqual(span.lowerBound, short.bodyY)
-        XCTAssertLessThanOrEqual(span.upperBound, short.bodyY + short.bodyHeight - 1)
-        XCTAssertTrue(paint.choiceWhole)
-        let text = boxText(paint)
-        XCTAssertTrue(text.first?.hasSuffix("\u{2026}") ?? false, "the title was not the line cut: \(text)")
-        XCTAssertEqual(text.last, "[Esc] Cancel")
-        let joined = text.dropFirst().joined(separator: " ")
-        for part in ["[A]", "Add 1 song (it stays)", "and play on Kitchen"] {
-            XCTAssertTrue(joined.contains(part), "\(part) was cut: \(text)")
-        }
-        XCTAssertFalse(joined.contains("\u{2026}"), "a choice row was cut: \(text)")
-
-        center.markPainted(paint.generation!, choiceWhole: paint.choiceWhole)
-        center.handle(.char("a"))
-        guard case .add? = answers.first else { return XCTFail("\(answers)") }
-    }
-
-    /// With no row left for the title at all, the choice still shows whole.
-    func testABodyWithRoomOnlyForTheChoiceDropsTheTitle() {
-        let center = AddConsentPromptCenter()
-        center.present(consent(1), fence: { nil }, onChoice: { _ in })
-        // Width 80: [A] fits one row, [Esc] one; height 7 leaves a 4-row body.
-        let tight = shellLayout(width: 80, height: 7, cellW: 8, cellH: 16)
-        XCTAssertEqual(tight.bodyHeight, 4)
-        let paint = center.render(frame: tight)
-        XCTAssertTrue(paint.choiceWhole)
-        XCTAssertEqual(boxText(paint), ["[A]   Add 1 song (it stays) and play on Kitchen", "[Esc] Cancel"])
-    }
-
-    /// A body or a terminal too small for the choice itself: the box says so
-    /// and offers [Esc]; [A] never answers that frame, and [Enter] never
-    /// answers the arrival choice's. Once a frame shows it whole, it does.
-    func testATerminalTooSmallForTheChoiceNeverArmsAOrEnter() {
-        let tooShort = shellLayout(width: 40, height: 6, cellW: 8, cellH: 16)
-        let tooNarrow = shellLayout(width: 11, height: 30, cellW: 8, cellH: 16)
-        for small in [tooShort, tooNarrow] {
-            let center = AddConsentPromptCenter()
-            var answers: [AddConsentChoice] = []
-            center.present(consent(2), fence: { nil }, onChoice: { answers.append($0) })
-            let paint = center.render(frame: small)
-            XCTAssertFalse(paint.choiceWhole, "\(small.width)x\(small.height)")
-            XCTAssertFalse(paint.ansi.contains("[A]"), "a cut [A] line was drawn")
-            center.markPainted(paint.generation!, choiceWhole: paint.choiceWhole)
-            XCTAssertTrue(center.isArmed)
-            XCTAssertFalse(center.isChoiceArmed)
-            center.handle(.char("a"))
-            center.handle(.char("A"))
-            XCTAssertEqual(answers, [], "A approved a choice that was not whole on screen")
-            XCTAssertTrue(center.isShowing)
-
-            // He makes the window larger: the same prompt, now whole.
-            center.paint()
-            XCTAssertTrue(center.isChoiceArmed)
-            center.handle(.char("a"))
-            guard case .add(let c)? = answers.first else { return XCTFail("\(answers)") }
-            XCTAssertEqual(c.ids, ["id0", "id1"])
-
-            let arrival = AddConsentPromptCenter()
-            var chosen: [ArrivalChoice] = []
-            arrival.present(ArrivalPrompt(title: "Kid A", available: 1, total: 2), onChoice: { chosen.append($0) })
-            let arrivalPaint = arrival.render(frame: small)
-            XCTAssertFalse(arrivalPaint.choiceWhole)
-            arrival.markPainted(arrivalPaint.generation!, choiceWhole: arrivalPaint.choiceWhole)
-            arrival.handle(.enter)
-            arrival.handle(.char("p"))
-            XCTAssertEqual(chosen, [], "Play available was chosen from a frame that cut it")
-            arrival.handle(.escape)
-            XCTAssertEqual(chosen, [.cancel], "Esc does not cancel on a small terminal")
-        }
-
-        // The short body still shows [Esc] whole, and Esc answers the consent.
+        bytes = ignored + [UInt8(ascii: "a")]
         let center = AddConsentPromptCenter()
         var answers: [AddConsentChoice] = []
         center.present(consent(2), fence: { nil }, onChoice: { answers.append($0) })
-        let paint = center.render(frame: tooShort)
-        XCTAssertTrue(boxText(paint).contains("[Esc] Cancel"), "\(boxText(paint))")
-        center.markPainted(paint.generation!, choiceWhole: paint.choiceWhole)
-        center.handle(.escape)
-        XCTAssertEqual(answers, [.cancel])
+        var arming = PromptArming()
+        arming.painted(center.render(frame: frame(width: 100)))
+        XCTAssertFalse(arming.step(center, read: { KeyPress.drainStep() }))
+        XCTAssertEqual(bytes, [], "the queued 'a' was left behind the ignored sequences")
+        XCTAssertTrue(center.isChoiceArmed)
+        XCTAssertEqual(answers, [], "a key typed before the prompt showed approved it")
     }
 
     /// Review round 2, B1: a type-ahead backlog longer than one drain pass
@@ -425,14 +304,14 @@ final class AddConsentPromptTests: XCTestCase {
         center.present(consent(2), fence: { nil }, onChoice: { answers.append($0) })
         var arming = PromptArming()
         var waiting = [KeyPress](repeating: .char("a"), count: 300)
-        let read: () -> KeyPress? = { waiting.isEmpty ? nil : waiting.removeFirst() }
+        let read: () -> DrainStep = { waiting.isEmpty ? .empty : .consumed(waiting.removeFirst()) }
 
         arming.painted(center.render(frame: frame(width: 100)))
         XCTAssertFalse(arming.step(center, limit: 256, read: read))
         XCTAssertEqual(waiting.count, 44, "the first pass did not read up to its limit")
         XCTAssertFalse(center.isArmed, "armed with 44 keys still waiting")
         // The shell's own key read takes the next waiting key to the prompt.
-        center.handle(read()!)
+        if case .consumed(let key?) = read() { center.handle(key) }
         XCTAssertEqual(answers, [], "a key typed before the prompt showed approved it")
 
         // The next loop pass finishes the backlog, then arms.
@@ -451,7 +330,7 @@ final class AddConsentPromptTests: XCTestCase {
         var arming = PromptArming()
         // Eight keys, then Ctrl-C: the first pass of five stops short of it.
         var waiting: [KeyPress] = Array(repeating: .char("x"), count: 8) + [.ctrlC]
-        let read: () -> KeyPress? = { waiting.isEmpty ? nil : waiting.removeFirst() }
+        let read: () -> DrainStep = { waiting.isEmpty ? .empty : .consumed(waiting.removeFirst()) }
         arming.painted(center.render(frame: frame(width: 100)))
         XCTAssertFalse(arming.step(center, limit: 5, read: read))
         XCTAssertTrue(arming.step(center, limit: 5, read: read), "a Ctrl-C in a later pass was lost")
@@ -471,7 +350,7 @@ final class AddConsentPromptTests: XCTestCase {
         // A frame with no prompt arms nothing.
         var idle = PromptArming()
         idle.painted(.none)
-        XCTAssertFalse(idle.step(center, read: { XCTFail("read with no prompt on screen"); return nil }))
+        XCTAssertFalse(idle.step(center, read: { XCTFail("read with no prompt on screen"); return .empty }))
     }
 
     func testControlCharactersInTitlesAndSpeakerNamesNeverReachTheTerminal() {

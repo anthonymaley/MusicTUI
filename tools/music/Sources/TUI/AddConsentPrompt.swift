@@ -329,24 +329,38 @@ struct TypeAheadDrain: Equatable {
     var complete: Bool
 }
 
-/// Reads and drops keys already waiting, at most `limit` of them in one pass.
+/// One step of a type-ahead drain: no byte was waiting (`.empty`), or bytes
+/// were consumed, producing a key or nothing (an ignored escape sequence or a
+/// mouse release, `.consumed(nil)`). Review round 3, B1: only `.empty` is
+/// evidence that the buffer is exhausted.
+enum DrainStep: Equatable {
+    case empty
+    case consumed(KeyPress?)
+}
+
+/// Reads and drops keys already waiting, at most `limit` reads in one pass.
 /// The shell runs it once a new prompt is on screen: a key typed before then
-/// was meant for the tab underneath, never for the prompt. `read` returns nil
-/// both when nothing waits and when it consumed a sequence that is no key (a
-/// mouse release), so the drain is complete only after `idleReads` nils in a
-/// row. A pass that reaches `limit` is not complete (more may be waiting), and
-/// the prompt stays unarmed until a later pass is (`PromptArming`).
-func discardTypeAhead(limit: Int = 256, idleReads: Int = 3, read: () -> KeyPress?) -> TypeAheadDrain {
+/// was meant for the tab underneath, never for the prompt. The pass is
+/// complete only when `read` reports `.empty`, `emptyReads` times in a row: a
+/// consumed sequence that produced no key is NOT idleness, however many come
+/// in a row (three ignored escapes then 'a' must not arm the prompt with the
+/// 'a' still queued). A pass that reaches `limit` is not complete, and the
+/// prompt stays unarmed until a later pass is (`PromptArming`).
+func discardTypeAhead(limit: Int = 256, emptyReads: Int = 2, read: () -> DrainStep) -> TypeAheadDrain {
     var sawCtrlC = false
     var reads = 0
-    var idle = 0
-    while reads < limit, idle < idleReads {
+    var empties = 0
+    while reads < limit, empties < emptyReads {
         reads += 1
-        guard let key = read() else { idle += 1; continue }
-        idle = 0
-        if key == .ctrlC { sawCtrlC = true }
+        switch read() {
+        case .empty:
+            empties += 1
+        case .consumed(let key):
+            empties = 0
+            if key == .ctrlC { sawCtrlC = true }
+        }
     }
-    return TypeAheadDrain(sawCtrlC: sawCtrlC, complete: idle >= idleReads)
+    return TypeAheadDrain(sawCtrlC: sawCtrlC, complete: empties >= emptyReads)
 }
 
 /// When the prompt on screen may take its keys (review round 2, B1). The shell
@@ -374,7 +388,7 @@ struct PromptArming {
     /// Drops waiting keys until none are left, then arms the prompt on screen.
     /// Returns true when Ctrl-C was among the dropped keys: the shell quits.
     mutating func step(_ center: AddConsentPromptCenter, limit: Int = 256,
-                       read: () -> KeyPress?) -> Bool {
+                       read: () -> DrainStep) -> Bool {
         guard let shown = onScreen else { return false }
         if drained != shown.generation {
             let drain = discardTypeAhead(limit: limit, read: read)

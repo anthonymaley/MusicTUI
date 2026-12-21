@@ -395,6 +395,22 @@ enum KeyPress: Equatable {
         return parseKey(firstByte: byte)
     }
 
+    /// One non-blocking step of a type-ahead drain (review round 3, B1).
+    /// `read(timeout: 0)` answers nil both when no byte was waiting and when
+    /// it consumed a sequence that is no key (an unrecognised escape, a mouse
+    /// release), so a drain built on it could take three ignored sequences for
+    /// an empty buffer and arm the add prompt with an 'a' still queued behind
+    /// them. This reports the two apart: `.empty` only when no byte was there.
+    static func drainStep() -> DrainStep {
+        guard let byte = nextByte(within: 0) else {
+            expireSGRRecoveryIfStale()
+            return .empty
+        }
+        expireSGRRecoveryIfStale()
+        if sgrRecovery != .none { return .consumed(continueSGRRecovery(firstByte: byte)) }
+        return .consumed(parseKey(firstByte: byte))
+    }
+
     /// Read with timeout in seconds. Returns nil if no key pressed within timeout.
     static func read(timeout: Double) -> KeyPress? {
         let ms = Int32(timeout * 1000)

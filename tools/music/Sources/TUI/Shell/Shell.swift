@@ -798,7 +798,7 @@ func runShell(noMouse: Bool = false) {
         // newly shown prompt has been dropped, may its keys answer it (B1).
         // A backlog longer than one pass keeps it unarmed into the next pass;
         // keys read meanwhile reach the unarmed prompt and do nothing.
-        if promptArming.step(addConsentPrompt, read: { KeyPress.read(timeout: 0) }) { return }
+        if promptArming.step(addConsentPrompt, read: { KeyPress.drainStep() }) { return }
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
         guard let key = KeyPress.read(timeout: 0.1) else { continue }
