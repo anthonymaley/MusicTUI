@@ -433,10 +433,13 @@ func runShell(noMouse: Bool = false) {
                                       spandac: spandac)
             scene.listenSession = listen
             scene.onMacRateFollowWanted = {
+                // B5: never during a listening session (the scene refuses first).
+                guard !listen.refresh().holds else { return }
                 macRouteState.set(true)
                 macRoute.routeChanged(on: true)
             }
             scene.onMacRouteOff = {
+                guard !listen.refresh().holds else { return }
                 macRouteState.set(false)
                 macRoute.routeChanged(on: false)
             }

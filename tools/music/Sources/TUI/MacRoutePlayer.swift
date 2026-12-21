@@ -460,6 +460,9 @@ final class MacRoutePlayer {
     /// repeatable; closing the TUI sends nothing (D2: the song finishes, and
     /// SpanDAC restores when the route is left or SpanDAC quits).
     func routeChanged(on: Bool) {
+        // Never a rate-follow change while listening on this Mac (B5): no
+        // follow on, and no restore of an owned rate under Companion's player.
+        if listenHolds() { return }
         condition.lock(); statusReadThisSession = false; condition.unlock()
         // A route restored over a CLI runner that is playing does not move the fence: a fence
         // command takes the play lease, and a runner that lost it ends `superseded` and stops

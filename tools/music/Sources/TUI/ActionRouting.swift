@@ -121,6 +121,14 @@ extension MusicTUIAction {
     ///
     /// Decided from the code: every `current track` read under `Commands/` was
     /// enumerated, not inferred from verb names.
+    /// What a listening session refuses (Option B §2.2): anything that plays
+    /// or moves MusicTUI's own player, acts on its (paused) current track
+    /// (Gemini I4: `l`, love, remove, add --to, similar), or changes its
+    /// AirPlay route (B5: Return restores the saved one).
+    var heldByListenSession: Bool {
+        touchesPlayback || readsMusicAppCurrentTrack || self == .airplayRoute
+    }
+
     var readsMusicAppCurrentTrack: Bool {
         switch self {
         case .loveTrack,                      // LoveCommands.swift:31

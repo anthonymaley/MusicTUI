@@ -1580,6 +1580,12 @@ final class NowPlayingScene: Scene {
         // A refused jump or Genius play means nothing started: it stays.
         // A refused mode toggle or favorite is a transient status.
         let stays = action == .queueJump || action == .genius
+        // Listening on this Mac: `l` and the mode cells would act on
+        // MusicTUI's paused track (Gemini I4).
+        if action.heldByListenSession, let why = routing.listenRefusal() {
+            status.post(why, error: true)
+            return false
+        }
         if let why = routing.playOutRefusal(for: action) {
             status.post(why, error: true, untilStateChange: stays)
             return false

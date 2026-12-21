@@ -640,7 +640,7 @@ final class RoutingCoordinator {
                 throw ActionError(message: anotherPlayAdmittedNothingPlayed)
             }
             try claim?()
-            if action.touchesPlayback, let why = listenRefusal() { throw ActionError(message: why) }
+            if action.heldByListenSession, let why = listenRefusal() { throw ActionError(message: why) }
             if let target = settled.playOut,
                try gatePlayOut(target, action: action, settled: settled, source: source) { return }
             let now = settled.selection
@@ -1069,11 +1069,14 @@ final class RoutingCoordinator {
                     pauseOutgoing: (PlaybackMode) throws -> Bool,
                     dropQueue: (PlaybackMode) throws -> Void) throws -> SwitchResult {
         try exclusively { try underOutputLock {
-            let outgoing = mode
-            guard target != outgoing else { return .alreadyInMode }
             // A listening session holds MusicTUI: Return first, so the sound
             // comes back to the route it saved before anything else moves.
-            if let why = listenRefusal() { throw ActionError(message: why) }
+            // BEFORE the same-mode shortcut (B5): both Mac rows are `.musicApp`,
+            // and an `.alreadyInMode` answer would let the Output tab go on to
+            // write the Mac route.
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
+            let outgoing = mode
+            guard target != outgoing else { return .alreadyInMode }
             // The repair block is decided first; the licence refusal applies
             // only where it does not.
             if case .stored = dataAxis, !accepted {
@@ -1252,7 +1255,7 @@ final class RoutingCoordinator {
     /// cache, which can advance `_dataEpoch` and set or clear `playOut`.
     /// `perform` re-decides when the action runs; this is never the authority.
     func refusal(for action: MusicTUIAction) -> String? {
-        if action.touchesPlayback, let why = listenRefusal() { return why }
+        if action.heldByListenSession, let why = listenRefusal() { return why }
         let settled = settledState()
         if let why = playOutRefusal(for: action, settled) { return why }
         if case .refused(let why) = routeAction(action, selection: settled.selection, from: surface).sound {

@@ -2,8 +2,8 @@
 //
 // Phase 2 review round 1 (Codex + Gemini, NEEDS_CHANGES), the MusicTUI side:
 // replacement ownership (B2), recovery of in-flight and abandoned
-// transitions (B3), the session fence on delayed plays (B6), fresh-status
-// transport (I4), `music
+// transitions (B3), the session fence on delayed plays (B6), the Output tab
+// and Mac route while listening (B5), fresh-status transport (I4), `music
 // now` (Gemini I2), the `.recovering` trap (Gemini I3), the AirPlay restore
 // (I1, Gemini B4) and the consent's `minted_at` (A3). Against the fake
 // Companion (amendments A1-A3); nothing reaches the real one, Music.app, the
@@ -249,6 +249,47 @@ final class ListenReviewRound1Tests: XCTestCase {
         let fresh = try reserve(routing)
         XCTAssertEqual(try routing.whileReserved(fresh, holdingOutputLock: true) { played = true }, .holds)
         XCTAssertTrue(played)
+    }
+
+    // MARK: - B5: the Output tab changes nothing while listening
+
+    func testTheOutputTabRefusesEveryChangeWhileListening() throws {
+        let dir = NSTemporaryDirectory() + "listen-b5-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
+        let status = StatusStore()
+        let s = makeOutputTabScene(dir: dir, mode: .musicApp, spandac: FakeSpanDACOutputs(), speakers: [],
+                                   status: status)
+        settleOutputTab(s, speakers: 0)
+        let rig = ListenRig()
+        let listen = rig.controller()
+        try listen.start(ids: ["1"], title: "T")
+        s.listenSession = listen
+        let routeFile = dir + "/mac-route.json"
+        for key in [KeyPress.enter, .char(" "), .left, .right, .char("e"), .char("f"), .char("y"), .char("l"), .char("h")] {
+            _ = s.handle(key)
+            XCTAssertEqual(status.current()?.text, listenOutputTabRefusal, "\(key)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: routeFile), "mac-route.json never written")
+        // Moving is fine.
+        for key in [KeyPress.up, .down, .escape] { XCTAssertTrue(SpeakersScene.leavesOutputUnchanged(key)) }
+        XCTAssertFalse(SpeakersScene.leavesOutputUnchanged(.enter))
+    }
+
+    func testTheMacRouteSendsNoRateFollowChangeWhileListening() throws {
+        let rig = ListenRig()
+        let fence = RateFence(lock: rig.lock)
+        let player = MacRoutePlayer(streamWait: .instant, route: MacDACRouteState(initial: true),
+                                    outputIsMusicApp: { true }, fence: fence, owner: "tui",
+                                    makeMusic: { _ in fatalError("Music touched") },
+                                    resolvePersistentID: { _, _ in nil },
+                                    makeFollow: { _ in fatalError("rate follow built") }, post: { _ in })
+        player.listenHolds = { rig.store.read().holds }
+        try rig.controller().start(ids: ["1"], title: "T")
+        let before = try fence.current()
+        player.routeChanged(on: false)
+        player.routeChanged(on: true)
+        XCTAssertEqual(try fence.current(), before, "no route command moved the fence")
     }
 
     // MARK: - I4: transport decides from a fresh status in the same fence

@@ -53,10 +53,32 @@ let cliGateOnDispatchedAction =
 /// ships, this returns immediately. The default reads mode.json and
 /// data.json once (`liveCLISelection`).
 func refuseInBridge(_ action: MusicTUIAction, json: Bool = false,
-                    selection: EffectiveSelection = liveCLISelection()) throws {
+                    selection: EffectiveSelection) throws {
     guard let why = cliBridgeRefusal(action, selection: selection) else { return }
     print(cliFailureText(why, json: json))
     throw ExitCode.failure
+}
+
+/// The live gate every non-dispatching verb calls first: both selections as
+/// read from disk, then the listening record (Option B §2.2, Gemini I4): while
+/// a session holds, a verb that would act on MusicTUI's paused current track
+/// (love, remove, add --to, similar) or its AirPlay route (B5) is refused in
+/// the CLI's own words, before any AppleScript.
+func refuseInBridge(_ action: MusicTUIAction, json: Bool = false) throws {
+    try refuseInBridge(action, json: json, selection: liveCLISelection())
+    guard action.heldByListenSession,
+          let why = cliListenRefusal(ListenSessionStore(beside: PlaybackModeStore())) else { return }
+    print(cliFailureText(why, json: json))
+    throw ExitCode.failure
+}
+
+/// The CLI's sentence while the listening record at `store` holds, or nil.
+func cliListenRefusal(_ store: ListenSessionStore) -> String? {
+    switch store.read() {
+    case .none: return nil
+    case .held(let record): return listenHoldsMusicTUIRefusal(savedName: record.savedRoute.displayName, surface: .cli)
+    case .unreadable(let why): return listenRecordUnreadableRefusal(why, surface: .cli)
+    }
 }
 
 /// `refuseInBridge` for a caller that states an output only

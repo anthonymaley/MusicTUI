@@ -35,7 +35,9 @@ final class ListenIntegrationTests: XCTestCase {
         let env = cli()
         try env.listen!.start(ids: ["1"], title: "T")
         let refusal = "Listening on this Mac without adding. Run music output return to go back to Kitchen + Office first."
-        for action in MusicTUIAction.allCases where action.touchesPlayback {
+        // Every play and transport, the current-track verbs (Gemini I4) and
+        // the AirPlay route (B5).
+        for action in MusicTUIAction.allCases where action.heldByListenSession {
             XCTAssertThrowsError(try env.routing.perform(action, musicApp: { XCTFail("\(action) reached MusicTUI") },
                                                          source: { _ in XCTFail("\(action) reached a Companion output") },
                                                          unaffected: { XCTFail("\(action) ran") }), "\(action)") {
@@ -47,12 +49,20 @@ final class ListenIntegrationTests: XCTestCase {
         var read = false
         try env.routing.perform(.nowStatus, musicApp: { read = true }, source: { _ in }, unaffected: { read = true })
         XCTAssertTrue(read)
-        // No output switch while listening.
-        XCTAssertThrowsError(try env.routing.switchMode(to: .networkSource("x"), readiness: { .ready },
-                                                        pauseOutgoing: { _ in XCTFail("paused"); return true },
-                                                        dropQueue: { _ in XCTFail("dropped") })) {
-            XCTAssertEqual(($0 as? ActionError)?.message, refusal)
+        XCTAssertTrue(MusicTUIAction.loveTrack.heldByListenSession && MusicTUIAction.airplayRoute.heldByListenSession)
+        // No output switch while listening, the SAME mode included (B5: both
+        // Mac rows are `.musicApp`, and `.alreadyInMode` used to come first).
+        for target in [PlaybackMode.networkSource("x"), .musicApp] {
+            XCTAssertThrowsError(try env.routing.switchMode(to: target, readiness: { .ready },
+                                                            pauseOutgoing: { _ in XCTFail("paused"); return true },
+                                                            dropQueue: { _ in XCTFail("dropped") })) {
+                XCTAssertEqual(($0 as? ActionError)?.message, listenOutputTabRefusal)
+            }
         }
+        XCTAssertEqual(listenOutputTabRefusal, "Listening on this Mac \u{2014} press o to go back first.")
+        // The CLI gate for verbs that do not dispatch (love, remove, add --to,
+        // similar, speaker) says the same.
+        XCTAssertEqual(cliListenRefusal(env.routing.listenStore!), refusal)
         // After Return, MusicTUI plays again.
         try env.listen!.returnToSavedOutput()
         var played = false

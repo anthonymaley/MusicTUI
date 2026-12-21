@@ -694,6 +694,23 @@ final class SpeakersScene: Scene {
     /// under "Playing through". Set by the shell; nil draws nothing new.
     var listenSession: ListenSessionController?
 
+    /// Whether a listening session holds MusicTUI now (read from the record).
+    private var listenHolds: Bool { listenSession?.refresh().holds ?? false }
+
+    /// The keys that change nothing on this tab: moving, leaving, and "no".
+    static func leavesOutputUnchanged(_ key: KeyPress) -> Bool {
+        switch key {
+        case .up, .down, .pageUp, .pageDown, .home, .end, .escape,
+             .char("j"), .char("k"), .char("g"), .char("G"), .char("n"), .char("N"),
+             .char("\u{04}"), .char("\u{15}"):
+            return true
+        case .mouse(let event):
+            return event.kind == .scrollUp || event.kind == .scrollDown
+        default:
+            return false
+        }
+    }
+
     init(backend: AppleScriptBackend, status: StatusStore, actions: ActionRunner,
          routing: RoutingCoordinator,
          confirmMusicAppPaused: @escaping () throws -> Bool,
@@ -1091,6 +1108,7 @@ final class SpeakersScene: Scene {
     private func selectMode(_ target: PlaybackMode, name targetName: String? = nil, onlyIfEpoch: Int? = nil,
                             macDACRoute: Bool = false,
                             leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
+        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
         // Device names by id, read here on the caller's thread (the rows belong
         // to it, not to the action queue); the refusal looks up the id of the
         // output actually being left.
@@ -1275,6 +1293,8 @@ final class SpeakersScene: Scene {
     /// the selection is committed. Rate follow's wiring is a later step; the
     /// flag and its hook are all this step owns.
     private func applyMacDACRoute(_ client: SourceAppClient) {
+        // B5: never `useDAC`, `mac-route.json` or rate follow in a session.
+        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
         routeMusicToComputer(backend)
         makeMacOutputTheDAC(client)
         macDACRouteOn = true
@@ -1301,6 +1321,7 @@ final class SpeakersScene: Scene {
     /// (a switch to the MusicTUI output has always done so).
     private func leaveMacDACRoute(always: Bool = false) {
         guard macDACRouteOn || always else { return }
+        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
         macDACRouteOn = false
         macRateFollowWanted = false
         lastDACAbsentReported = nil
@@ -2131,6 +2152,13 @@ final class SpeakersScene: Scene {
 
     func handle(_ key: KeyPress) -> SceneAction {
         readinessLock.lock(); handledKeys += 1; readinessLock.unlock()
+        // B5: while listening on this Mac, nothing here changes: no output,
+        // speaker, Mac route, DAC, rate follow, volume or EQ. Moving, Esc and
+        // a "no" still work; `o` (the shell's) goes back.
+        if listenHolds, !Self.leavesOutputUnchanged(key) {
+            status.post(listenOutputTabRefusal, error: true)
+            return .redraw
+        }
         // The switch screen and the stop-using question come before
         // everything, before the vim aliases: they answer only their keys.
         if showingSwitchScreen {
