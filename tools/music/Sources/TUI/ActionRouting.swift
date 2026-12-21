@@ -126,7 +126,8 @@ extension MusicTUIAction {
     /// (Gemini I4: `l`, love, remove, add --to, similar), or changes its
     /// AirPlay route (B5: Return restores the saved one).
     var heldByListenSession: Bool {
-        touchesPlayback || readsMusicAppCurrentTrack || self == .airplayRoute
+        // `.genius` (Now `g`) starts MusicTUI's player too (Gemini I3).
+        touchesPlayback || readsMusicAppCurrentTrack || self == .airplayRoute || self == .genius
     }
 
     var readsMusicAppCurrentTrack: Bool {

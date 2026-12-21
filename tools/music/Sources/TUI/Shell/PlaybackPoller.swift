@@ -255,9 +255,14 @@ final class PlaybackPoller {
     /// The last outcome the listen engine gave for our session, kept through a
     /// missed poll.
     private var lastListenOutcome: PollOutcome = .stopped
+    private var lastListenIdentity: String?
 
     /// Now, read from the listen engine.
     private func tickFromListen(_ poll: ListenPoll) {
+        // C-I4: what is kept through a missed poll belongs to ONE session and
+        // queue; another identity starts from nothing.
+        let identity = poll.record.map { "\($0.sessionID)\u{1F}\($0.queueToken)\u{1F}\($0.instanceID ?? "")" }
+        if identity != lastListenIdentity { lastListenOutcome = .stopped; lastListenIdentity = identity }
         let outcome: PollOutcome
         if let status = poll.status, status.state != .starting {
             outcome = listenOutcome(status)

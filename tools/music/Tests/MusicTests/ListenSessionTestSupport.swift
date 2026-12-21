@@ -9,18 +9,30 @@ import Foundation
 import XCTest
 @testable import music
 
-/// MusicTUI Companion's Mac listen engine, faked to the contract.
+/// MusicTUI Companion's Mac listen engine, faked to the simplified Phase 2
+/// score (S1-S2) and modelling the real player as the live stop probe of
+/// 2026-12-21 measured it:
+/// - ONE session: a start while any session exists is `session_active`,
+///   carrying the current listen, nothing changed.
+/// - `listen.stop` answers only after the player has been silent for 1.0 s
+///   (counted on `simulatedSeconds`, so no test sleeps), ending the session
+///   with `state:"stopped"`; a player that keeps playing gets
+///   `stop_unconfirmed` at the 5 s bound, session kept.
+/// - A natural queue end is `paused`, the session kept.
+/// - With no session, a status (or any session op) is `nothing_loaded` with
+///   null session ids; with another session, `stale_session` with it.
 final class FakeListenCompanion {
     enum Fault: Equatable {
-        /// The connect fails (no Companion process).
+        /// The connect fails.
         case notRunning
         /// The request may have arrived; no answer (a timeout).
         case timedOut
         /// Answers `ok:false` with this kind.
         case error(kind: String, detail: String)
-        /// The same, carrying the CURRENT listen object unchanged (A1: a
-        /// start refused before the queue was touched; `stop_unconfirmed`).
+        /// The same, carrying the CURRENT listen object.
         case errorWithListen(kind: String, detail: String)
+        /// `ok:true` with a listen object that breaks the contract.
+        case malformedOK
     }
 
     private let lock = NSLock()
@@ -28,8 +40,7 @@ final class FakeListenCompanion {
     private(set) var instanceID = "inst-1"
     private var instances = 1
     var capabilities: [String] = [listenMacCapability, "slice.status"]
-    /// The status's `licence` object as raw JSON; nil leaves it out (an older
-    /// Companion).
+    /// The status's `licence` object as raw JSON; nil leaves it out.
     var licenceJSON: String?
     /// `false`: every listen op answers `unknown_op` (an older Companion).
     var servesListen = true
@@ -40,58 +51,59 @@ final class FakeListenCompanion {
     var faultsAfterUse: [String: Fault] = [:]
     /// Every op, in order.
     private(set) var requests: [[String: Any]] = []
+    /// Time as the fake's player counts it (stop's 1 s of silence, 5 s bound).
+    private(set) var simulatedSeconds: Double = 0
 
-    // The engine.
+    // The engine: at most one session.
     private(set) var sessionID: String?
     private(set) var queueToken: String?
     private(set) var state: ListenStatus.State = .stopped
     private(set) var ids: [String] = []
     private(set) var index = 0
     private(set) var position: Double = 0
-    /// Ops after which the engine ANSWERS with a state other than the truth,
-    /// for a start that says ok but is not playing.
-    /// The state a start leaves (and answers): `.starting` is A2's in flight.
+    /// The state a start leaves (and answers): `.starting` is a first start
+    /// in flight.
     var startAnswersState: ListenStatus.State?
-    /// A start whose reply carries another token.
-    var startAnswersWrongToken = false
-    /// Every reply names another instance id (a Companion that kept the
-    /// session id and token across a restart, which the contract does not
-    /// promise: the client must still notice the instance changed).
-    var answerAsAnotherInstance = false
-    /// A start that touches the old queue, installs the new identity, then
-    /// fails (A1: `player_failed` with the current listen).
+    /// A start that installs our session, then fails to play
+    /// (`player_failed` with the current listen, in this state).
     var startFailsAfterMutation = false
-    /// The state a start that failed after touching the queue leaves: stopped,
-    /// or the player's real state when its stop wasn't confirmed (A1).
-    var stateAfterFailedMutation: ListenStatus.State = .stopped
+    var stateAfterFailedMutation: ListenStatus.State = .paused
+    /// The player keeps reading `playing` after stop (never silent): stop is
+    /// `stop_unconfirmed` at the 5 s bound.
+    var playerKeepsPlayingOnStop = false
+    /// Every reply names another instance id.
+    var answerAsAnotherInstance = false
 
-    /// Another start is in flight at Companion with these ids (A2): a status
-    /// for the old ids gets `stale_session` with state `starting`.
+    /// Another session's start is in flight at Companion.
     func beginStartElsewhere(session: String, token: String) {
         lock.lock(); sessionID = session; queueToken = token; state = .starting; lock.unlock()
     }
-    /// A start in flight (A2) completes.
+    /// A first start in flight completes.
     func finishStart() { lock.lock(); if state == .starting { state = .playing }; lock.unlock() }
     /// Something resumed the session (a media key).
     func resumeFromOutside() { lock.lock(); state = .playing; lock.unlock() }
-    /// Whether a session refusal carries the current `listen` object, as
-    /// MusicTUI Companion's does (false: an older one that sends none).
-    var refusalCarriesListen = true
+    /// The queue ran out: paused, time at 0, the session kept (S2).
+    func finishQueue() { lock.lock(); state = .paused; position = 0; lock.unlock() }
 
     var ops: [String] { lock.lock(); defer { lock.unlock() }; return requests.compactMap { $0["op"] as? String } }
     var listenOps: [String] { ops.filter { $0.hasPrefix("listen.") } }
     var isPlaying: Bool { lock.lock(); defer { lock.unlock() }; return state == .playing }
+    var hasSession: Bool { lock.lock(); defer { lock.unlock() }; return sessionID != nil }
+    /// The stop requests, by the session ids they named.
+    var stoppedIDs: [String] {
+        lock.lock(); defer { lock.unlock() }
+        return requests.filter { $0["op"] as? String == "listen.stop" }.compactMap { $0["session_id"] as? String }
+    }
 
     /// Companion crashed and was relaunched: a new instance with no session.
     func restart() {
         lock.lock(); defer { lock.unlock() }
         instances += 1
         instanceID = "inst-\(instances)"
-        sessionID = nil; queueToken = nil; state = .stopped; ids = []; index = 0; position = 0
+        endSession()
     }
 
-    /// Another client replaced the session (a different queue on the same
-    /// instance).
+    /// A session MusicTUI didn't start (on the same instance).
     func replaceSessionElsewhere() {
         lock.lock(); defer { lock.unlock() }
         sessionID = "someone-else"; queueToken = "their-token"; state = .playing
@@ -102,6 +114,10 @@ final class FakeListenCompanion {
 
     lazy var transport: (String, String) throws -> String = { [unowned self] _, line in
         try self.answer(line)
+    }
+
+    private func endSession() {
+        sessionID = nil; queueToken = nil; state = .stopped; ids = []; index = 0; position = 0
     }
 
     private func answer(_ line: String) throws -> String {
@@ -116,6 +132,7 @@ final class FakeListenCompanion {
             case .timedOut: throw SourceAppError.timedOut
             case .error(let kind, let detail): return Self.error(op, kind, detail)
             case .errorWithListen(let kind, let detail): return Self.error(op, kind, detail, listen: listenObject())
+            case .malformedOK: return #"{"ok":true,"op":"\#(op)","listen":{"instance_id":"x","state":"loud"}}"#
             }
         }
         if op == "slice.status" {
@@ -134,41 +151,46 @@ final class FakeListenCompanion {
         let session = body["session_id"] as? String ?? ""
         let token = body["queue_token"] as? String ?? ""
         if op == "listen.start" {
-            // A1: `expect` must name the current session, or nothing changes.
-            if let expect = body["expect"] as? [String: Any],
-               expect["session_id"] as? String != sessionID || expect["queue_token"] as? String != queueToken {
-                return Self.error(op, "stale_session", "That listening session isn't the current one; nothing changed.",
+            // S1: one session.
+            if sessionID != nil {
+                return Self.error(op, "session_active",
+                                  "Something is already playing on this Mac; go back to your output first.",
                                   listen: listenObject())
             }
             ids = body["ids"] as? [String] ?? []
             index = body["start_index"] as? Int ?? 0
             sessionID = session; queueToken = token; position = 0
             if startFailsAfterMutation {
-                // A1: the old queue was touched; the new identity is current, stopped.
                 state = stateAfterFailedMutation
                 return Self.error(op, "player_failed", "The song couldn't be played.", listen: listenObject())
             }
             state = startAnswersState ?? .playing
-            var reply = listenObject()
-            if startAnswersWrongToken { reply = listenObject(token: "not-yours") }
-            return #"{"ok":true,"op":"listen.start","listen":\#(reply)}"#
+            return #"{"ok":true,"op":"listen.start","listen":\#(listenObject())}"#
         }
-        guard session == sessionID, token == queueToken, sessionID != nil else {
-            return Self.error(op, "stale_session", "That listening session is not the current one.",
-                              listen: refusalCarriesListen ? listenObject() : nil)
+        guard sessionID != nil else {
+            // No session at all: null session ids (S2 (b)).
+            return Self.error(op, "nothing_loaded", "No listening session.", listen: listenObject())
         }
-        if state == .stopped, ["listen.resume", "listen.next", "listen.previous", "listen.seek"].contains(op) {
-            return Self.error(op, "nothing_loaded", "Nothing is playing on this Mac.",
-                              listen: refusalCarriesListen ? listenObject() : nil)
+        guard session == sessionID, token == queueToken else {
+            return Self.error(op, "stale_session", "That listening session isn't the current one.", listen: listenObject())
         }
         switch op {
         case "listen.pause": state = .paused
         case "listen.resume": state = .playing
         case "listen.next": index = min(index + 1, max(0, ids.count - 1)); position = 0
         case "listen.previous": index = max(0, index - 1); position = 0
-        case "listen.stop": state = .stopped
         case "listen.seek": position = body["seconds"] as? Double ?? position
         case "listen.status": break
+        case "listen.stop":
+            if playerKeepsPlayingOnStop {
+                simulatedSeconds += 5
+                return Self.error(op, "stop_unconfirmed", "The player didn't go quiet.", listen: listenObject())
+            }
+            simulatedSeconds += 1.0   // silent for 1 s, then the reply
+            // As built: the ended ids, "stopped", the rest null.
+            let reply = #"{"instance_id":"\#(instanceID)","session_id":\#(Self.json(sessionID)),"queue_token":\#(Self.json(queueToken)),"state":"stopped","index":null,"position":0,"duration":null,"now":null,"format":null}"#
+            endSession()
+            return #"{"ok":true,"op":"listen.stop","listen":\#(reply)}"#
         default: return Self.error(op, "unknown_op", "unknown op \(op)")
         }
         return #"{"ok":true,"op":"\#(op)","listen":\#(listenObject())}"#

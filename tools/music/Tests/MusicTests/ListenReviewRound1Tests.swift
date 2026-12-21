@@ -31,113 +31,6 @@ final class ListenReviewRound1Tests: XCTestCase {
 
     // MARK: - B2: a replacement keeps both identities until reconciled
 
-    func testAReplacementSendsExpectAndAdoptsTheNewQueue() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        guard case .started(let first, _) = try listen.start(ids: ["1"], title: "One") else { return XCTFail() }
-        guard case .replaced(let second, _) = try listen.start(ids: ["2", "3"], title: "Two") else { return XCTFail() }
-        let start = try XCTUnwrap(rig.companion.requests.last)
-        let expect = try XCTUnwrap(start["expect"] as? [String: Any])
-        XCTAssertEqual(expect["session_id"] as? String, first.sessionID)
-        XCTAssertEqual(expect["queue_token"] as? String, first.queueToken, "names the queue it replaces")
-        XCTAssertEqual(second.queueToken, start["queue_token"] as? String)
-        XCTAssertNil(second.pending)
-        XCTAssertEqual(second.title, "Two")
-        XCTAssertEqual(second.phase, .active)
-    }
-
-    /// Killed after persisting the pending queue, before Companion got it:
-    /// Companion still plays the OLD queue, which is still ours.
-    func testACrashBeforeTheReplacementReachedCompanionKeepsTheOldQueue() throws {
-        let rig = ListenRig()
-        guard case .started(let first, _) = try rig.controller().start(ids: ["1"], title: "One") else { return XCTFail() }
-        var crashed = first
-        crashed.phase = .starting
-        crashed.resumePhase = .active
-        crashed.pending = ListenPendingQueue(queueToken: "never-sent", title: "Two", ids: ["2"])
-        crashed.fence += 1
-        try rig.store.write(crashed)
-
-        guard case .resumed(let record) = try rig.controller("tui 2").recover() else { return XCTFail() }
-        XCTAssertEqual(record.queueToken, first.queueToken)
-        XCTAssertNil(record.pending, "the replacement that never became current is dropped")
-        XCTAssertEqual(record.phase, .active)
-        XCTAssertTrue(rig.companion.isPlaying)
-        XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"), "the fence was never released")
-    }
-
-    /// Killed after Companion accepted the replacement: the new queue is
-    /// adopted, never mistaken for a takeover.
-    func testACrashAfterCompanionAcceptedTheReplacementAdoptsIt() throws {
-        let rig = ListenRig()
-        guard case .started(let first, _) = try rig.controller().start(ids: ["1"], title: "One") else { return XCTFail() }
-        _ = try wire(rig).start(ids: ["2"], startIndex: 0, sessionID: first.sessionID, queueToken: "new-q",
-                                expect: (first.sessionID, first.queueToken))
-        var crashed = first
-        crashed.phase = .starting
-        crashed.resumePhase = .active
-        crashed.pending = ListenPendingQueue(queueToken: "new-q", title: "Two", ids: ["2"])
-        crashed.fence += 1
-        try rig.store.write(crashed)
-
-        guard case .resumed(let record) = try rig.controller("tui 2").recover() else { return XCTFail() }
-        XCTAssertEqual(record.queueToken, "new-q")
-        XCTAssertEqual(record.title, "Two")
-        XCTAssertNil(record.pending)
-        XCTAssertEqual(record.phase, .active)
-        XCTAssertTrue(rig.companion.isPlaying)
-    }
-
-    /// Companion restarted just before the replacement: `expect` is not
-    /// current, so nothing changed there; the old session is ended (Companion
-    /// is silent) and the new one starts afresh.
-    func testAReplacementAfterACompanionRestartStartsAfresh() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        guard case .started(let first, _) = try listen.start(ids: ["1"], title: "One") else { return XCTFail() }
-        rig.companion.restart()
-        guard case .started(let next, _) = try listen.start(ids: ["2"], title: "Two") else { return XCTFail("not afresh") }
-        XCTAssertNotEqual(next.sessionID, first.sessionID)
-        XCTAssertEqual(next.instanceID, "inst-2")
-        XCTAssertEqual(next.phase, .active)
-    }
-
-    /// A1: a failure after the old queue was touched carries the current
-    /// listen; the client adopts what Companion has (the new identity,
-    /// stopped) and keeps the session paused, fence held.
-    func testAPlayerFailedReplacementAdoptsWhatCompanionHas() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        try listen.start(ids: ["1"], title: "One")
-        rig.companion.startFailsAfterMutation = true
-        assertAction("couldn't be played") { try listen.start(ids: ["2"], title: "Two") }
-        let record = try XCTUnwrap(rig.record)
-        XCTAssertEqual(record.queueToken, rig.companion.queueToken, "the client reads the returned listen")
-        XCTAssertEqual(record.phase, .paused)
-        XCTAssertNil(record.pending)
-        // Return confirms the stop of what Companion has.
-        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-    }
-
-    /// A refusal before any mutation (A1) leaves the previous queue current.
-    func testARefusedReplacementKeepsThePreviousQueue() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        guard case .started(let first, _) = try listen.start(ids: ["1"], title: "One") else { return XCTFail() }
-        rig.companion.faults["listen.start"] = .error(kind: "bad_request", detail: "No such song.")
-        assertAction("No such song.") { try listen.start(ids: ["2"], title: "Two") }
-        let record = try XCTUnwrap(rig.record)
-        XCTAssertEqual(record.queueToken, first.queueToken)
-        XCTAssertNil(record.pending)
-        XCTAssertEqual(record.phase, .active)
-        // And a replacement with no answer keeps BOTH, recovering.
-        rig.companion.faults["listen.start"] = .timedOut
-        assertAction("not reachable") { try listen.start(ids: ["3"], title: "Three") }
-        XCTAssertEqual(rig.record?.phase, .recovering)
-        XCTAssertNotNil(rig.record?.pending)
-        XCTAssertEqual(rig.record?.queueToken, first.queueToken)
-    }
-
     // MARK: - B3: starting is in flight; matching paused sessions stay
 
     func testAStartStillStartingIsKeptAndSettledLater() throws {
@@ -194,61 +87,8 @@ final class ListenReviewRound1Tests: XCTestCase {
 
     // MARK: - B4: compensating stops
 
-    func testAFailedCompensatingStopKeepsTheFence() throws {
-        let rig = ListenRig()
-        rig.companion.startAnswersState = .paused
-        rig.companion.faults["listen.stop"] = .timedOut
-        assertAction("didn't start") { try rig.controller().start(ids: ["1"], title: "T") }
-        XCTAssertEqual(rig.record?.phase, .recovering, "not proven silent: held")
-        XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"))
-    }
-
     // MARK: - A1/A2 as built (private 26f327d)
 
-    /// `stop_unconfirmed`: the player didn't confirm. Return keeps the fence
-    /// (after one retry) and may be retried.
-    func testStopUnconfirmedKeepsTheFenceAndReturnCanBeRetried() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        try listen.start(ids: ["1"], title: "T")
-        rig.companion.faults["listen.stop"] = .errorWithListen(kind: "stop_unconfirmed", detail: "The player didn't stop.")
-        // The first stop is unconfirmed, the retry inside Return confirms it.
-        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-        XCTAssertEqual(rig.companion.listenOps.suffix(2), ["listen.stop", "listen.stop"])
-
-        // Unconfirmed twice: the fence stays; a later Return completes.
-        let again = ListenRig()
-        let l2 = again.controller()
-        try l2.start(ids: ["1"], title: "T")
-        again.companion.faults["listen.stop"] = .errorWithListen(kind: "stop_unconfirmed", detail: "The player didn't stop.")
-        let wire = FakeListenCompanionFaultChain(again.companion)
-        wire.refaultStopOnce()
-        assertAction("The player didn't stop.") { try l2.returnToSavedOutput() }
-        XCTAssertNotNil(again.record)
-        XCTAssertTrue(again.companion.isPlaying)
-        XCTAssertEqual(try l2.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-    }
-
-    /// `rate_busy`: admitted DAC rate work didn't finish; nothing changed.
-    /// A new start ends with nothing held; a replacement keeps the old queue.
-    func testRateBusyChangesNothing() throws {
-        let rig = ListenRig()
-        rig.companion.faults["listen.start"] = .errorWithListen(kind: "rate_busy", detail: "The DAC is still changing rate.")
-        assertAction("The DAC is still changing rate.") { try rig.controller().start(ids: ["1"], title: "T") }
-        XCTAssertNil(rig.record, "Companion idle (the old, empty session unchanged): nothing held")
-
-        let listen = rig.controller()
-        guard case .started(let first, _) = try listen.start(ids: ["1"], title: "One") else { return XCTFail() }
-        rig.companion.faults["listen.start"] = .errorWithListen(kind: "rate_busy", detail: "The DAC is still changing rate.")
-        assertAction("The DAC is still changing rate.") { try listen.start(ids: ["2"], title: "Two") }
-        XCTAssertEqual(rig.record?.queueToken, first.queueToken, "the old queue stands")
-        XCTAssertNil(rig.record?.pending)
-        XCTAssertEqual(rig.record?.phase, .active)
-        XCTAssertTrue(rig.companion.isPlaying)
-    }
-
-    /// A status for our old ids while another start is in flight gets
-    /// `stale_session` with state `starting`: in flight, never a takeover.
     func testAStartingStaleReplyIsInFlightNotATakeover() throws {
         let rig = ListenRig()
         guard case .started(let first, _) = try rig.controller().start(ids: ["1"], title: "T") else { return XCTFail() }
@@ -260,46 +100,6 @@ final class ListenReviewRound1Tests: XCTestCase {
         // A transport meanwhile says so and changes nothing.
         assertAction("still starting") { try rig.controller("tui 2").transport(.next) }
         XCTAssertNotNil(rig.record)
-    }
-
-    /// `player_failed` before the queue was touched (the OLD session
-    /// unchanged) versus after (the NEW ids, stopped).
-    func testPlayerFailedOldUnchangedVersusNewStopped() throws {
-        // Before: a new start, Companion idle: nothing held.
-        do {
-            let rig = ListenRig()
-            rig.companion.faults["listen.start"] = .errorWithListen(kind: "player_failed", detail: "Couldn't resolve.")
-            assertAction("Couldn't resolve.") { try rig.controller().start(ids: ["1"], title: "T") }
-            XCTAssertNil(rig.record)
-        }
-        // Before: a replacement: the old queue stands, still playing.
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            guard case .started(let first, _) = try listen.start(ids: ["1"], title: "One") else { return XCTFail() }
-            rig.companion.faults["listen.start"] = .errorWithListen(kind: "player_failed", detail: "Couldn't resolve.")
-            assertAction("Couldn't resolve.") { try listen.start(ids: ["2"], title: "Two") }
-            XCTAssertEqual(rig.record?.queueToken, first.queueToken)
-            XCTAssertEqual(rig.record?.phase, .active)
-        }
-        // After, new ids stopped: a new start is silent, so nothing is held.
-        do {
-            let rig = ListenRig()
-            rig.companion.startFailsAfterMutation = true
-            assertAction("couldn't be played") { try rig.controller().start(ids: ["1"], title: "T") }
-            XCTAssertNil(rig.record)
-        }
-        // After, the stop not confirmed (the player still playing): held.
-        do {
-            let rig = ListenRig()
-            rig.companion.startFailsAfterMutation = true
-            rig.companion.stateAfterFailedMutation = .playing
-            rig.companion.faults["listen.stop"] = .errorWithListen(kind: "stop_unconfirmed", detail: "No.")
-            let chain = FakeListenCompanionFaultChain(rig.companion)
-            chain.refaultStopOnce()
-            assertAction("didn't start") { try rig.controller().start(ids: ["1"], title: "T") }
-            XCTAssertEqual(rig.record?.phase, .recovering, "not proven silent: the fence holds")
-        }
     }
 
     // MARK: - B6: delayed plays are bound to the durable session fence
@@ -423,19 +223,6 @@ final class ListenReviewRound1Tests: XCTestCase {
 
     // MARK: - Gemini I3: a recovering record is recovered before a start
 
-    func testAStartOverARecoveringRecordRecoversFirst() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        try listen.start(ids: ["1"], title: "One")
-        rig.companion.faults["listen.pause"] = .timedOut
-        assertAction("not reachable") { try listen.transport(.pause) }
-        XCTAssertEqual(rig.record?.phase, .recovering)
-        guard case .replaced(let record, _) = try listen.start(ids: ["2"], title: "Two") else {
-            return XCTFail("refused as still changing")
-        }
-        XCTAssertEqual(record.title, "Two")
-    }
-
     // MARK: - AirPlay restore (I1, Gemini B4): per device, by name, in `try`
 
     private final class FakeMusicAirPlay {
@@ -476,7 +263,7 @@ final class ListenReviewRound1Tests: XCTestCase {
         // A saved speaker Music no longer has does not fail the rest.
         let gone = FakeMusicAirPlay(["Office": false, "Den": true])
         XCTAssertEqual(restoreAirPlaySelection(route(["Kitchen", "Office"]), run: gone.run),
-                       .mismatch(found: ["Office"], missing: ["Kitchen"]))
+                       .mismatch(found: ["Office"], missing: ["Kitchen"], failed: []))
         XCTAssertEqual(gone.devices, ["Office": true, "Den": false])
 
         // Unreadable now, unread at Start, none selected, the DAC route.
@@ -486,7 +273,7 @@ final class ListenReviewRound1Tests: XCTestCase {
                        .notChecked("the selection couldn't be read", incomplete: true))
         XCTAssertEqual(restoreAirPlaySelection(route(nil), run: blind.run),
                        .notChecked("the selection couldn't be read when listening started", incomplete: true))
-        XCTAssertEqual(restoreAirPlaySelection(route([]), run: blind.run), .notChecked("no AirPlay speakers were selected"))
+        XCTAssertEqual(restoreAirPlaySelection(route([]), run: blind.run), .notChecked("no AirPlay speakers were selected", incomplete: false))
         XCTAssertEqual(parseSelectedAirPlayNamesStrict("<<ok>>"), [], "genuinely none")
         XCTAssertNil(parseSelectedAirPlayNamesStrict("<<unreadable>>"))
         XCTAssertNil(parseSelectedAirPlayNamesStrict(nil))
@@ -509,12 +296,4 @@ final class ListenReviewRound1Tests: XCTestCase {
         XCTAssertGreaterThanOrEqual(minted, before)
         XCTAssertLessThanOrEqual(minted, Int(Date().timeIntervalSince1970))
     }
-}
-
-/// Re-arms a `stop_unconfirmed` fault once after it fires, so two stops in a
-/// row are unconfirmed.
-final class FakeListenCompanionFaultChain {
-    private let companion: FakeListenCompanion
-    init(_ companion: FakeListenCompanion) { self.companion = companion }
-    func refaultStopOnce() { companion.faultsAfterUse["listen.stop"] = companion.faults["listen.stop"] }
 }

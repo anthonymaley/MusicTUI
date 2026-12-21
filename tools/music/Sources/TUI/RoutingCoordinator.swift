@@ -942,6 +942,8 @@ final class RoutingCoordinator {
     @discardableResult
     func acceptSpanDACData(readiness: () -> SourceReadiness) throws -> DataSwitchResult {
         try exclusively { try underOutputLock {
+            // Gemini O1: not while listening on this Mac.
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let store = try dataStore()
             if accepted { return .alreadySelected }
             let ready = readiness()
@@ -990,6 +992,7 @@ final class RoutingCoordinator {
     func stopUsingSpanDACData(pauseOutgoing: (PlaybackMode) throws -> Bool,
                               dropQueue: (PlaybackMode) throws -> Void) throws -> StopUsingSpanDACResult {
         try exclusively { try underOutputLock {
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let store = try dataStore()
             let outgoing = mode
             guard accepted || outgoing.usesSource else { return .alreadyOpen }
@@ -1123,6 +1126,29 @@ final class RoutingCoordinator {
                         throw ActionError(message: surface == .cli ? OutputLock.cliModeChangedMessage(now: store.mode())
                                                                    : OutputLock.tuiModeChangedMessage)
                     }
+                    return try body()
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
+        }
+    }
+
+    /// S4: an Output mutation (a speaker toggle, the Mac DAC route) runs here,
+    /// with the session checked at the point it applies: in this
+    /// coordinator's ordering boundary and under the output lock (order lock
+    /// first, as everywhere). `body` must not take either itself: the DAC
+    /// route's rate transition runs outside it.
+    func whileNoListenSession<T>(timeout: TimeInterval = OutputLock.defaultTimeout,
+                                 _ body: () throws -> T) throws -> T {
+        try exclusively {
+            guard let outputLock else {
+                if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
+                return try body()
+            }
+            do {
+                return try outputLock.withLock(timeout: timeout) {
+                    if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
                     return try body()
                 }
             } catch let error as OutputLockError {

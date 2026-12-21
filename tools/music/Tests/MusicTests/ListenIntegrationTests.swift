@@ -122,14 +122,22 @@ final class ListenIntegrationTests: XCTestCase {
         XCTAssertEqual(io.out.last, "Listening on this Mac without adding: Song 1823019438 · AAC 44.1 observed · "
                        + "Library unchanged. Run music output return to go back to Kitchen + Office.")
 
+        // S1: a second --listen-on-mac while listening refuses; nothing sent.
         let rows = [SongResult(index: 3, title: "Ratio", artist: "A", album: "B", catalogId: "1438633142",
                                origin: .catalog, bridgeID: nil)]
+        let sent = companion.requests.count
+        XCTAssertThrowsError(try runPlayListenOnMac(args: ["3"], playlist: nil, album: nil, song: nil, artist: nil,
+                                                    json: false, addToLibrary: false, env: env, readSongs: { rows }))
+        XCTAssertEqual(io.out.last, listenOutputTabRefusal)
+        XCTAssertEqual(companion.requests.count, sent)
+        // After Return, a result number starts one.
+        try env.listen!.returnToSavedOutput()
         try runPlayListenOnMac(args: ["3"], playlist: nil, album: nil, song: nil, artist: nil, json: true,
                                addToLibrary: false, env: env, readSongs: { rows })
         XCTAssertEqual(companion.requests.last?["ids"] as? [String], ["1438633142"])
         XCTAssertTrue(io.out.last?.contains("\"output\" : \"listen_mac\"") == true
                       || io.out.last?.contains("\"output\":\"listen_mac\"") == true, "\(io.out.last ?? "")")
-        XCTAssertEqual(env.listen!.current.heldRecord?.title, "Ratio", "the session's queue was replaced")
+        XCTAssertEqual(env.listen!.current.heldRecord?.title, "Ratio")
     }
 
     func testListenOnMacRefusesWhatItCannotListenTo() {

@@ -693,14 +693,53 @@ extension AddConsentPromptTests {
         XCTAssertEqual(r.status.current()?.text,
                        "Listening on this Mac without adding · AAC 44.1 observed · Library unchanged · [o] Back to Kitchen + Office")
 
-        // While it holds, a Discover play replaces what Companion plays: no
-        // prompt, no add, no MusicTUI play.
+        // S1: while it holds, a Discover play refuses: no prompt, no add, no
+        // MusicTUI play, nothing sent to Companion.
+        let sent = l.companion.requests.count
         playAlbum(r, from: 2)
         XCTAssertFalse(r.center.isShowing)
-        XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ["803", "804"])
+        XCTAssertEqual(l.companion.requests.count, sent)
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
         XCTAssertEqual(r.queue.plays.count, 0)
+        XCTAssertEqual(r.status.current()?.text, listenOutputTabRefusal)
         _ = listen
+    }
+
+    /// C-B3 / G-B3: the session fence is captured at the KEYPRESS and carried
+    /// through the delayed work: a session that came and went before the
+    /// work ran refuses it.
+    func testADelayedDiscoverPlayWhoseSessionFenceMovedPlaysNothing() throws {
+        let (r, l, _) = try listenRig(offered: true)
+        let gate = DispatchSemaphore(value: 0)
+        r.actions.enqueueQuiet { gate.wait() }      // the action queue is busy
+        r.scene.playCatalogSlice(catalogIDs: rows.map(\.id), containerTitle: "Kid A", trackName: rows[0].name,
+                                 read: r.read, copy: discoverAlbumRequest(container: album, rows: rows, selected: 0),
+                                 albumTitle: "Kid A", nowRows: DiscoverScene.nowRows(rows, album: "Kid A"))
+        let cli = l.controller("cli 9")
+        try cli.start(ids: ["999"], title: "Elsewhere")
+        try cli.returnToSavedOutput()
+        gate.signal()
+        drain(r.actions)
+        XCTAssertFalse(r.center.isShowing, "no prompt for a stale keypress")
+        XCTAssertEqual(r.queue.plays.count, 0)
+        XCTAssertEqual(r.status.current()?.text, listenChangedSinceLine)
+    }
+
+    /// S1 / C-B3: [A] pressed after a CLI session started is refused with the
+    /// line, never turned into a Companion queue replacement.
+    func testAOnThePromptAfterACLISessionStartedIsRefused() throws {
+        let (r, l, _) = try listenRig(offered: true)
+        playAlbum(r)
+        let cli = l.controller("cli 9")
+        try cli.start(ids: ["999"], title: "Elsewhere")
+        let sent = l.companion.requests.count
+        r.center.paint().handle(.char("a"))
+        drain(r.actions)
+        XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(l.companion.requests.count, sent)
+        XCTAssertTrue(["Listening on this Mac without adding. Press o on Now or Output to go back to Kitchen + Office first.",
+                       listenOutputTabRefusal].contains(r.status.current()?.text ?? ""),
+                      r.status.current()?.text ?? "")
     }
 
     /// B1: [Enter] plays the ITEM, in its order, through the real prompt

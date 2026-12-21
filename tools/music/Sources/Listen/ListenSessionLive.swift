@@ -50,21 +50,31 @@ func sameAirPlaySelection(_ a: [String], _ b: [String]) -> Bool {
 /// incomplete restore. The Mac DAC route has nothing to verify by name: its
 /// choice is `mac-route.json`, which a session never writes.
 func restoreAirPlaySelection(_ saved: ListenSavedRoute, run: (String) -> String?) -> ListenRouteRestore {
-    if saved.macDACRoute { return .notChecked("the Mac DAC route") }
+    if saved.macDACRoute {
+        // C-I5: a DAC is checked only by its identity. Without a UID (the
+        // Companion's status names the DAC, not its UID), the route is said
+        // to be unverified rather than assumed.
+        return saved.dacUID == nil
+            ? .notChecked("the DAC's identity isn't known", incomplete: true)
+            : .notChecked("the Mac DAC route", incomplete: false)
+    }
     guard let names = saved.airPlayNames else {
         return .notChecked("the selection couldn't be read when listening started", incomplete: true)
     }
-    guard !names.isEmpty else { return .notChecked("no AirPlay speakers were selected") }
+    guard !names.isEmpty else { return .notChecked("no AirPlay speakers were selected", incomplete: false) }
     guard let now = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())) else {
         return .notChecked("the selection couldn't be read", incomplete: true)
     }
     if sameAirPlaySelection(now, names) { return .verified }
     var missing: [String] = []
+    var failed: [String] = []
     for name in names where !now.contains(name) {
         switch run(setAirPlayDeviceSelectedScript(name, selected: true))?
             .trimmingCharacters(in: .whitespacesAndNewlines) {
         case "ok"?: break
-        default: missing.append(name)
+        case "missing"?: missing.append(name)
+        // Gemini O4: there but refused (a sleeping speaker), or no answer.
+        default: failed.append(name)
         }
     }
     if let middle = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())),
@@ -76,7 +86,7 @@ func restoreAirPlaySelection(_ saved: ListenSavedRoute, run: (String) -> String?
     guard let after = parseSelectedAirPlayNamesStrict(run(selectedAirPlayNamesStrictScript())) else {
         return .notChecked("the selection couldn't be read back", incomplete: true)
     }
-    return sameAirPlaySelection(after, names) ? .verified : .mismatch(found: after, missing: missing)
+    return sameAirPlaySelection(after, names) ? .verified : .mismatch(found: after, missing: missing, failed: failed)
 }
 
 extension ListenSessionController {
@@ -111,12 +121,9 @@ extension ListenSessionController {
             suspendRateFollow: {},
             resumeRateFollow: { _ in },
             takeRateFence: { try RateFence(lock: lock).beginHoldingLock(.pause, owner: owner).fence },
-            // B4: no Companion process, established independently of a
-            // connect (LaunchServices AND no socket file).
-            companionAbsent: {
-                !routing.macStarter.isRunning
-                    && !FileManager.default.fileExists(atPath: SourceAppStationSearch.socketPath)
-            },
+            // S2 (c): no Companion PROCESS (LaunchServices). The socket file
+            // is not evidence: a crash leaves it behind (G-B1).
+            companionAbsent: { !routing.macStarter.isRunning },
             writer: "\(surface.rawValue) \(getpid())")
         return ListenSessionController(store: store, ordering: routing, engine: { ListenWireClient.mac() },
                                        seams: seams, surface: surface)

@@ -6,18 +6,20 @@
 // asks it over the Mac's Unix socket with the same request/reply framing as
 // the `slice.*` ops:
 //
-//   listen.start   {ids, start_index, session_id, queue_token,
-//                   expect?:{session_id, queue_token}}         -> {ok, listen:{...}}
+//   listen.start   {ids, start_index, session_id, queue_token} -> {ok, listen:{...}}
 //   listen.pause | resume | next | previous | stop | status
 //                  {session_id, queue_token}                   -> {ok, listen:{...}}
 //   listen.seek    {session_id, queue_token, seconds}          -> {ok, listen:{...}}
 //
-// Round 2 amendments (A1, A2): `expect` names the session a replacement
-// replaces; when it is not current the start is refused `stale_session` with
-// nothing changed. A failure after the old queue was touched is
-// `player_failed`, carrying the current `listen`: the client never assumes the
-// old queue survived a failed start. `state` gains "starting" (a start in
-// flight); "stopped" means the player is confirmed stopped.
+// The simplified Phase 2 score (round 3, S1-S2): ONE session, no
+// replacement. A start while any session exists is refused `session_active`
+// with the current `listen`, nothing changed. `listen.stop` answers ok with
+// `state:"stopped"` only once Companion heard silence (1 s, bounded at 5 s),
+// ending the session; otherwise `stop_unconfirmed`, session kept. A status
+// for ids Companion does not have, with no session at all, is
+// `nothing_loaded` with null session ids. Every refusal of a start, and a
+// transport `player_failed`, carries the current `listen`. `state` may be
+// "starting" (a first start in flight).
 //
 // The reply's `listen` object: {instance_id, session_id, queue_token,
 // state: "starting"|"playing"|"paused"|"stopped", index, position, duration,
@@ -41,6 +43,15 @@
 // Nothing here opens a socket of its own: the transport is the caller's, so a
 // test's fake Companion answers every op and no test can reach the real one.
 import Foundation
+
+/// The start refusals that carry Companion's `listen` (as built, private
+/// 251e146): null ids with "stopped" mean no session exists; anything else is
+/// the kept session, which needs a `listen.stop`.
+let listenStartRefusalKinds: Set<String> = ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout"]
+
+/// How long a listen op may take to answer. A stop answers only after 1.0-5 s
+/// of the player's silence, so this must be at least 6 s (as built).
+let listenReplyTimeoutSeconds = 10
 
 /// The capability a Companion advertises when it serves `listen.*` on this
 /// Mac (and only while its licence is serving).
@@ -129,6 +140,9 @@ struct ListenStatus: Equatable {
     func matches(sessionID: String, queueToken: String) -> Bool {
         self.sessionID == sessionID && self.queueToken == queueToken
     }
+
+    /// Companion reports no session at all (null session ids: S2 (b)).
+    var noSession: Bool { sessionID.isEmpty && queueToken.isEmpty }
 }
 
 /// How a listen op did not succeed.
@@ -155,6 +169,8 @@ enum ListenWireError: Error, Equatable {
     /// `stop_unconfirmed` (A2): the player did not confirm it stopped;
     /// `current` is in the player's state. Return keeps the fence.
     case stopUnconfirmed(String, current: ListenStatus? = nil)
+    /// `session_active` (S1): a session exists at Companion; nothing changed.
+    case sessionActive(String, current: ListenStatus? = nil)
     /// `unlicensed`, with Companion's own sentence.
     case unlicensed(String)
     /// Companion is not running: the connect failed, so it cannot have read
@@ -183,6 +199,8 @@ enum ListenWireError: Error, Equatable {
             return kind == "rate_busy" ? "\(companionName) is still changing the DAC's rate; try again." : "\(companionName) refused."
         case .stopUnconfirmed(let detail, _):
             return detail.isEmpty ? "\(companionName) couldn't confirm it stopped." : detail
+        case .sessionActive:
+            return listenOutputTabRefusal
         case .unlicensed(let detail): return detail
         case .notRunning: return "\(companionName) is not running."
         case .unreachable(let detail): return "\(companionName) not reachable (\(detail))."
@@ -204,9 +222,7 @@ protocol ListenEngine {
     /// Whether listening is offered, and if not whether a licence or an
     /// update is what is missing. Throws when the status cannot be read.
     func availability() throws -> ListenAvailability
-    /// `expect`: the session this start replaces (A1); nil for a new one.
-    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String,
-               expect: (sessionID: String, queueToken: String)?) throws -> ListenStatus
+    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus
     func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus
     func seek(toSeconds seconds: Double, sessionID: String, queueToken: String) throws -> ListenStatus
 }
@@ -223,7 +239,8 @@ struct ListenWireClient: ListenEngine {
 
     /// Companion on this Mac, over its Unix socket.
     static func mac() -> ListenWireClient {
-        ListenWireClient(path: SourceAppStationSearch.socketPath, transport: SourceAppStationSearch.sendOverUnixSocket)
+        ListenWireClient(path: SourceAppStationSearch.socketPath,
+                         transport: SourceAppStationSearch.sender(timeoutSeconds: listenReplyTimeoutSeconds))
     }
 
     func capabilities() throws -> [String] {
@@ -242,12 +259,9 @@ struct ListenWireClient: ListenEngine {
         return status
     }
 
-    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String,
-               expect: (sessionID: String, queueToken: String)?) throws -> ListenStatus {
-        var body: [String: Any] = ["op": "listen.start", "ids": ids, "start_index": startIndex,
-                                   "session_id": sessionID, "queue_token": queueToken]
-        if let expect { body["expect"] = ["session_id": expect.sessionID, "queue_token": expect.queueToken] }
-        return try listen(exchange(body))
+    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus {
+        try listen(exchange(["op": "listen.start", "ids": ids, "start_index": startIndex,
+                             "session_id": sessionID, "queue_token": queueToken]))
     }
 
     func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus {
@@ -291,7 +305,8 @@ struct ListenWireClient: ListenEngine {
             case "nothing_loaded": throw ListenWireError.nothingLoaded(detail, current: Self.refusalListen(reply))
             case "player_failed": throw ListenWireError.playerFailed(detail, current: Self.refusalListen(reply))
             case "stop_unconfirmed": throw ListenWireError.stopUnconfirmed(detail, current: Self.refusalListen(reply))
-            case let kind? where ["bad_request", "unavailable", "rate_busy"].contains(kind) && reply["listen"] != nil:
+            case "session_active": throw ListenWireError.sessionActive(detail, current: Self.refusalListen(reply))
+            case let kind? where listenStartRefusalKinds.contains(kind) && reply["listen"] != nil:
                 throw ListenWireError.startRefused(kind: kind, detail: detail, current: Self.refusalListen(reply))
             case spanDACLicenceRefusalKind:
                 throw ListenWireError.unlicensed(detail.isEmpty ? "\(companionName) is not licensed." : detail)

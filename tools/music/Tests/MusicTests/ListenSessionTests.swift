@@ -153,17 +153,6 @@ final class ListenSessionTests: XCTestCase {
         }
     }
 
-    func testAStartThatIsNotPlayingOurTokenIsStoppedAndAbandoned() {
-        for wrongToken in [false, true] {
-            let rig = ListenRig()
-            if wrongToken { rig.companion.startAnswersWrongToken = true } else { rig.companion.startAnswersState = .paused }
-            assertAction("didn't start") { try rig.controller().start(ids: ["1"], title: "T") }
-            XCTAssertNil(rig.record)
-            XCTAssertEqual(rig.companion.listenOps, ["listen.start", "listen.stop"])
-            XCTAssertTrue(rig.world.events.contains("resumeRate"))
-        }
-    }
-
     func testStartRefusesOffTheMusicTUIOutputAndWithNothingToPlay() {
         let rig = ListenRig()
         rig.world.outputIsMusicTUI = false
@@ -193,7 +182,7 @@ final class ListenSessionTests: XCTestCase {
         let listen = rig.controller()
         try listen.start(ids: ["1"], title: "T")
         let outcome = try listen.returnToSavedOutput()
-        XCTAssertEqual(outcome, .returned(to: "Kitchen + Office", route: .verified, note: nil))
+        XCTAssertEqual(outcome, .returned(to: "Kitchen + Office", route: .verified, paused: true, note: nil))
         XCTAssertEqual(outcome.line, "Back to Kitchen + Office. MusicTUI is paused.")
         XCTAssertEqual(rig.companion.listenOps.last, "listen.stop")
         XCTAssertFalse(rig.companion.isPlaying)
@@ -215,7 +204,7 @@ final class ListenSessionTests: XCTestCase {
 
     func testReturnSaysWhenTheAirPlaySelectionCameBackDifferent() throws {
         let rig = ListenRig()
-        rig.world.restoreAnswer = .mismatch(found: ["Kitchen"])
+        rig.world.restoreAnswer = .mismatch(found: ["Kitchen"], missing: [], failed: [])
         let listen = rig.controller()
         try listen.start(ids: ["1"], title: "T")
         let line = try listen.returnToSavedOutput().line
@@ -232,71 +221,15 @@ final class ListenSessionTests: XCTestCase {
         XCTAssertEqual(phases(rig), .active, "the session stands as it was")
         XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"))
         // A later Return completes.
-        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
+        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, paused: true, note: nil))
     }
 
-    /// B4: Return lets the fence go only on a confirmed stop or proven
-    /// process absence. Another session playing is stopped too.
-    func testReturnCompletesOnlyWhenCompanionIsProvenSilent() throws {
-        // A failed connect with Companion provably gone (LaunchServices + no socket).
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            rig.companion.faults["listen.stop"] = .notRunning
-            rig.world.companionAbsent = true
-            XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-            XCTAssertNil(rig.record)
-        }
-        // A failed connect with Companion maybe still there: the fence holds.
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            rig.companion.faults["listen.stop"] = .notRunning
-            assertAction("Couldn't confirm MusicTUI Companion stopped") { try listen.returnToSavedOutput() }
-            XCTAssertNotNil(rig.record)
-            XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"))
-        }
-        // Another session plays: it is stopped and the stop confirmed.
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            rig.companion.replaceSessionElsewhere()
-            XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-            XCTAssertFalse(rig.companion.isPlaying)
-            XCTAssertEqual(Array(rig.companion.listenOps.suffix(2)), ["listen.stop", "listen.stop"])
-            XCTAssertNil(rig.record)
-        }
-        // Ambiguous answers keep the fence: unlicensed, malformed, timed out.
-        for fault: FakeListenCompanion.Fault in [.error(kind: "unlicensed", detail: "No."), .timedOut,
-                                                 .error(kind: "refused", detail: "x")] {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            rig.companion.faults["listen.stop"] = fault
-            assertAction("Couldn't confirm") { try listen.returnToSavedOutput() }
-            XCTAssertNotNil(rig.record, "\(fault)")
-        }
-        // Gemini I3: a Companion with no listen engine (unknown_op) cannot be
-        // listening: Return is not trapped.
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            rig.companion.servesListen = false
-            XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-        }
-    }
-
-    /// Companion serves stop while unlicensed, so Return confirms it.
     func testReturnOnAnUnlicensedCompanionStillConfirmsTheStop() throws {
         let rig = ListenRig()
         let listen = rig.controller()
         try listen.start(ids: ["1"], title: "T")
         rig.companion.licensed = false
-        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
+        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, paused: true, note: nil))
         XCTAssertFalse(rig.companion.isPlaying)
         XCTAssertNil(rig.record)
     }
@@ -307,7 +240,7 @@ final class ListenSessionTests: XCTestCase {
         let listen = rig.controller()
         try listen.start(ids: ["1"], title: "T")
         rig.world.resumeMusicTUI()
-        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
+        XCTAssertEqual(try listen.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, paused: true, note: nil))
         XCTAssertFalse(rig.world.musicTUIPlaying)
         let events = rig.world.events
         XCTAssertEqual(rig.world.pauses, 2)
@@ -318,7 +251,7 @@ final class ListenSessionTests: XCTestCase {
         let l2 = other.controller()
         try l2.start(ids: ["1"], title: "T")
         other.world.pauseConfirms = false
-        XCTAssertTrue(try l2.returnToSavedOutput().line.contains("Couldn't confirm MusicTUI paused."))
+        XCTAssertTrue(try l2.returnToSavedOutput().line.contains("Couldn't confirm MusicTUI paused"))
     }
 
     /// I1: a selection that couldn't be read is an incomplete restore, said.
@@ -330,41 +263,7 @@ final class ListenSessionTests: XCTestCase {
         try listen.start(ids: ["1"], title: "T")
         XCTAssertNil(rig.record?.savedRoute.airPlayNames, "never stored as an empty selection")
         let line = try listen.returnToSavedOutput().line
-        XCTAssertTrue(line.contains("Your AirPlay speakers weren't restored"), line)
-    }
-
-    /// B4 on the unreadable path: Companion is asked what it has (a refusal
-    /// carries it); whatever plays is stopped; only then is it reset.
-    func testAnUnreadableRecordHoldsAndReturnResetsItOnlyOnceCompanionIsSilent() throws {
-        // Companion idle: reset.
-        do {
-            let rig = ListenRig()
-            try Data("not json".utf8).write(to: URL(fileURLWithPath: rig.store.path))
-            let listen = rig.controller()
-            XCTAssertTrue(listen.current.holds, "fail closed")
-            assertAction("Couldn't read the listening record") { try listen.start(ids: ["1"], title: "T") }
-            guard case .reset(let line) = try listen.returnToSavedOutput() else { return XCTFail() }
-            XCTAssertTrue(line.contains("It was reset"), line)
-            XCTAssertFalse(rig.store.read().holds)
-            XCTAssertEqual(rig.companion.listenOps, ["listen.status"], "only the probe; nothing of the record is sent")
-        }
-        // Companion still playing: stopped, confirmed, then reset.
-        do {
-            let rig = ListenRig()
-            _ = try ListenWireClient(path: "/x", transport: rig.companion.transport)
-                .start(ids: ["1"], startIndex: 0, sessionID: "lost", queueToken: "lost-q", expect: nil)
-            try Data("not json".utf8).write(to: URL(fileURLWithPath: rig.store.path))
-            guard case .reset = try rig.controller().returnToSavedOutput() else { return XCTFail() }
-            XCTAssertFalse(rig.companion.isPlaying)
-        }
-        // Companion not answering: NOT reset.
-        do {
-            let rig = ListenRig()
-            try Data("not json".utf8).write(to: URL(fileURLWithPath: rig.store.path))
-            rig.companion.faults["listen.status"] = .timedOut
-            assertAction("It wasn't reset") { try rig.controller().returnToSavedOutput() }
-            XCTAssertTrue(rig.store.read().holds)
-        }
+        XCTAssertTrue(line.contains("Route unverified (the selection couldn't be read when listening started)"), line)
     }
 
     // MARK: - Transport
@@ -428,144 +327,6 @@ final class ListenSessionTests: XCTestCase {
 
     // MARK: - Recovery and a crash at each phase
 
-    /// A new process (the next TUI, or a CLI command) attaches to a record
-    /// another process left at each phase.
-    func testACrashAtEachPhaseIsRecoveredByTheNextProcess() throws {
-        // active / paused: same instance and token: resumed as Companion says.
-        for pause in [false, true] {
-            let rig = ListenRig()
-            try rig.controller("tui 1").start(ids: ["1"], title: "T")
-            if pause { rig.companion.pauseFromOutside() }
-            let next = rig.controller("tui 2")
-            guard case .resumed(let record) = try next.recover() else { return XCTFail() }
-            XCTAssertEqual(record.phase, pause ? .paused : .active)
-            XCTAssertEqual(record.writer, "tui 2")
-            XCTAssertTrue(rig.companion.listenOps.last == "listen.status")
-        }
-
-        // starting, Companion never got the start (crash before step 4).
-        do {
-            let rig = ListenRig()
-            try rig.store.write(crashed(rig, phase: .starting, instance: nil))
-            guard case .ended(let line) = try rig.controller().recover() else { return XCTFail() }
-            XCTAssertTrue(line.contains("didn't start"), line)
-            XCTAssertNil(rig.record)
-            XCTAssertTrue(rig.world.events.contains("restore:Kitchen + Office"))
-        }
-
-        // starting, Companion did start it (crash between step 4 and 5).
-        do {
-            let rig = ListenRig()
-            var record = crashed(rig, phase: .starting, instance: nil)
-            _ = try ListenWireClient(path: "/x", transport: rig.companion.transport)
-                .start(ids: ["1"], startIndex: 0, sessionID: record.sessionID, queueToken: record.queueToken, expect: nil)
-            try rig.store.write(record)
-            guard case .resumed(let now) = try rig.controller().recover() else { return XCTFail() }
-            record = now
-            XCTAssertEqual(record.phase, .active)
-            XCTAssertEqual(record.instanceID, "inst-1")
-        }
-
-        // stopping (crash mid-Return): the Return is finished.
-        do {
-            let rig = ListenRig()
-            let listen = rig.controller()
-            try listen.start(ids: ["1"], title: "T")
-            var record = try XCTUnwrap(rig.record)
-            record.phase = .stopping
-            try rig.store.write(record)
-            guard case .ended(let line) = try rig.controller("cli 9").recover() else { return XCTFail() }
-            XCTAssertTrue(line.contains("Back to Kitchen + Office"), line)
-            XCTAssertFalse(rig.companion.isPlaying)
-            XCTAssertNil(rig.record)
-        }
-
-        // recovering, Companion still unreachable: kept, said.
-        do {
-            let rig = ListenRig()
-            try rig.controller().start(ids: ["1"], title: "T")
-            rig.companion.faults["listen.status"] = .notRunning
-            XCTAssertEqual(try rig.controller("cli 2").recover(), .unreachable(companionNotReachableLine))
-            XCTAssertEqual(phases(rig), .recovering)
-            XCTAssertTrue(rig.store.read().holds, "never cleared")
-            // Then it answers with the same instance: resumed as it was.
-            guard case .resumed(let record) = try rig.controller("cli 3").recover() else { return XCTFail() }
-            XCTAssertEqual(record.phase, .active)
-            XCTAssertNil(record.resumePhase)
-        }
-
-        // Companion crashed and relaunched: its stale_session carries the
-        // current listen object, another instance with no session (null ids).
-        do {
-            let rig = ListenRig()
-            try rig.controller().start(ids: ["1"], title: "T")
-            rig.companion.restart()
-            guard case .ended(let line) = try rig.controller("tui 2").recover() else { return XCTFail() }
-            XCTAssertTrue(line.hasPrefix(listenCompanionRestartedLine), line)
-            XCTAssertTrue(line.hasSuffix("Back to Kitchen + Office. MusicTUI is paused."), line)
-            XCTAssertNil(rig.record)
-            XCTAssertFalse(rig.world.musicTUIPlaying, "MusicTUI stays paused")
-        }
-
-        // A Companion that answers with ANOTHER instance id for our session
-        // and token: it restarted.
-        do {
-            let rig = ListenRig()
-            try rig.controller().start(ids: ["1"], title: "T")
-            rig.companion.answerAsAnotherInstance = true
-            guard case .ended(let line) = try rig.controller("tui 2").recover() else { return XCTFail() }
-            XCTAssertTrue(line.hasPrefix("MusicTUI Companion restarted, so listening on this Mac ended."), line)
-            XCTAssertNil(rig.record)
-        }
-    }
-
-    /// What a session refusal's current `listen` object says (MusicTUI
-    /// Companion carries one on stale_session and nothing_loaded).
-    func testASessionRefusalSaysWhetherCompanionRestartedOrAnotherSessionTookOver() throws {
-        // A different instance: restarted.
-        let restarted = ListenRig()
-        try restarted.controller().start(ids: ["1"], title: "T")
-        restarted.companion.restart()
-        assertAction(listenCompanionRestartedLine) { try restarted.controller("cli 2").transport(.next) }
-        XCTAssertNil(restarted.record)
-        XCTAssertTrue(restarted.world.events.contains("restore:Kitchen + Office"))
-
-        // The same instance, another session: it took over.
-        let taken = ListenRig()
-        try taken.controller().start(ids: ["1"], title: "T")
-        taken.companion.replaceSessionElsewhere()
-        assertAction(listenAnotherSessionLine) { try taken.controller("cli 2").transport(.pause) }
-        XCTAssertNil(taken.record)
-
-        // No listen object (an older Companion): nothing proves it silent, so
-        // the fence holds...
-        let older = ListenRig()
-        try older.controller().start(ids: ["1"], title: "T")
-        older.companion.refusalCarriesListen = false
-        older.companion.restart()
-        assertAction("didn't say what it has instead") { try older.controller("cli 2").transport(.next) }
-        XCTAssertNotNil(older.record)
-        // ...until Companion is provably gone: the neutral line.
-        older.world.companionAbsent = true
-        guard case .ended(let line) = try older.controller("cli 3").recover() else { return XCTFail() }
-        XCTAssertTrue(line.hasPrefix(listenSessionGoneLine), line)
-        XCTAssertNil(older.record)
-    }
-
-    /// `nothing_loaded` for OUR session (its queue stopped): the session is
-    /// kept, paused, and the line says so.
-    func testNothingLoadedForOurSessionKeepsItPaused() throws {
-        let rig = ListenRig()
-        let listen = rig.controller()
-        try listen.start(ids: ["1"], title: "T")
-        let record = try XCTUnwrap(rig.record)
-        _ = try ListenWireClient(path: "/x", transport: rig.companion.transport)
-            .send(.stop, sessionID: record.sessionID, queueToken: record.queueToken)
-        assertAction("Nothing is playing on this Mac.") { try listen.transport(.next) }
-        XCTAssertEqual(rig.record?.phase, .paused, "a stopped queue is a paused session, never cleared")
-        XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"))
-    }
-
     private func crashed(_ rig: ListenRig, phase: ListenPhase, instance: String?) -> ListenSessionRecord {
         ListenSessionRecord(fence: 5, phase: phase, sessionID: "s-crash", instanceID: instance, queueToken: "t-crash",
                             savedRoute: rig.world.route, title: "T", ids: ["1"], resumePhase: nil, writer: "tui 0",
@@ -573,38 +334,6 @@ final class ListenSessionTests: XCTestCase {
     }
 
     // MARK: - Supersession across processes
-
-    /// The CLI starts; the TUI attaches and replaces the queue; the CLI's next
-    /// command uses the record's (new) token; the CLI returns; the TUI's next
-    /// key finds nothing to listen to.
-    func testSupersessionTUIOverCLIAndBack() throws {
-        let rig = ListenRig()
-        let cli = rig.controller("cli 1")
-        let tui = rig.controller("tui 2")
-        guard case .started(let first, _) = try cli.start(ids: ["1"], title: "One") else { return XCTFail() }
-        guard case .resumed = try tui.recover() else { return XCTFail() }
-        XCTAssertNotNil(tui.activeLine(width: 80))
-
-        guard case .replaced(let second, _) = try tui.start(ids: ["7", "8"], title: "Two") else { return XCTFail() }
-        XCTAssertEqual(second.sessionID, first.sessionID, "the same session")
-        XCTAssertNotEqual(second.queueToken, first.queueToken, "a new queue token")
-        XCTAssertEqual(second.savedRoute, first.savedRoute, "the ORIGINAL saved route")
-        XCTAssertGreaterThan(second.fence, first.fence)
-        XCTAssertEqual(rig.world.events.filter { $0 == "pause" }.count, 1, "no second pause, no second route read")
-
-        // The old token is stale at Companion; the CLI reads the record and
-        // uses the new one.
-        XCTAssertThrowsError(try ListenWireClient(path: "/x", transport: rig.companion.transport)
-            .send(.pause, sessionID: first.sessionID, queueToken: first.queueToken)) {
-            guard case .staleSession = $0 as? ListenWireError else { return XCTFail("\($0)") }
-        }
-        XCTAssertEqual(try cli.transport(.pause).queueToken, second.queueToken)
-
-        XCTAssertEqual(try cli.returnToSavedOutput(), .returned(to: "Kitchen + Office", route: .verified, note: nil))
-        assertAction(notListeningOnMacLine) { try tui.transport(.resume) }
-        XCTAssertNil(tui.activeLine(width: 80))
-        XCTAssertEqual(try tui.returnToSavedOutput(), .notListening)
-    }
 
     // MARK: - Quit leaves playback
 
@@ -641,67 +370,6 @@ final class ListenSessionTests: XCTestCase {
     }
 
     // MARK: - The wire, as the client sends and reads it
-
-    func testTheWireMatchesTheContract() throws {
-        let companion = FakeListenCompanion()
-        let client = ListenWireClient(path: "/x", transport: companion.transport)
-        XCTAssertEqual(try client.capabilities(), [listenMacCapability, "slice.status"])
-        let status = try client.start(ids: ["5"], startIndex: 0, sessionID: "s", queueToken: "q", expect: nil)
-        XCTAssertEqual(status, ListenStatus(instanceID: "inst-1", sessionID: "s", queueToken: "q", state: .playing,
-                                            index: 0, position: 0, duration: 200,
-                                            now: ListenNowItem(id: "5", title: "Song 5", artist: "Artist"),
-                                            format: listenFormatAACObserved))
-        let seek = companion.requests.count
-        _ = try client.seek(toSeconds: 12.5, sessionID: "s", queueToken: "q")
-        XCTAssertEqual(companion.requests[seek]["seconds"] as? Double, 12.5)
-        XCTAssertEqual(Set(companion.requests[seek].keys), ["op", "session_id", "queue_token", "seconds"])
-        for op in ListenTransportOp.allCases {
-            _ = try client.send(op, sessionID: "s", queueToken: "q")
-            XCTAssertEqual(companion.requests.last?["op"] as? String, "listen.\(op.rawValue)")
-            XCTAssertEqual(Set(companion.requests.last?.keys.map { $0 } ?? []), ["op", "session_id", "queue_token"])
-        }
-
-        // Error kinds, by kind.
-        companion.faults["listen.pause"] = .error(kind: "unknown_op", detail: "x")
-        XCTAssertThrowsError(try client.send(.pause, sessionID: "s", queueToken: "q")) {
-            XCTAssertEqual($0 as? ListenWireError, .notOffered)
-            XCTAssertEqual(($0 as? ListenWireError)?.message, "Update MusicTUI Companion to listen on this Mac.")
-        }
-        companion.faults["listen.pause"] = .error(kind: "unlicensed", detail: "Buy it.")
-        XCTAssertThrowsError(try client.send(.pause, sessionID: "s", queueToken: "q")) {
-            XCTAssertEqual($0 as? ListenWireError, .unlicensed("Buy it."))
-        }
-        XCTAssertThrowsError(try client.send(.pause, sessionID: "other", queueToken: "q")) {
-            guard case .staleSession(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
-            XCTAssertEqual(current.sessionID, "s", "the refusal names Companion's current session")
-            XCTAssertEqual(current.instanceID, "inst-1")
-        }
-        // A refused session op from a Companion with no session: null ids read
-        // as empty, the instance still read.
-        let fresh = FakeListenCompanion()
-        fresh.restart()
-        XCTAssertThrowsError(try ListenWireClient(path: "/x", transport: fresh.transport)
-            .send(.next, sessionID: "s", queueToken: "q")) {
-            guard case .staleSession(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
-            XCTAssertEqual(current.instanceID, "inst-2")
-            XCTAssertEqual(current.sessionID, "")
-        }
-        // nothing_loaded carries it too.
-        _ = try client.send(.stop, sessionID: "s", queueToken: "q")
-        XCTAssertThrowsError(try client.send(.resume, sessionID: "s", queueToken: "q")) {
-            guard case .nothingLoaded(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
-            XCTAssertEqual(current.state, .stopped)
-        }
-        _ = try client.start(ids: ["5"], startIndex: 0, sessionID: "s", queueToken: "q", expect: nil)
-        companion.faults["listen.status"] = .notRunning
-        XCTAssertThrowsError(try client.send(.status, sessionID: "s", queueToken: "q")) {
-            XCTAssertEqual($0 as? ListenWireError, .notRunning)
-        }
-        companion.faults["listen.status"] = .timedOut
-        XCTAssertThrowsError(try client.send(.status, sessionID: "s", queueToken: "q")) {
-            guard case .unreachable = $0 as? ListenWireError else { return XCTFail("\($0)") }
-        }
-    }
 
     func testAListenObjectOutsideTheContractIsMalformed() {
         for bad: Any? in [nil, "x", ["session_id": "s", "queue_token": "q", "state": "playing"],

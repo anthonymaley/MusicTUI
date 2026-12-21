@@ -67,7 +67,7 @@ func runPlayListenOnMac(args: [String], playlist: String?, album: String?, song:
         let record: ListenSessionRecord
         let status: ListenStatus
         switch try listen.start(ids: [target.id], startIndex: 0, title: target.title) {
-        case .started(let r, let s), .replaced(let r, let s): record = r; status = s
+        case .started(let r, let s): record = r; status = s
         }
         let title = status.now?.title ?? target.title
         if json {
@@ -113,18 +113,25 @@ func cliListenRedirect(_ action: MusicTUIAction, json: Bool, env: CLIBridgeEnv) 
                     return true
                 case .unreachable(let line):
                     if status == nil { throw ActionError(message: line) }
-                case .resumed, .inFlight, .none:
+                case .none:
+                    env.out(json ? OutputFormat(mode: .json).render(["listening": false]) : notListeningOnMacLine)
+                    return true
+                case .resumed, .inFlight:
                     break
                 }
-                if status == nil { status = listen.lastStatus }
+                // C-I4: render the reconciled record with ITS status only.
+                status = listen.lastStatus
             }
         } else {
             status = try listen.transport(op)
         }
-        guard let now = listen.refresh().heldRecord ?? listen.current.heldRecord ?? Optional(record) else {
-            env.out(notListeningOnMacLine)
+        // The record as it stands now, and only a status that is about it.
+        guard let now = listen.refresh().heldRecord else {
+            env.out(json ? OutputFormat(mode: .json).render(["listening": false]) : notListeningOnMacLine)
             return true
         }
+        if let s = status, !ListenSessionController.isOurs(s, now) { status = nil }
+        _ = record
         if json {
             env.out(OutputFormat(mode: .json).render(listenNowJSON(record: now, status: status)))
         } else {
@@ -261,13 +268,24 @@ func runOutputReturn(json: Bool, env: CLIBridgeEnv) throws {
             switch outcome {
             case .notListening: dict["returned"] = false; dict["listening"] = false
             case .reset: dict["returned"] = true; dict["reset"] = true
-            case .returned(let name, let route, _):
+            case .returned(let name, let route, let paused, _):
                 dict["returned"] = true
                 dict["output"] = name
+                dict["musicTUIPauseConfirmed"] = paused
+                // G-B2: every value a JSON one (no tuple from a multi-value case).
                 switch route {
-                case .verified: dict["airplayVerified"] = true
-                case .mismatch(let found): dict["airplayVerified"] = false; dict["airplayFound"] = found
-                case .notChecked(let why): dict["airplayNotChecked"] = why
+                case .verified:
+                    dict["airplayVerified"] = true
+                case .mismatch(let found, let missing, let failed):
+                    dict["airplayVerified"] = false
+                    dict["airplayFound"] = found
+                    dict["airplayMissing"] = missing
+                    dict["airplayFailed"] = failed
+                case .notChecked(let why, let incomplete):
+                    dict["airplayNotChecked"] = why
+                    dict["routeUnverified"] = incomplete
+                case .skipped(let why):
+                    dict["airplaySkipped"] = why
                 }
             }
             env.out(OutputFormat(mode: .json).render(dict))

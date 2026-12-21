@@ -70,10 +70,6 @@ struct ListenSessionRecord: Codable, Equatable {
     /// While `recovering`: the phase to return to once Companion answers for
     /// this session.
     var resumePhase: ListenPhase?
-    /// A queue replacement on its way (B2): sent with `expect` naming
-    /// `queueToken`, and kept until Companion says which of the two is
-    /// current. Both identities are ours until then.
-    var pending: ListenPendingQueue? = nil
     /// Which process wrote it last ("tui 1234", "cli 5678").
     var writer: String
     var updatedAt: Date
@@ -86,21 +82,8 @@ struct ListenSessionRecord: Codable, Equatable {
         case savedRoute = "saved_route"
         case title, ids
         case resumePhase = "resume_phase"
-        case pending
         case writer
         case updatedAt = "updated_at"
-    }
-}
-
-/// A replacement queue not yet confirmed current.
-struct ListenPendingQueue: Codable, Equatable {
-    var queueToken: String
-    var title: String
-    var ids: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case queueToken = "queue_token"
-        case title, ids
     }
 }
 

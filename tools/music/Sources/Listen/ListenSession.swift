@@ -66,13 +66,17 @@ final class OutputLockListenOrdering: ListenOrdering {
 enum ListenRouteRestore: Equatable {
     /// Read back by name, and it is what was saved.
     case verified
-    /// Read back by name, and it is not what was saved (after one attempt to
-    /// set it again). `missing`: saved speakers Music no longer has.
-    case mismatch(found: [String], missing: [String] = [])
-    /// Nothing to verify by name, and why: the Mac DAC route, no AirPlay
-    /// device was selected, or a selection that could not be read (at Start
-    /// or now). Only the last is an incomplete restore.
-    case notChecked(String, incomplete: Bool = false)
+    /// Read back by name, and it is not what was saved. `missing`: saved
+    /// speakers Music no longer has; `failed`: saved speakers Music has but
+    /// would not select (a sleeping HomePod, say).
+    case mismatch(found: [String], missing: [String], failed: [String])
+    /// Nothing to verify by name, and why. `incomplete`: the restore could
+    /// not be done or checked (a selection that couldn't be read, a DAC with
+    /// no identity to check): said to the person.
+    case notChecked(String, incomplete: Bool)
+    /// Not restored, on purpose: MusicTUI's pause couldn't be confirmed, so
+    /// moving the speakers could send its music somewhere (C-I1).
+    case skipped(String)
 }
 
 /// Everything a transition touches outside the record and the engine.
@@ -96,9 +100,9 @@ struct ListenSessionSeams {
     var resumeRateFollow: (ListenSavedRoute) -> Void
     /// Moves the rate fence, holding the lock (M1). Returns the new fence.
     var takeRateFence: () throws -> Int
-    /// True only on INDEPENDENT evidence that no Companion process exists
-    /// (not running per LaunchServices AND no socket file): the one proof of
-    /// silence besides a confirmed stop (B4). A failed connect is not proof.
+    /// True only on evidence that no Companion PROCESS exists (S2 (c)). The
+    /// socket file is not evidence: a crash leaves it behind (G-B1). A failed
+    /// connect alone is not proof either.
     var companionAbsent: () -> Bool = { false }
     var newID: () -> String = { UUID().uuidString.lowercased() }
     var now: () -> Date = Date.init
@@ -111,36 +115,44 @@ struct ListenSessionSeams {
 enum ListenStartOutcome: Equatable {
     /// A new session, playing.
     case started(ListenSessionRecord, ListenStatus)
-    /// The session's queue was replaced; the saved route is the original one.
-    case replaced(ListenSessionRecord, ListenStatus)
 }
 
 enum ListenReturnOutcome: Equatable {
     case notListening
-    /// Back on the saved route. `note`: what could not be confirmed.
-    case returned(to: String, route: ListenRouteRestore, note: String?)
-    /// The record could not be read; it was reset (after Companion was
-    /// confirmed silent).
+    /// Companion is silent and the record released. `paused`: MusicTUI's own
+    /// pause was confirmed (only then were the speakers restored). `note`:
+    /// anything else to say.
+    case returned(to: String, route: ListenRouteRestore, paused: Bool, note: String?)
+    /// The record could not be read; it was reset (after Companion was shown
+    /// to have no session, or to be absent).
     case reset(String)
 
     var line: String {
         switch self {
         case .notListening: return notListeningOnMacLine
         case .reset(let why): return why
-        case .returned(let name, let route, let note):
-            var parts = ["Back to \(terminalSafeLine(name)). MusicTUI is paused."]
+        case .returned(let name, let route, let paused, let note):
+            var parts: [String]
+            if paused {
+                parts = ["Back to \(terminalSafeLine(name)). MusicTUI is paused."]
+            } else {
+                // C-I1 / G-O3: never claim a pause that wasn't confirmed.
+                parts = ["\(companionName) stopped. Couldn't confirm MusicTUI paused, so your speakers weren't "
+                         + "changed; pause it, then choose \(terminalSafeLine(name)) on the Output tab."]
+            }
             switch route {
-            case .verified: break
+            case .verified, .skipped: break
             case .notChecked(let why, let incomplete):
-                if incomplete {
-                    parts.append("Your AirPlay speakers weren't restored (\(why)); choose them on the Output tab.")
-                }
-            case .mismatch(let found, let missing):
+                if incomplete { parts.append("Route unverified (\(why)); check it on the Output tab.") }
+            case .mismatch(let found, let missing, let failed):
                 let now = found.isEmpty ? "no speakers" : found.joined(separator: " + ")
                 var sentence = "AirPlay came back as \(terminalSafeLine(now))"
-                if !missing.isEmpty {
-                    sentence += " (\(terminalSafeLine(missing.joined(separator: " + "))) not found)"
+                var reasons: [String] = []
+                if !missing.isEmpty { reasons.append("\(terminalSafeLine(missing.joined(separator: " + "))) not found") }
+                if !failed.isEmpty {
+                    reasons.append("\(terminalSafeLine(failed.joined(separator: " + "))) didn't answer")
                 }
+                if !reasons.isEmpty { sentence += " (" + reasons.joined(separator: "; ") + ")" }
                 parts.append(sentence + "; choose your speakers on the Output tab.")
             }
             if let note { parts.append(note) }
@@ -154,32 +166,30 @@ enum ListenRecovery: Equatable {
     case none
     /// Companion answered for this session; the record stands.
     case resumed(ListenSessionRecord)
-    /// A start or replacement is still in flight at Companion (`starting`):
-    /// the record is kept and looked at again.
+    /// A start is still in flight at Companion (`starting`): the record is
+    /// kept and looked at again.
     case inFlight(ListenSessionRecord)
-    /// The session ended (Companion restarted, or the start never took). The
-    /// line says so.
+    /// The session ended, and the record is inactive. The line says why.
     case ended(String)
-    /// Companion did not answer, or could not be shown silent; the record is
-    /// kept.
+    /// Nothing proved the session over; the record is kept. The line says why.
     case unreachable(String)
 }
 
 let notListeningOnMacLine = "Not listening on this Mac."
-/// Companion's refusal named another process instance: it restarted.
+/// No session at Companion, and another process instance: it restarted.
 let listenCompanionRestartedLine = "\(companionName) restarted, so listening on this Mac ended."
-/// The same Companion now plays another session.
-let listenAnotherSessionLine = "\(companionName) is playing something else now, so listening on this Mac ended."
-/// Companion answered `stale_session` for a session that was playing, and
-/// said nothing about its own (an older Companion).
-let listenSessionGoneLine = "\(companionName) no longer has this listening session (it restarted, or something else "
-    + "plays there now), so listening on this Mac ended."
-/// No Companion process at all (independently established).
+/// Companion has a session MusicTUI didn't start (S2: never stopped by
+/// recovery; the record goes inactive).
+let listenAnotherSessionLine = "\(companionName) is playing something MusicTUI didn't start, so listening on this Mac ended."
+/// Companion says it has no session.
+let listenSessionGoneLine = "\(companionName) has no listening session now, so listening on this Mac ended."
+/// No Companion process at all.
 let listenCompanionQuitLine = "\(companionName) isn't running, so listening on this Mac ended."
 let companionNotReachableLine = "\(companionName) not reachable. Still listening on this Mac; MusicTUI stays paused."
-/// Every Output-tab and Mac-route change while a session holds (B5).
+/// Every play surface, and every Output-tab and Mac-route change, while a
+/// session holds (S1, B5).
 let listenOutputTabRefusal = "Listening on this Mac \u{2014} press o to go back first."
-/// A prompt choice or delayed play made before the session changed (B6).
+/// A choice or delayed play made before the session fence moved (B6).
 let listenChangedSinceLine = "Listening on this Mac changed since this was asked; nothing was changed."
 
 /// The refusal a Music.app play or transport meets while a session holds.
@@ -243,8 +253,8 @@ final class ListenSessionController {
     let surface: InvocationSurface
 
     /// The record as this process last read or wrote it, and the engine's last
-    /// answer: what Now and Output DRAW from without a file read per frame.
-    /// Never what a transport decides from (I4).
+    /// answer for it: what Now and Output DRAW from without a file read per
+    /// frame. The answer is kept with the identity it answered for (C-I4).
     private let cacheLock = NSLock()
     private var cachedRead: ListenSessionRead = .none(fence: 0)
     private var cachedStatus: ListenStatus?
@@ -259,7 +269,6 @@ final class ListenSessionController {
         cachedRead = store.read()
     }
 
-    /// "press o to go back" / "run music output return to go back".
     private var goBack: String {
         surface == .tui ? "press o to go back" : "run music output return to go back"
     }
@@ -284,9 +293,18 @@ final class ListenSessionController {
         return cachedRead
     }
 
+    /// The engine's last answer, ONLY while it is about the record held now
+    /// (session, token, and instance once known): never another queue's.
     var lastStatus: ListenStatus? {
         cacheLock.lock(); defer { cacheLock.unlock() }
-        return cachedStatus
+        guard let status = cachedStatus, case .held(let record) = cachedRead,
+              Self.isOurs(status, record) else { return nil }
+        return status
+    }
+
+    static func isOurs(_ status: ListenStatus, _ record: ListenSessionRecord) -> Bool {
+        status.matches(sessionID: record.sessionID, queueToken: record.queueToken)
+            && (record.instanceID == nil || record.instanceID == status.instanceID)
     }
 
     /// Now and Output's line, or nil when no session holds (cached).
@@ -303,12 +321,11 @@ final class ListenSessionController {
     // MARK: Start
 
     /// [Enter] in the prompt, or `--listen-on-mac`: listen to `ids` from
-    /// `startIndex` without adding them. A session already active or paused
-    /// has its queue replaced (the saved route is the original one).
+    /// `startIndex` without adding them. S1: ONE session; while one holds,
+    /// this refuses ("press o to go back first").
     ///
-    /// `expectingFence` (B6): the durable session fence the caller's choice
-    /// was made under (a prompt raised, a play reserved). If the session moved
-    /// since, nothing is started.
+    /// `expectingFence` (B6): the durable session fence when the person acted.
+    /// If the session fence moved since, nothing is started.
     @discardableResult
     func start(ids: [String], startIndex: Int = 0, title: String, expectingFence: Int? = nil) throws -> ListenStartOutcome {
         let ids = ids.compactMap { validCatalogueSongID($0) }
@@ -318,32 +335,15 @@ final class ListenSessionController {
         let start = min(max(0, startIndex), ids.count - 1)
         return try fenced {
             let read = store.read()
-            if let expectingFence, read.fence != expectingFence {
-                throw ActionError(message: listenChangedSinceLine)
-            }
             switch read {
             case .unreadable(let why):
                 throw ActionError(message: listenRecordUnreadableRefusal(why, surface: surface))
-            case .held(var record):
-                if record.phase == .recovering || record.phase == .starting {
-                    // Gemini I3, Codex B3: settle it first (this fence holds
-                    // the lock, so a transition still running elsewhere is not
-                    // being judged).
-                    switch try recoverHolding(record) {
-                    case .resumed(let now): record = now
-                    case .ended: return try startNew(ids: ids, startIndex: start, title: title,
-                                                     lastFence: store.read().fence ?? record.fence)
-                    case .inFlight, .unreachable(_), .none:
-                        throw ActionError(message: "Listening on this Mac is still changing; try again in a moment.")
-                    }
-                }
-                switch record.phase {
-                case .active, .paused:
-                    return try replaceQueue(record, ids: ids, startIndex: start, title: title)
-                default:
-                    throw ActionError(message: "Listening on this Mac is still changing; try again in a moment.")
-                }
+            case .held:
+                throw ActionError(message: listenOutputTabRefusal)
             case .none(let lastFence):
+                if let expectingFence, lastFence != expectingFence {
+                    throw ActionError(message: listenChangedSinceLine)
+                }
                 return try startNew(ids: ids, startIndex: start, title: title, lastFence: lastFence)
             }
         }
@@ -375,7 +375,8 @@ final class ListenSessionController {
                                          writer: seams.writer, updatedAt: stamp())
         try write(record)
 
-        // 2. Pause MusicTUI's player and confirm it.
+        // 2. Pause MusicTUI's player and confirm it. Companion was not asked
+        //    anything yet, so nothing of ours plays: the record can go.
         let paused = (try? seams.confirmMusicTUIPaused()) ?? false
         guard paused else {
             record.phase = .inactive
@@ -389,197 +390,110 @@ final class ListenSessionController {
         let status: ListenStatus
         do {
             status = try engine.start(ids: ids, startIndex: startIndex, sessionID: record.sessionID,
-                                      queueToken: record.queueToken, expect: nil)
+                                      queueToken: record.queueToken)
         } catch let error as ListenWireError {
-            switch error {
-            case .unreachable, .notRunning:
-                // It may be playing: keep the record and find out (recovery).
-                try keepRecovering(record, resume: .active)
-                throw ActionError(message: "\(companionName) didn't answer, so MusicTUI can't tell whether it's "
-                                  + "playing. MusicTUI stays paused; \(goBack).")
-            case .playerFailed(let detail, let current?), .startRefused(_, let detail, let current?),
-                 .staleSession(let detail, let current?), .nothingLoaded(let detail, let current?):
-                // A1: every start refusal carries Companion's session. Only a
-                // silent Companion lets the fence go: stopped (our new ids, or
-                // the old session unchanged), or stopped by us and confirmed.
-                return try settleFailedStart(record, current: current, detail: detail)
-            case .playerFailed(let detail, nil):
-                return try settleFailedStart(record, current: nil, detail: detail)
-            default:
-                // Refused before any mutation (A1): nothing plays.
-                try abandonStart(record)
-                throw ActionError(message: "Listening on this Mac didn't start: \(error.message) MusicTUI is paused.")
-            }
+            return try settleRefusedStart(record, error)
         }
-        guard status.matches(sessionID: record.sessionID, queueToken: record.queueToken) else {
-            return try settleFailedStart(record, current: status, detail: "\(companionName) answered for another session.")
+        guard Self.isOurs(status, record) else {
+            // An ok reply about another session: ambiguous; settled by recovery.
+            try keepRecovering(record, resume: .active)
+            throw ActionError(message: "\(companionName) answered for another session. Checking where listening "
+                              + "stands; MusicTUI stays paused.")
         }
+        record.instanceID = status.instanceID
+        setStatus(status)
         switch status.state {
         case .playing:
             // 5. Active.
-            record.instanceID = status.instanceID
             record.phase = .active
             record = advanced(record)
             try write(record)
-            setStatus(status)
             return .started(record, status)
         case .starting:
-            // A2: still in flight; kept, and looked at again.
-            record.instanceID = status.instanceID
+            // A first start in flight; kept, looked at again.
             try keepRecovering(record, resume: .active)
             throw ActionError(message: "\(companionName) is still starting this. It shows here once it plays; \(goBack).")
         case .paused, .stopped:
-            return try settleFailedStart(record, current: status, detail: "\(companionName) didn't start playing this.")
+            // Our session exists at Companion and is silent; only a confirmed
+            // stop (Return) ends it.
+            record.phase = .paused
+            try write(advanced(record))
+            throw ActionError(message: "\(companionName) didn't start playing this. Listening on this Mac is paused; "
+                              + "\(goBack).")
         }
     }
 
-    /// A start Companion answered for but is not playing ours: it may be
-    /// stopped (the fence goes only once that is confirmed), or still hold
-    /// something. The compensating stop must be confirmed too (B4).
-    private func settleFailedStart(_ record: ListenSessionRecord, current: ListenStatus?, detail: String) throws -> ListenStartOutcome {
-        if let current, current.state == .stopped {
-            // Our new ids stopped (queue touched), or the old session unchanged
-            // and stopped: Companion is silent.
-            try abandonStart(record)
-            throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI is paused.")
-        }
-        var identities = [(record.sessionID, record.queueToken)]
-        if let current, !current.sessionID.isEmpty, !current.queueToken.isEmpty,
-           !current.matches(sessionID: record.sessionID, queueToken: record.queueToken) {
-            identities.append((current.sessionID, current.queueToken))
-        }
-        switch proveSilent(identities, current: current) {
-        case .silent:
-            try abandonStart(record)
-            throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI is paused.")
-        case .notProven(let why):
+    /// A start Companion refused, or did not answer. The record is released
+    /// only on S2's evidence that nothing of ours exists at Companion: a
+    /// refusal before anything was touched (no listen, or a listen with no
+    /// session), or Companion's absence. Everything else keeps the fence.
+    private func settleRefusedStart(_ record: ListenSessionRecord, _ error: ListenWireError) throws -> ListenStartOutcome {
+        switch error {
+        case .unreachable, .notRunning, .malformed:
+            if case .notRunning = error, seams.companionAbsent() {
+                try abandonStart(record)
+                throw ActionError(message: "Listening on this Mac didn't start: \(companionName) isn't running. "
+                                  + "MusicTUI is paused.")
+            }
+            // It may be playing: kept and found out (B2: an ok reply that
+            // doesn't hold to the contract is ambiguous too).
             try keepRecovering(record, resume: .active)
-            throw ActionError(message: "Listening on this Mac didn't start, and \(why) MusicTUI stays paused; \(goBack).")
+            throw ActionError(message: "\(companionName) didn't answer clearly, so MusicTUI can't tell whether it's "
+                              + "playing. MusicTUI stays paused; \(goBack).")
+        case .sessionActive:
+            // S1: a session exists at Companion. The fence is kept; recovery
+            // settles what that session is.
+            try keepRecovering(record, resume: .active)
+            throw ActionError(message: listenOutputTabRefusal)
+        case .playerFailed(let detail, let current?), .startRefused(_, let detail, let current?),
+             .staleSession(let detail, let current?), .nothingLoaded(let detail, let current?):
+            if Self.isOurs(current, record) {
+                // Our session exists and failed to play: kept, paused.
+                var kept = record
+                kept.instanceID = current.instanceID
+                kept.phase = current.state == .playing ? .active : (current.state == .starting ? .recovering : .paused)
+                kept.resumePhase = kept.phase == .recovering ? .active : nil
+                try write(advanced(kept))
+                setStatus(current)
+                throw ActionError(message: "\(detail) Listening on this Mac is paused; \(goBack).")
+            }
+            if current.noSession && current.state != .starting {
+                // Refused before anything was touched: no session at Companion.
+                try abandonStart(record)
+                throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI is paused.")
+            }
+            // Something else is there (or starting): kept, settled by recovery.
+            try keepRecovering(record, resume: .active)
+            throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI stays paused; \(goBack).")
+        case .playerFailed, .stopUnconfirmed:
+            // A failure after the player was touched with nothing to say what
+            // it holds now: kept.
+            try keepRecovering(record, resume: .active)
+            throw ActionError(message: "\(error.message) MusicTUI stays paused; \(goBack).")
+        default:
+            // Refused before any mutation, by kind (unlicensed, unknown_op,
+            // bad_request with nothing carried): nothing of ours exists.
+            try abandonStart(record)
+            throw ActionError(message: "Listening on this Mac didn't start: \(error.message) MusicTUI is paused.")
         }
     }
 
-    /// A start that never took and Companion is silent: the route and rate
-    /// follow go back, MusicTUI stays paused, and the record is inactive.
+    /// A start that never took: nothing of ours exists at Companion. Rate
+    /// follow and the route go back, MusicTUI stays paused, record inactive.
     private func abandonStart(_ record: ListenSessionRecord) throws {
         seams.resumeRateFollow(record.savedRoute)
         _ = seams.restoreRoute(record.savedRoute)
         var done = record
         done.phase = .inactive
-        done.pending = nil
         try write(advanced(done))
         setStatus(nil)
     }
 
-    /// B2: the replacement keeps the previous identity (`queueToken`) and the
-    /// pending one until Companion says which is current, and sends `expect`
-    /// so Companion refuses it when the previous one is not current.
-    private func replaceQueue(_ record: ListenSessionRecord, ids: [String], startIndex: Int,
-                              title: String) throws -> ListenStartOutcome {
-        let pending = ListenPendingQueue(queueToken: seams.newID(), title: title, ids: ids)
-        var next = record
-        next.pending = pending
-        next.phase = .starting
-        next.resumePhase = record.phase
-        next = advanced(next)
-        try write(next)
-        let status: ListenStatus
-        do {
-            status = try engine().start(ids: ids, startIndex: startIndex, sessionID: next.sessionID,
-                                        queueToken: pending.queueToken,
-                                        expect: (next.sessionID, record.queueToken))
-        } catch let error as ListenWireError {
-            switch error {
-            case .unreachable, .notRunning:
-                // Either queue may be the current one: both are kept.
-                try keepRecovering(next, resume: .active)
-                throw ActionError(message: companionNotReachableLine)
-            case .staleSession(_, let current), .playerFailed(_, let current), .nothingLoaded(_, let current),
-                 .startRefused(_, _, let current):
-                // A1: the refusal carries what Companion has: the old session
-                // unchanged (refused before the queue was touched), the new
-                // ids (touched: stopped, or the player's real state), or
-                // something else.
-                if let current, current.matches(sessionID: next.sessionID, queueToken: record.queueToken) {
-                    // The old one is still current: nothing changed for us.
-                    var back = record
-                    back.instanceID = current.instanceID
-                    switch current.state {
-                    case .playing: back.phase = .active
-                    case .paused, .stopped: back.phase = .paused
-                    case .starting: back.phase = record.phase
-                    }
-                    try write(advanced(back))
-                    throw ActionError(message: error.message)
-                }
-                if let current, current.matches(sessionID: next.sessionID, queueToken: pending.queueToken) {
-                    // The new one is current; it failed to play.
-                    let adopted = adopt(next, current)
-                    try write(adopted)
-                    setStatus(current)
-                    throw ActionError(message: "\(error.message) Listening on this Mac is paused; \(goBack).")
-                }
-                if case .startRefused = error {
-                    // Refused with nothing of ours current: keep both
-                    // identities and settle it in recovery.
-                    try keepRecovering(next, resume: .active)
-                    throw ActionError(message: error.message)
-                }
-                // Neither is ours any more: make sure nothing plays, then end,
-                // then start this one afresh.
-                switch try sessionMoved(next, current: current) {
-                case .ended:
-                    return try startNew(ids: ids, startIndex: startIndex, title: title,
-                                        lastFence: store.read().fence ?? next.fence)
-                case .unreachable(let line), .ended(let line):
-                    throw ActionError(message: line)
-                case .resumed, .inFlight, .none:
-                    throw ActionError(message: error.message)
-                }
-            default:
-                // Refused before any mutation (A1): the previous queue stands.
-                try write(advanced(record))
-                throw ActionError(message: error.message)
-            }
-        }
-        guard status.matches(sessionID: next.sessionID, queueToken: pending.queueToken) else {
-            try keepRecovering(next, resume: .active)
-            throw ActionError(message: "\(companionName) answered for another queue. Checking where listening stands.")
-        }
-        let adopted = adopt(next, status)
-        try write(adopted)
-        setStatus(status)
-        switch status.state {
-        case .playing: return .replaced(adopted, status)
-        case .starting: throw ActionError(message: "\(companionName) is still starting this.")
-        case .paused, .stopped: throw ActionError(message: "\(companionName) didn't start playing this. "
-                                                + "Listening on this Mac is paused; \(goBack).")
-        }
-    }
-
-    /// The pending queue confirmed current: it becomes the record's identity.
-    private func adopt(_ record: ListenSessionRecord, _ status: ListenStatus) -> ListenSessionRecord {
-        var next = record
-        if let pending = record.pending {
-            next.queueToken = pending.queueToken
-            next.title = pending.title
-            next.ids = pending.ids
-        }
-        next.pending = nil
-        next.instanceID = status.instanceID
-        next.resumePhase = nil
-        switch status.state {
-        case .playing: next.phase = .active
-        case .paused, .stopped: next.phase = .paused
-        case .starting: next.phase = .recovering; next.resumePhase = .active
-        }
-        return advanced(next)
-    }
-
     // MARK: Return
 
-    /// `o` / `music output return`: stop Companion, confirm it stopped (or
-    /// that no Companion process exists), pause MusicTUI and confirm it, put
-    /// the saved route and rate follow back.
+    /// `o` / `music output return`: stop Companion and have its silence
+    /// confirmed (or its absence), then pause MusicTUI and confirm it, then
+    /// put the saved route and rate follow back.
     @discardableResult
     func returnToSavedOutput() throws -> ListenReturnOutcome {
         try fenced {
@@ -595,41 +509,24 @@ final class ListenSessionController {
         }
     }
 
-    /// The only way out of an unreadable record. Nothing in it can be trusted,
-    /// so Companion is asked what it has (a refusal carries its current
-    /// session), and that is stopped; the record is reset only once Companion
-    /// is silent or provably absent (B4).
+    /// The only way out of an unreadable record (G-B6). Nothing in it can be
+    /// trusted, so nothing is stopped: Companion must say it has NO session
+    /// (S2 (b)), or be absent (S2 (c)). Anything else keeps it.
     private func resetUnreadable(_ why: String) throws -> ListenReturnOutcome {
-        var current: ListenStatus?
-        var probeFailed: String?
-        do {
-            current = try engine().send(.status, sessionID: "-", queueToken: "-")
-        } catch let error as ListenWireError {
-            switch error {
-            case .staleSession(_, let c), .nothingLoaded(_, let c), .playerFailed(_, let c): current = c
-            case .notOffered: break
-            case .notRunning where seams.companionAbsent(): break
-            default: probeFailed = error.message
-            }
+        switch noSessionProof(sessionID: "-", queueToken: "-") {
+        case .proven(let how):
+            let fence = (try? seams.takeRateFence()) ?? 0
+            let paused = (try? seams.confirmMusicTUIPaused()) ?? false
+            try write(ListenSessionRecord(fence: max(fence, 1), phase: .inactive, sessionID: "", instanceID: nil,
+                                          queueToken: "", savedRoute: seams.readRoute(), title: "", ids: [],
+                                          resumePhase: nil, writer: seams.writer, updatedAt: stamp()))
+            setStatus(nil)
+            var line = "\(why) It was reset; \(how)."
+            if !paused { line += " Couldn't confirm MusicTUI paused." }
+            return .reset(line)
+        case .notProven(let reason):
+            throw ActionError(message: "\(why) It wasn't reset: \(reason)")
         }
-        if let probeFailed {
-            throw ActionError(message: "\(why) It wasn't reset: \(probeFailed)")
-        }
-        if let current, current.state != .stopped {
-            guard !current.sessionID.isEmpty, !current.queueToken.isEmpty,
-                  case .silent = proveSilent([(current.sessionID, current.queueToken)], current: current) else {
-                throw ActionError(message: "\(why) It wasn't reset: \(companionName) is still playing and didn't stop.")
-            }
-        }
-        let fence = (try? seams.takeRateFence()) ?? 0
-        let paused = (try? seams.confirmMusicTUIPaused()) ?? false
-        try write(ListenSessionRecord(fence: fence, phase: .inactive, sessionID: "", instanceID: nil,
-                                      queueToken: "", savedRoute: seams.readRoute(), title: "", ids: [],
-                                      resumePhase: nil, writer: seams.writer, updatedAt: stamp()))
-        setStatus(nil)
-        var line = "\(why) It was reset; \(companionName) is not playing."
-        if !paused { line += " Couldn't confirm MusicTUI paused." }
-        return .reset(line)
     }
 
     /// Return, for a caller inside the fence.
@@ -639,115 +536,98 @@ final class ListenSessionController {
         next.resumePhase = record.phase == .stopping ? record.resumePhase : record.phase
         next = advanced(next)
         try write(next)
-
-        var identities = [(record.sessionID, record.queueToken)]
-        if let pending = record.pending { identities.append((record.sessionID, pending.queueToken)) }
-        switch proveSilent(identities, current: nil) {
-        case .silent:
-            break
+        switch stopProof(record) {
+        case .proven:
+            return try release(record, note: nil)
         case .notProven(let why):
             // Not confirmed: the session stands as it was, fence held.
             var back = record
             if back.phase == .stopping { back.phase = .recovering; back.resumePhase = .active }
             try? write(advanced(back))
-            throw ActionError(message: "Couldn't confirm \(companionName) stopped: \(why) Still listening on this Mac.")
+            throw ActionError(message: "Couldn't confirm \(companionName) stopped: \(why) Still listening on this "
+                              + "Mac; \(goBack) again.")
         }
-        return try release(record, line: nil)
     }
 
-    /// Companion is silent: MusicTUI's pause is confirmed (I1), rate follow
-    /// and the saved route come back, the record goes inactive.
-    private func release(_ record: ListenSessionRecord, line: String?) throws -> ListenReturnOutcome {
+    private enum Proof { case proven(String), notProven(String) }
+
+    /// S2: stopping OUR session is proven only by (a) an ok `listen.stop` for
+    /// it with `state:"stopped"`, (b) a status saying Companion has no session
+    /// at all, or (c) Companion's process being absent. Never by stopping a
+    /// session that isn't ours.
+    private func stopProof(_ record: ListenSessionRecord) -> Proof {
+        do {
+            let status = try engine().send(.stop, sessionID: record.sessionID, queueToken: record.queueToken)
+            if Self.isOurs(status, record), status.state == .stopped { return .proven("it stopped") }   // (a)
+            return .notProven("its answer didn't say it stopped.")
+        } catch let error as ListenWireError {
+            switch error {
+            case .staleSession, .nothingLoaded:
+                // Not ours to stop now: does Companion have any session?
+                return noSessionProof(sessionID: record.sessionID, queueToken: record.queueToken)
+            case .stopUnconfirmed(let detail, _):
+                return .notProven(detail.isEmpty ? "it didn't confirm silence." : detail)
+            case .notRunning, .unreachable:
+                return seams.companionAbsent() ? .proven("it isn't running")
+                    : .notProven("\(companionName) couldn't be reached, and it may still be running.")
+            default:
+                return .notProven(error.message)
+            }
+        } catch {
+            return .notProven(error.localizedDescription)
+        }
+    }
+
+    /// S2 (b) or (c), asked with `listen.status` for the given ids.
+    private func noSessionProof(sessionID: String, queueToken: String) -> Proof {
+        do {
+            let status = try engine().send(.status, sessionID: sessionID, queueToken: queueToken)
+            return status.noSession && status.state != .starting
+                ? .proven("\(companionName) has no listening session") : .notProven("\(companionName) still has a session.")
+        } catch let error as ListenWireError {
+            switch error {
+            case .nothingLoaded(_, let current):
+                if current == nil || (current!.noSession && current!.state != .starting) {
+                    return .proven("\(companionName) has no listening session")    // (b)
+                }
+                return .notProven("\(companionName) still has a session.")
+            case .staleSession(_, let current):
+                if let current, current.noSession, current.state != .starting {
+                    return .proven("\(companionName) has no listening session")
+                }
+                return .notProven("\(companionName) is playing something MusicTUI didn't start; stop it in "
+                                  + "\(companionName).")
+            case .notRunning, .unreachable:
+                return seams.companionAbsent() ? .proven("\(companionName) isn't running")       // (c)
+                    : .notProven("\(companionName) couldn't be reached, and it may still be running.")
+            default:
+                return .notProven(error.message)
+            }
+        } catch {
+            return .notProven(error.localizedDescription)
+        }
+    }
+
+    /// Companion is silent (or holds nothing of ours): MusicTUI's pause is
+    /// confirmed (I1) and only then are the speakers restored; rate follow
+    /// comes back; the record goes inactive.
+    private func release(_ record: ListenSessionRecord, note: String?) throws -> ListenReturnOutcome {
         let paused = (try? seams.confirmMusicTUIPaused()) ?? false
         seams.resumeRateFollow(record.savedRoute)
-        let route = seams.restoreRoute(record.savedRoute)
+        let route: ListenRouteRestore = paused
+            ? seams.restoreRoute(record.savedRoute)
+            : .skipped("MusicTUI's pause couldn't be confirmed")
         var done = record
         done.phase = .inactive
         done.resumePhase = nil
-        done.pending = nil
         try write(advanced(done))
         setStatus(nil)
-        var notes: [String] = []
-        if let line { notes.append(line) }
-        if !paused { notes.append("Couldn't confirm MusicTUI paused.") }
-        return .returned(to: record.savedRoute.displayName, route: route,
-                         note: notes.isEmpty ? nil : notes.joined(separator: " "))
-    }
-
-    /// Whether nothing of `identities` (the record's, and any session
-    /// Companion holds) plays at Companion: each is stopped and the stop
-    /// confirmed, or Companion holds none of them and is itself stopped, or
-    /// no Companion process exists (independently established).
-    private enum Silence { case silent, notProven(String) }
-
-    private func proveSilent(_ identities: [(String, String)], current known: ListenStatus?) -> Silence {
-        var queue = identities
-        var tried = Set<String>()
-        var lastCurrent = known
-        var retriedUnconfirmed = false
-        while let (session, token) = queue.first {
-            queue.removeFirst()
-            guard tried.insert(session + "\u{1F}" + token).inserted else { continue }
-            do {
-                let status = try engine().send(.stop, sessionID: session, queueToken: token)
-                guard status.matches(sessionID: session, queueToken: token) else {
-                    return .notProven("\(companionName) answered for another session.")
-                }
-                guard status.state == .stopped else {
-                    return .notProven("\(companionName) still reports \(status.state.rawValue).")
-                }
-                // Stopped. Companion has one session at a time: done.
-                return .silent
-            } catch let error as ListenWireError {
-                switch error {
-                case .stopUnconfirmed(let detail, _):
-                    // A2: the player didn't confirm. One more try, then the
-                    // fence stays (Return may be retried).
-                    guard !retriedUnconfirmed else { return .notProven(detail) }
-                    retriedUnconfirmed = true
-                    tried.remove(session + "\u{1F}" + token)
-                    queue.insert((session, token), at: 0)
-                case .staleSession(_, let current), .nothingLoaded(_, let current), .playerFailed(_, let current),
-                     .startRefused(_, _, let current):
-                    guard let current else {
-                        lastCurrent = nil
-                        if seams.companionAbsent() { return .silent }
-                        return .notProven("\(companionName) didn't say what it is playing.")
-                    }
-                    lastCurrent = current
-                    if current.state == .stopped { return .silent }
-                    if current.state == .starting {
-                        return .notProven("\(companionName) is still starting something.")
-                    }
-                    // Something else is current and not stopped: stop it
-                    // too (only MusicTUI starts listening sessions).
-                    guard !current.sessionID.isEmpty, !current.queueToken.isEmpty else {
-                        return .notProven("\(companionName) reports \(current.state.rawValue) with no session.")
-                    }
-                    queue.append((current.sessionID, current.queueToken))
-                case .notOffered:
-                    // A Companion with no listen engine cannot be listening.
-                    return .silent
-                case .notRunning:
-                    if seams.companionAbsent() { return .silent }
-                    return .notProven("\(companionName) couldn't be reached, and it may still be running.")
-                case .unlicensed(let sentence):
-                    return .notProven("\(companionName) refused to stop (\(sentence)).")
-                default:
-                    return .notProven(error.message)
-                }
-            } catch {
-                return .notProven(error.localizedDescription)
-            }
-        }
-        if let lastCurrent, lastCurrent.state == .stopped { return .silent }
-        return .notProven("\(companionName) didn't confirm it stopped.")
+        return .returned(to: record.savedRoute.displayName, route: route, paused: paused, note: note)
     }
 
     // MARK: Transport
 
     /// Pause, resume, next, previous: redirected here while a session holds.
-    /// Against the record read inside the fence; returns the engine's answer.
     @discardableResult
     func transport(_ op: ListenTransportOp) throws -> ListenStatus {
         try fenced {
@@ -779,8 +659,7 @@ final class ListenSessionController {
         }
     }
 
-    /// Seek by `delta` from where the engine IS, read fresh in the same fence
-    /// (I4, Gemini I5): never from a cached position.
+    /// Seek by `delta` from where the engine IS, read fresh in the same fence.
     @discardableResult
     func seek(by delta: Double) throws -> ListenStatus {
         try fenced {
@@ -801,31 +680,37 @@ final class ListenSessionController {
                       _ op: (ListenEngine, ListenSessionRecord) throws -> ListenStatus) throws -> ListenStatus {
         do {
             let status = try op(engine(), record)
-            guard status.matches(sessionID: record.sessionID, queueToken: record.queueToken),
-                  record.instanceID == nil || status.instanceID == record.instanceID else {
+            guard Self.isOurs(status, record) else {
                 throw ListenWireError.staleSession("", current: status)
             }
             try settle(record, with: status)
             return status
         } catch let error as ListenWireError {
             switch error {
-            case .staleSession(_, let current):
-                switch try sessionMoved(record, current: current) {
-                case .ended(let line), .unreachable(let line): throw ActionError(message: line)
-                case .resumed, .inFlight, .none: throw ActionError(message: error.message)
-                }
-            case .nothingLoaded(let detail, let current), .playerFailed(let detail, let current):
-                if let current, current.matches(sessionID: record.sessionID, queueToken: record.queueToken),
-                   record.instanceID == nil || current.instanceID == record.instanceID {
-                    // Our session, its queue stopped: kept, paused.
+            case .staleSession(_, let current), .nothingLoaded(_, let current), .playerFailed(_, let current):
+                if let current, Self.isOurs(current, record) {
+                    // Our session, still there (its queue stopped, or the
+                    // player failed): kept, following it.
                     try settle(record, with: current)
+                    throw ActionError(message: error.message)
+                }
+                if case .playerFailed = error, current == nil {
+                    // G-B4: a transport failure that says nothing more is not
+                    // a moved session: kept as it is.
                     throw ActionError(message: error.message)
                 }
                 switch try sessionMoved(record, current: current) {
                 case .ended(let line), .unreachable(let line): throw ActionError(message: line)
-                case .resumed, .inFlight, .none: throw ActionError(message: detail)
+                case .inFlight: throw ActionError(message: "\(companionName) is still starting this; try again in a moment.")
+                case .resumed, .none: throw ActionError(message: error.message)
                 }
             case .notRunning, .unreachable:
+                if case .notRunning = error, seams.companionAbsent() {
+                    // S2 (c): no Companion process.
+                    if case .ended(let line) = try end(record, line: listenCompanionQuitLine) {
+                        throw ActionError(message: line)
+                    }
+                }
                 try keepRecovering(record, resume: record.phase == .recovering ? (record.resumePhase ?? .active) : record.phase)
                 throw ActionError(message: companionNotReachableLine)
             default:
@@ -858,22 +743,26 @@ final class ListenSessionController {
     }
 
     /// The record's phase follows what the engine says: playing is `active`;
-    /// paused, or a queue that ran out (stopped), is `paused`; starting is a
-    /// start in flight. A paused session is never cleared.
+    /// paused (a queue that ran out is paused, S2) or stopped is `paused`;
+    /// starting is a first start in flight. Never cleared from here.
     private func settle(_ record: ListenSessionRecord, with status: ListenStatus) throws {
-        setStatus(status)
         let phase: ListenPhase
         switch status.state {
         case .playing: phase = .active
         case .paused, .stopped: phase = .paused
         case .starting: phase = .recovering
         }
-        guard phase != record.phase || record.instanceID != status.instanceID else { refreshCache(); return }
         var next = record
-        next.phase = phase
         next.instanceID = status.instanceID
-        next.resumePhase = phase == .recovering ? .active : nil
-        try write(advanced(next))
+        if phase != record.phase || record.instanceID != status.instanceID {
+            next.phase = phase
+            next.resumePhase = phase == .recovering ? .active : nil
+            next = advanced(next)
+            try write(next)
+        } else {
+            refreshCache()
+        }
+        setStatus(status)
     }
 
     // MARK: Recovery
@@ -881,8 +770,7 @@ final class ListenSessionController {
     /// Attach to the record: at TUI launch, before a CLI command acts on a
     /// held record, and when the poller asks. Inside the fence, so a
     /// transition another process is running (it holds the lock) is never
-    /// judged abandoned: `lockTimeout` bounds the wait, and a busy lock
-    /// changes nothing.
+    /// judged abandoned: `lockTimeout` bounds the wait.
     @discardableResult
     func recover(lockTimeout: TimeInterval = OutputLock.defaultTimeout) throws -> ListenRecovery {
         try fenced(timeout: lockTimeout) {
@@ -898,8 +786,7 @@ final class ListenSessionController {
         if record.phase == .stopping {
             // A Return that did not finish: finish it.
             do {
-                let outcome = try stop(record)
-                return .ended(outcome.line)
+                return .ended(try stop(record).line)
             } catch let error as ActionError {
                 return .unreachable(error.message)
             }
@@ -910,50 +797,28 @@ final class ListenSessionController {
         } catch let error as ListenWireError {
             switch error {
             case .staleSession(_, let current), .nothingLoaded(_, let current), .playerFailed(_, let current):
-                if let current, let pending = record.pending,
-                   current.matches(sessionID: record.sessionID, queueToken: pending.queueToken) {
-                    // A replacement that reached Companion: adopt it.
-                    let adopted = adopt(record, current)
-                    try write(adopted)
-                    setStatus(current)
-                    return adopted.phase == .recovering ? .inFlight(adopted) : .resumed(adopted)
-                }
-                if let current, current.matches(sessionID: record.sessionID, queueToken: record.queueToken) {
-                    // Ours, queue stopped (nothing_loaded): paused, kept.
-                    return try resumeFrom(record, current)
-                }
+                if let current, Self.isOurs(current, record) { return try resumeFrom(record, current) }
                 return try sessionMoved(record, current: current)
             case .notRunning where seams.companionAbsent():
-                return try end(record, line: listenCompanionQuitLine)
-            case .notOffered:
-                // The Companion running now has no listen engine.
-                return try end(record, line: listenSessionGoneLine)
+                return try end(record, line: listenCompanionQuitLine)                       // (c)
             default:
-                // Never cleared for a Companion that does not answer.
+                // Never cleared for a Companion that does not answer clearly.
                 try keepRecovering(record, resume: record.phase == .recovering ? (record.resumePhase ?? .active)
                                                                                : (record.phase == .starting ? .active : record.phase))
                 return .unreachable(companionNotReachableLine)
             }
         }
-        if let known = record.instanceID, status.instanceID != known {
-            // Our ids answered by another process instance: it restarted.
-            return try sessionMoved(record, current: status, forceRestart: true)
-        }
-        guard status.matches(sessionID: record.sessionID, queueToken: record.queueToken) else {
-            return try sessionMoved(record, current: status)
-        }
+        guard Self.isOurs(status, record) else { return try sessionMoved(record, current: status) }
         return try resumeFrom(record, status)
     }
 
-    /// Companion answers for our (previous) identity: the record follows it.
-    /// A pending replacement that never became current is dropped. `starting`
-    /// is a start in flight (kept); a matching paused session is preserved;
-    /// only a first start that ended stopped is over (Companion is silent).
+    /// Companion answers for our identity: the record follows it. `starting`
+    /// is a first start in flight (kept); a matching paused or stopped
+    /// session is kept as paused (S2: only a confirmed stop ends it).
     private func resumeFrom(_ record: ListenSessionRecord, _ status: ListenStatus) throws -> ListenRecovery {
         setStatus(status)
         var next = record
         next.instanceID = status.instanceID
-        next.pending = nil
         switch status.state {
         case .starting:
             next.phase = .recovering
@@ -961,8 +826,6 @@ final class ListenSessionController {
             next = advanced(next)
             try write(next)
             return .inFlight(next)
-        case .stopped where record.phase == .starting && record.instanceID == nil && record.pending == nil:
-            return try end(record, line: "Listening on this Mac didn't start.")
         case .playing:
             next.phase = .active
         case .paused, .stopped:
@@ -974,50 +837,34 @@ final class ListenSessionController {
         return .resumed(next)
     }
 
-    /// Companion no longer holds our session. Before the fence goes, whatever
-    /// it holds instead is stopped and the stop confirmed (or it is stopped
-    /// already, or no Companion process exists); otherwise the record stays
-    /// (B2, B4). The line says why: another `instance_id` is a restart; the
-    /// same instance with another session or token is a takeover; no
-    /// `listen` object is the neutral line.
-    private func sessionMoved(_ record: ListenSessionRecord, current: ListenStatus?,
-                              forceRestart: Bool = false) throws -> ListenRecovery {
-        let line: String
-        if record.instanceID == nil && record.pending == nil {
-            line = "Listening on this Mac didn't start."
-        } else if let current {
-            line = forceRestart || (record.instanceID != nil && current.instanceID != record.instanceID)
-                ? listenCompanionRestartedLine : listenAnotherSessionLine
-        } else {
-            line = listenSessionGoneLine
-        }
+    /// Companion does not hold our session. S2: it has NO session (null ids:
+    /// (b), released); a session MusicTUI didn't start (never stopped here;
+    /// the record goes inactive with a line); a start in flight (kept); or it
+    /// said nothing (kept, unless its process is absent: (c)).
+    private func sessionMoved(_ record: ListenSessionRecord, current: ListenStatus?) throws -> ListenRecovery {
         guard let current else {
-            if seams.companionAbsent() { return try end(record, line: line) }
+            if seams.companionAbsent() { return try end(record, line: listenCompanionQuitLine) }
             try keepRecovering(record, resume: record.resumePhase ?? .active)
             return .unreachable("\(companionName) no longer has this listening session and didn't say what it has "
                                 + "instead. MusicTUI stays paused; \(goBack).")
         }
         if current.state == .starting {
-            // A2: a start in flight at Companion (its stale reply for our old
-            // ids says `starting`): never a takeover. Kept, looked at again.
             try keepRecovering(record, resume: record.resumePhase ?? .active)
-            return .inFlight(try store.read().heldRecord ?? record)
+            return .inFlight(store.read().heldRecord ?? record)
         }
-        if current.state != .stopped {
-            guard !current.sessionID.isEmpty, !current.queueToken.isEmpty,
-                  case .silent = proveSilent([(current.sessionID, current.queueToken)], current: current) else {
-                try keepRecovering(record, resume: record.resumePhase ?? .active)
-                return .unreachable("\(companionName) is still playing and didn't stop. MusicTUI stays paused; \(goBack).")
-            }
+        let restarted = record.instanceID != nil && current.instanceID != record.instanceID
+        if current.noSession {
+            let line = record.instanceID == nil ? "Listening on this Mac didn't start."
+                : (restarted ? listenCompanionRestartedLine : listenSessionGoneLine)
+            return try end(record, line: line)
         }
-        return try end(record, line: line)
+        // A session MusicTUI didn't start: not stopped; the record goes.
+        return try end(record, line: restarted ? listenCompanionRestartedLine : listenAnotherSessionLine)
     }
 
-    /// The session is over without our Stop and Companion is silent: MusicTUI's
-    /// pause is confirmed, the route and rate follow go back (verified by
-    /// name), the record is inactive.
+    /// The record released after the session ended without our Stop.
     private func end(_ record: ListenSessionRecord, line: String) throws -> ListenRecovery {
-        let outcome = try release(record, line: nil)
+        let outcome = try release(record, note: nil)
         return .ended(line + " " + outcome.line)
     }
 
@@ -1033,8 +880,7 @@ final class ListenSessionController {
 
     /// What the poller shows while a session holds. Read-only: `listen.status`
     /// and the record, no lock. Nil when no session holds. A `starting` or
-    /// `stopping` record is flagged for recovery (B3): the recovery waits only
-    /// briefly for the lock, so one still running elsewhere is left alone.
+    /// `stopping` record is flagged for recovery (B3).
     func poll() -> ListenPoll? {
         let read = refresh()
         switch read {
@@ -1046,8 +892,7 @@ final class ListenSessionController {
             }
             do {
                 let status = try engine().send(.status, sessionID: record.sessionID, queueToken: record.queueToken)
-                let ours = status.matches(sessionID: record.sessionID, queueToken: record.queueToken)
-                    && (record.instanceID == nil || record.instanceID == status.instanceID)
+                let ours = Self.isOurs(status, record)
                 if ours { setStatus(status) }
                 let wantPhase: ListenPhase
                 switch status.state {
@@ -1062,6 +907,8 @@ final class ListenSessionController {
                 switch error {
                 case .staleSession, .nothingLoaded, .playerFailed:
                     return ListenPoll(record: record, status: nil, problem: error.message, needsRecovery: true)
+                case .notRunning where seams.companionAbsent():
+                    return ListenPoll(record: record, status: nil, problem: listenCompanionQuitLine, needsRecovery: true)
                 default:
                     return ListenPoll(record: record, status: nil, problem: companionNotReachableLine,
                                       needsRecovery: record.phase != .recovering)
@@ -1082,8 +929,7 @@ final class ListenSessionController {
         return next
     }
 
-    /// Now, to the whole second: what the record's ISO 8601 date keeps, so a
-    /// record read back equals the one written.
+    /// Now, to the whole second: what the record's ISO 8601 date keeps.
     private func stamp() -> Date {
         Date(timeIntervalSince1970: seams.now().timeIntervalSince1970.rounded(.down))
     }
@@ -1109,8 +955,6 @@ struct ListenPoll: Equatable {
     /// The engine's answer for OUR session; nil when it did not answer for it.
     let status: ListenStatus?
     let problem: String?
-    /// Companion answered for another session, a recovering record can be
-    /// resolved, or a starting/stopping record may have been abandoned: the
-    /// shell runs `recover` on its action queue (with a short lock wait).
+    /// The shell runs `recover` on its action queue (with a short lock wait).
     let needsRecovery: Bool
 }

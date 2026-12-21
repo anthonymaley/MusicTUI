@@ -745,6 +745,9 @@ final class DiscoverScene: Scene {
         // The output epoch at the keypress: a play pressed for one output
         // never runs on another. The rail row's own read gives the data half.
         let keypressEpoch = routing.epoch
+        // B6 / C-B3: the listening-session fence at the keypress, carried
+        // through the delayed tracks read and both prompt callbacks.
+        let keypressListenFence = listenSession?.refresh().fence
         let railRead = rowRead
         actions.run("Play") {
             // Two decisions, in order, neither nested in the other: which feed
@@ -774,7 +777,8 @@ final class DiscoverScene: Scene {
                        copy: discoverCopyRequest(container: item, rows: tracks, selected: 0)
                            ?? discoverAlbumRequest(container: item, rows: tracks, selected: 0),
                        albumTitle: Self.catalogueAlbumTitle(item), searchOrigin: searchOrigin,
-                       nowRows: Self.nowRows(tracks, album: Self.catalogueAlbumTitle(item)))
+                       nowRows: Self.nowRows(tracks, album: Self.catalogueAlbumTitle(item)),
+                       listenFence: keypressListenFence)
         }
     }
 
@@ -839,6 +843,7 @@ final class DiscoverScene: Scene {
                           searchOrigin: Bool = false, nowRows: [MusicRow]? = nil) {
         let expecting = read.map { (epoch: routing.epoch, dataEpoch: $0.dataEpoch) }
         let origin = read.map { Self.origin(of: $0, singleTrack: copy == nil && catalogIDs.count == 1) }
+        let keypressListenFence = listenSession?.refresh().fence
         actions.run("Play") {
             try self.route(.discoverTrackPlay, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: containerTitle,
@@ -847,7 +852,8 @@ final class DiscoverScene: Scene {
                            : "Playing \(trackName) on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: expecting, origin: origin,
                        track: (title: trackName, artist: trackArtist), copy: copy,
-                       albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows)
+                       albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows,
+                       listenFence: keypressListenFence)
         }
     }
 
@@ -891,14 +897,16 @@ final class DiscoverScene: Scene {
                        track: (title: String, artist: String?)? = nil,
                        copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
                        searchOrigin: Bool = false, nowRows: [MusicRow]? = nil,
-                       consent given: LibraryAddConsent? = nil) throws {
+                       consent given: LibraryAddConsent? = nil, listenFence: Int? = nil) throws {
         let routing = self.routing
         let status = self.status
-        // Listening on this Mac: a play goes to Companion's engine, adding
-        // nothing, and MusicTUI's paused player is never reached (§2.2).
-        if let listen = listenSession, case .held(let held) = listen.refresh() {
-            try startListening(listen, ids: catalogIDs, title: musicAppTitle, expectingFence: held.fence)
-            return
+        // S1: while listening on this Mac, every play refuses; and a play
+        // made under another session fence (one started, or came and went,
+        // since the keypress) refuses too (B6), before anything else.
+        if let listen = listenSession {
+            let read = listen.refresh()
+            if read.holds { throw ActionError(message: listenOutputTabRefusal) }
+            if let listenFence, read.fence != listenFence { throw ActionError(message: listenChangedSinceLine) }
         }
         let player = self.cataloguePlayer
         let injectedOps = self.libraryOps
@@ -917,7 +925,8 @@ final class DiscoverScene: Scene {
             try self?.route(action, catalogIDs: catalogIDs, disableShuffle: disableShuffle,
                             musicAppTitle: musicAppTitle, bridgeToast: bridgeToast, expecting: expecting,
                             origin: origin, track: track, copy: copy, albumTitle: albumTitle,
-                            searchOrigin: searchOrigin, nowRows: nowRows, consent: consent)
+                            searchOrigin: searchOrigin, nowRows: nowRows, consent: consent,
+                            listenFence: listenFence)
         }
         do {
             // A search play routes as any Discover play (D4); `searchOrigin`
@@ -1037,7 +1046,8 @@ final class DiscoverScene: Scene {
             throw ActionError(message: why)
         case .cantCheck(let request):
             askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
-                          listenIDs: catalogIDs, title: musicAppTitle, replay: replay)
+                          listenIDs: catalogIDs, listenFence: listenFence, title: musicAppTitle,
+                          replay: replay)
         case .needsConsent(let plan, let request):
             // Gemini O2: with nothing else to offer, an older Companion is
             // refused before the prompt, not after [A].
@@ -1046,7 +1056,8 @@ final class DiscoverScene: Scene {
             }
             guard let consent = given ?? askConsent?(request) else {
                 askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
-                          listenIDs: catalogIDs, title: musicAppTitle, replay: replay)
+                          listenIDs: catalogIDs, listenFence: listenFence, title: musicAppTitle,
+                          replay: replay)
                 return
             }
             // An older Companion is never sent a write from a play surface.
@@ -1073,7 +1084,8 @@ final class DiscoverScene: Scene {
     /// The consent prompt, on the shell. [A] re-runs the play with the
     /// consent the prompt minted; [Esc] adds nothing and plays nothing.
     private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence,
-                               listenOffered: Bool = false, listenIDs: [String] = [], title: String = "",
+                               listenOffered: Bool = false, listenIDs: [String] = [], listenFence: Int? = nil,
+                               title: String = "",
                                replay: @escaping (LibraryAddConsent) throws -> Void) {
         guard let center = promptCenter else {
             // No prompt to ask with (a test that set no seam): refuse, as
@@ -1087,10 +1099,10 @@ final class DiscoverScene: Scene {
         let listen = listenOffered ? listenSession : nil
         // B1: [Enter] plays the ITEM: the play's own ordered catalogue ids,
         // repeats, owned and pending songs included, never the consent's
-        // narrower set of songs to add. B6: and only under the session fence
-        // read now, when the prompt is raised.
+        // narrower set of songs to add. B6 / C-B3: and only under the session
+        // fence read at the person's action, carried here.
         let ids = listenIDs
-        let fenceAtPrompt = listenSession?.refresh().fence
+        let fenceAtAction = listenFence ?? listenSession?.refresh().fence
         let label = title.isEmpty ? request.title : title
         center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn,
                                         listenOnMac: listen != nil),
@@ -1105,19 +1117,19 @@ final class DiscoverScene: Scene {
                                guard let listen else { return }
                                actions.run("Listen on this Mac") {
                                    try self?.startListening(listen, ids: ids, title: label,
-                                                            expectingFence: fenceAtPrompt)
+                                                            expectingFence: fenceAtAction)
                                }
                            }
                        })
     }
 
-    /// [Enter], or a play while a session holds: Companion's engine plays
-    /// `ids` on this Mac, adding nothing. The line is the active one.
+    /// [Enter]: Companion's engine plays `ids` on this Mac, adding nothing.
+    /// The line is the active one.
     private func startListening(_ listen: ListenSessionController, ids: [String], title: String,
                                 expectingFence: Int?) throws {
         let outcome = try listen.start(ids: ids, startIndex: 0, title: title, expectingFence: expectingFence)
         let record: ListenSessionRecord
-        switch outcome { case .started(let r, _), .replaced(let r, _): record = r }
+        switch outcome { case .started(let r, _): record = r }
         status.post(listenActiveLine(savedName: record.savedRoute.displayName, phase: record.phase, width: 200),
                     ttl: 6)
     }
@@ -1303,6 +1315,12 @@ final class DiscoverScene: Scene {
         // checks the record under the lock.
         let offRoute = !(cataloguePlayer.seams.route?.isOn() ?? false)
         let check = try routing.whileReserved(b.reservation, holdingOutputLock: offRoute) {
+            // Gemini O5: the route checked again inside, where a route turned
+            // on since would take the lock this play already holds.
+            if offRoute, self.cataloguePlayer.seams.route?.isOn() ?? false {
+                thrown = ActionError(message: "The Mac DAC route changed; nothing played. Play it again.")
+                return
+            }
             do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context, note: note) } catch { thrown = error }
         }
         if let thrown { throw thrown }
