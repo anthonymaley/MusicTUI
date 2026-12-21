@@ -313,8 +313,13 @@ final class ActionRunner {
         }
         if isSuperseding { supersedingEpoch += 1 }
         epochAtEnqueue = supersedingEpoch
-        supersedingLock.unlock()
         if mark != nil, Self.startingLabels.contains(label) { status.stateChanged() }
+        // The lock stays held through the enqueue (review round 4): checking
+        // the mark, taking the epoch and the FIFO enqueue are one step, so a
+        // Pause can never be queued between them and run before this action
+        // while its epoch says otherwise. `queue.async` does not block and the
+        // closure takes the lock only when it runs, so this cannot deadlock.
+        defer { supersedingLock.unlock() }
         queue.async {
             var skipPlayPause = false
             self.supersedingLock.lock()

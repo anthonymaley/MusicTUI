@@ -1219,13 +1219,6 @@ final class DiscoverScene: Scene {
         }
     }
 
-    /// Runs `body` on the action queue in its turn (the final play must not
-    /// overtake or interleave with a Pause or Skip pressed meanwhile). An
-    /// inline worker is already on it.
-    private func onActionQueue(_ body: @escaping () throws -> Void) throws {
-        if libraryWorker.isInline { try body() } else { actions.run("Play", body) }
-    }
-
     /// The final hand-off of a wait (review round 3, I1): queued only if no
     /// Pause, Skip, jump, shuffle, switch or newer play was pressed since the
     /// play's mark, checked atomically with the enqueue
