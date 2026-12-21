@@ -564,7 +564,10 @@ func runShell(noMouse: Bool = false) {
     // before this one): resumed, ended with a line, or kept as unreachable.
     if listen.current.holds {
         actions.enqueueQuiet {
-            if let line = listenRecoveryLine(try? listen.recover()) { status.post(line, untilStateChange: true) }
+            let outcome = try? listen.recover()
+            if let line = listenRecoveryLine(outcome) { status.post(line, untilStateChange: true) }
+            // Gemini O2: launch recovery announces the Mac route again too.
+            if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
         }
     }
     // Queue resume: adopt the last session's app-owned queue if it still

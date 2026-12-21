@@ -2027,7 +2027,9 @@ final class NowPlayingScene: Scene {
             // old `loved` property errors). State isn't polled — the toast IS
             // the feedback.
             let status = self.status
-            actions.run("Favorite") {
+            actions.run("Favorite") { [routing] in
+                // Gemini O6: checked again where it runs.
+                if let why = routing.listenRefusal() { throw ActionError(message: why) }
                 let result = try self.backend.runMusicBlocking("""
                         if player state is stopped then return "NOTHING"
                         set favorited of current track to (not favorited of current track)

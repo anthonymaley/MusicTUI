@@ -1293,13 +1293,22 @@ final class SpeakersScene: Scene {
     /// the selection is committed. Rate follow's wiring is a later step; the
     /// flag and its hook are all this step owns.
     private func applyMacDACRoute(_ client: SourceAppClient) {
-        // B5: never `useDAC`, `mac-route.json` or rate follow in a session.
-        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
-        routeMusicToComputer(backend)
-        makeMacOutputTheDAC(client)
-        macDACRouteOn = true
-        macRateFollowWanted = true
-        lastDACAbsentReported = nil
+        // B5 / S4: never `useDAC`, `mac-route.json` or rate follow in a
+        // session, checked where they apply, under the output lock. The rate
+        // follow hook runs after, outside it (its transition takes the lock,
+        // and refuses by itself while a session holds).
+        do {
+            try routing.whileNoListenSession {
+                routeMusicToComputer(backend)
+                makeMacOutputTheDAC(client)
+                macDACRouteOn = true
+                macRateFollowWanted = true
+                lastDACAbsentReported = nil
+            }
+        } catch {
+            status.post(listenOutputTabRefusal, error: true)
+            return
+        }
         onMacDACAbsent?(false)
         onMacRateFollowWanted?()
     }
@@ -1321,10 +1330,18 @@ final class SpeakersScene: Scene {
     /// (a switch to the MusicTUI output has always done so).
     private func leaveMacDACRoute(always: Bool = false) {
         guard macDACRouteOn || always else { return }
-        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
-        macDACRouteOn = false
-        macRateFollowWanted = false
-        lastDACAbsentReported = nil
+        // S4: `mac-route.json` written only with no session, under the output
+        // lock (a short wait: this can run on the input thread).
+        do {
+            try routing.whileNoListenSession(timeout: 1) {
+                macDACRouteOn = false
+                macRateFollowWanted = false
+                lastDACAbsentReported = nil
+            }
+        } catch {
+            status.post(listenOutputTabRefusal, error: true)
+            return
+        }
         onMacDACAbsent?(false)
         onMacRouteOff?()
     }
@@ -2352,8 +2369,12 @@ final class SpeakersScene: Scene {
                 // (P8): same output, route off.
                 if routing.mode == .musicApp {
                     guard macDACRouteOn else { return .none }
-                    leaveMacDACRoute()
-                    status.post("Output: \(musicTUIOutputName)", ttl: 3)
+                    // On the action queue: it takes the ordering boundary and
+                    // the output lock (S4), never on the input thread.
+                    actions.run("Output") { [weak self] in
+                        self?.leaveMacDACRoute()
+                        if self?.macDACRouteOn == false { self?.status.post("Output: \(musicTUIOutputName)", ttl: 3) }
+                    }
                     return .redraw
                 }
                 selectMode(.musicApp)
@@ -2367,8 +2388,9 @@ final class SpeakersScene: Scene {
                     return .redraw
                 }
                 // A speaker or AirPlay output turns the Mac DAC route off (P8):
-                // no rate follow on a speaker.
-                leaveMacDACRoute()
+                // no rate follow on a speaker. On the action queue, before the
+                // toggle it enqueues next (S4).
+                actions.run("Output") { [weak self] in self?.leaveMacDACRoute() }
                 rows[i].active.toggle()
                 lastMutation = fetchNow()
                 setSelected(rows[i])
@@ -2466,8 +2488,13 @@ final class SpeakersScene: Scene {
                 }
                 if ready.wait(timeout: .now() + 0.35) == .success { preparation = prepared.get() }
             }
-            try require((try? self.backend.runMusicBlocking("set selected of AirPlay device \"\(esc)\" to \(active)", timeout: 8)) != nil,
-                        "Couldn't \(active ? "add" : "remove") '\(name)'.")
+            // S4: the session checked where the toggle applies, under the
+            // output lock: a toggle queued before a CLI listen start changes
+            // nothing.
+            try self.routing.whileNoListenSession {
+                try require((try? self.backend.runMusicBlocking("set selected of AirPlay device \"\(esc)\" to \(active)", timeout: 8)) != nil,
+                            "Couldn't \(active ? "add" : "remove") '\(name)'.")
+            }
             // Verify off the action queue; a later toggle or output switch
             // makes this verdict stale. Recovery stays a separate action.
             if let preparation, preparation.playing, let ip = preparation.ip, let baseline = preparation.baseline {
