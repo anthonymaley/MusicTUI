@@ -212,6 +212,44 @@ final class LibraryAddAndVerifyTests: XCTestCase {
         LibraryArrivalSeams(lookup: lookup, verify: verify, clock: clock.clock)
     }
 
+    // MARK: - Review round 3, I2/I4
+
+    /// The poll that verifies the last song fails to write the record: the
+    /// wait still ends (the songs are there), but says the record was kept
+    /// instead of reporting a clean `.complete`.
+    func testARecordFailureOnTheLastPollIsSaidNotSwallowed() throws {
+        struct DiskFull: LocalizedError { var errorDescription: String? { "disk full" } }
+        let clock = FakeArrivalClock()
+        let hex = FakeCompanion.hexOf("9001")
+        let result = try waitForLibraryArrival(
+            ids: ["9001"], hints: ["9001": hex],
+            seams: arrival(clock: clock, lookup: { _ in [:] }, verify: { hexes, _ in [hexes[0]: .present] }),
+            record: { _ in throw DiskFull() })
+        XCTAssertEqual(result, .completeRecordKept(["9001": hex], why: "disk full"))
+    }
+
+    /// A poll that starts with the budget already spent reads nothing and
+    /// never reports `.complete`, even when a check would have found every
+    /// song (review round 3, I2: expiry before any `.complete`).
+    func testAPollThatStartsExpiredNeverReportsComplete() throws {
+        let clock = FakeArrivalClock()
+        var verifies = 0
+        let hex = FakeCompanion.hexOf("9001")
+        let result = try waitForLibraryArrival(
+            ids: ["9001"], hints: ["9001": hex],
+            seams: arrival(clock: clock, lookup: { _ in [:] },
+                           verify: { hexes, _ in
+                               verifies += 1
+                               // The first check finds nothing and runs to the deadline.
+                               if verifies == 1 { clock.advance(60); return [hexes[0]: .absent] }
+                               return [hexes[0]: .present]
+                           }))
+        guard case .partial(let found, let waiting) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(found, [:])
+        XCTAssertEqual(waiting, ["9001"])
+        XCTAssertEqual(verifies, 1, "a check started after the deadline")
+    }
+
     /// The verification gets the whole seconds left, never more.
     func testTheVerificationIsGivenOnlyTheWholeSecondsLeft() throws {
         let clock = FakeArrivalClock()

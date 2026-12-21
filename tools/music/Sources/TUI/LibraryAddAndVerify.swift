@@ -176,6 +176,9 @@ func libraryArrivalProgressLine(waiting: Int, of total: Int) -> String {
 /// What the wait came to. Maps are catalogue id to verified hex.
 enum LibraryArrivalResult: Equatable {
     case complete([String: String])
+    /// Every song verified, but writing what a poll learned to the record
+    /// failed (review round 3, I2/I4): the songs play, and it is said.
+    case completeRecordKept([String: String], why: String)
     /// The deadline passed with `waiting` (catalogue ids) not yet verified.
     case partial(found: [String: String], waiting: [String])
     /// `maxConsecutiveErrors` polls in a row failed; the last error's text.
@@ -222,6 +225,10 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
     /// Whether the budget is spent (review round 2, I2).
     func expired() -> Bool { seams.clock.now() >= deadline }
     var consecutiveErrors = 0
+    /// A record write that failed on any poll (review round 3, I2/I4). Sticky:
+    /// the record may then lack what that poll learned, so a finished wait
+    /// says so rather than reporting a clean `.complete`.
+    var recordFailure: String?
     while true {
         var changed: [String: PendingLibraryAddSong] = [:]
         var failure: String?
@@ -298,7 +305,19 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
                 throw crash
             } catch {
                 failure = failure ?? error.localizedDescription
+                recordFailure = error.localizedDescription
             }
+        }
+
+        let waiting = wanted.filter { verified[$0] == nil }
+        // Every song verified from reads that started inside the budget (a
+        // read never starts once it is spent, and a poll that starts expired
+        // reads nothing, so it cannot reach here with new songs): the wait is
+        // over, whatever the error count. A failed record write is said, not
+        // swallowed (review round 3, I2/I4).
+        if waiting.isEmpty {
+            if let recordFailure { return .completeRecordKept(verified, why: recordFailure) }
+            return .complete(verified)
         }
 
         if let failure {
@@ -308,8 +327,6 @@ func waitForLibraryArrival(ids: [String], hints: [String: String],
             consecutiveErrors = 0
         }
 
-        let waiting = wanted.filter { verified[$0] == nil }
-        if waiting.isEmpty { return .complete(verified) }
         // Superseded or cancelled: stop after this look. The look itself is
         // read-only and kept, so the record learns what arrived (review I1:
         // reconciliation after a submitted write is never skipped).
@@ -551,7 +568,7 @@ func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, li
         })
 
     switch result {
-    case .complete(let hexes):
+    case .complete(let hexes), .completeRecordKept(let hexes, _):
         // 4. This transaction, and any other whose songs are all verified. A
         //    record that cannot be told is said (D2); the songs still play.
         do {
@@ -560,6 +577,8 @@ func libraryAddAndVerify(_ plan: LibraryAddPlan, consent: LibraryAddConsent?, li
             return .completeRecordKept(hexes, why: error.localizedDescription)
         }
         try seams.checkpoint(.complete)
+        // A poll's record write failed on the way (review round 3, I2/I4).
+        if case .completeRecordKept(_, let why) = result { return .completeRecordKept(hexes, why: why) }
         return .complete(hexes)
     case .partial(let found, let waiting):
         return .partial(found: found, waiting: waiting)
