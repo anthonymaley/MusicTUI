@@ -12,7 +12,7 @@ import XCTest
 private final class Wire {
     private let lock = NSLock()
     private var lines: [String] = []
-    var status = #"{"ok":true,"status":{"capabilities":["slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"]}}"#
+    var status = #"{"ok":true,"status":{"capabilities":["slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist","library.consent_v1"]}}"#
     var reply = #"{"ok":true,"op":"slice.libraryAdd"}"#
 
     var sent: [[String: Any]] {
@@ -290,6 +290,7 @@ final class LibraryAddConsentTests: XCTestCase {
     func testTheCompanionBatchWrapperSendsOnlyWhatTheConsentAllows() throws {
         let wire = Wire()
         let client = SpanDACLibraryAdd(path: "/x", transport: wire.transport)
+        XCTAssertTrue(client.canAdd)
         let ids = (1...120).map { "\($0)" }
         let consent = prompt(ids)
 
@@ -458,20 +459,31 @@ final class LibraryAddConsentTests: XCTestCase {
     }
 
     func testTheConsentTravelsOnlyToACompanionThatValidatesIt() throws {
-        // An older Companion: the write goes as today, with no consent object
-        // and no refusal (Phase 1).
+        // An older Companion (no library.consent_v1): REQUIRED since Phase 2.
+        // It cannot add, its reads still work, and a write from a play
+        // surface is refused with the update sentence and nothing is sent.
         let old = Wire()
+        old.status = #"{"ok":true,"status":{"capabilities":["slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"]}}"#
         let oldClient = SpanDACLibraryAdd(path: "/x", transport: old.transport)
-        XCTAssertTrue(oldClient.canAdd)
-        try oldClient.add(catalogueIDs: ["1"], consent: prompt(["1"]))
-        XCTAssertEqual(old.writes.count, 1)
-        XCTAssertNil(old.writes[0]["consent"])
+        XCTAssertFalse(oldClient.canAdd)
+        XCTAssertTrue(oldClient.offersLibraryReads)
+        XCTAssertFalse(oldClient.consentValidated)
+        let refused = prompt(["1"])
+        XCTAssertThrowsError(try oldClient.add(catalogueIDs: ["1"], consent: refused)) {
+            XCTAssertEqual($0 as? SpanDACLibraryOpError, .failed(updateCompanionToAddFromHere))
+            XCTAssertEqual($0.localizedDescription, "Update MusicTUI Companion to add from here.")
+        }
+        XCTAssertTrue(old.writes.isEmpty, "nothing is written to an older Companion: \(old.writes)")
+        XCTAssertThrowsError(try oldClient.ensurePlaylist(name: "n", catalogueIDs: ["1"],
+                                                          consent: .explicitCommand(.playlistCreate,
+                                                                                    for: .createPlaylist("n", ids: ["1"]))))
+        XCTAssertTrue(old.writes.isEmpty)
 
-        // One that advertises library.consent_v1 receives it.
+        // One that advertises library.consent_v1 receives it, always.
         let new = Wire()
-        new.status = #"{"ok":true,"status":{"capabilities":["slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist","library.consent_v1"]}}"#
         let newClient = SpanDACLibraryAdd(path: "/x", transport: new.transport)
         XCTAssertTrue(newClient.canAdd)
+        XCTAssertTrue(newClient.consentValidated)
         let consent = prompt(["1"])
         try newClient.add(catalogueIDs: ["1"], consent: consent)
         let wireConsent = try XCTUnwrap(new.writes.first?["consent"] as? [String: Any])
@@ -482,16 +494,26 @@ final class LibraryAddConsentTests: XCTestCase {
         XCTAssertEqual((wireConsent["destination"] as? [String: Any])?["kind"] as? String, "library")
         XCTAssertEqual(wireConsent["origin"] as? String, "prompt")
 
-        // A write never asks slice.status itself.
+        // A write never asks slice.status itself: with no capability check
+        // made, it is refused (fail closed) and nothing at all is sent.
         let quiet = Wire()
-        try SpanDACLibraryAdd(path: "/x", transport: quiet.transport).add(catalogueIDs: ["1"], consent: prompt(["1"]))
-        XCTAssertEqual(quiet.sent.map { $0["op"] as? String }, ["slice.libraryAdd"])
+        XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: quiet.transport)
+            .add(catalogueIDs: ["1"], consent: prompt(["1"])))
+        XCTAssertTrue(quiet.sent.isEmpty, "\(quiet.sent)")
+
+        // The catalogue-playlist write is refused the same way.
+        let oldCatalog = SpanDACCatalogPlaylist(path: "/x", transport: old.transport, addTransport: old.transport,
+                                                knownCapabilities: [spandacCatalogPlaylistCapability])
+        XCTAssertEqual(try oldCatalog.addCatalogPlaylist(id: "pl.a", consent: testCatalogPlaylistConsent("pl.a")),
+                       .refused(updateCompanionToAddFromHere))
+        XCTAssertTrue(old.writes.isEmpty)
     }
 
     func testAnEnsureIsSentOnceUnderItsConsentAndNeverAgain() throws {
         let wire = Wire()
         wire.reply = #"{"ok":true,"created":true,"playlist":{"id":"p.1","alias":null}}"#
         let client = SpanDACLibraryAdd(path: "/x", transport: wire.transport)
+        XCTAssertTrue(client.canAdd)
         let consent = LibraryAddConsent.explicitCommand(.playlistCreate, for: .createPlaylist("n", ids: ["1"]))
         _ = try client.ensurePlaylist(name: "n", catalogueIDs: ["1"], consent: consent)
         XCTAssertEqual(wire.writes.count, 1)

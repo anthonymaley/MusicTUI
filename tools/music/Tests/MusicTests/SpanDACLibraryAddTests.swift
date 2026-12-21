@@ -210,6 +210,11 @@ final class FakeSpanDACMac {
     }
 
     let library: FakeAppleLibrary
+    /// Whether the status names `library.consent_v1` (an older Companion
+    /// does not). Only read with `offersOps`.
+    var validatesConsent = true
+    /// More capabilities the status names (`output.listen_mac`, Phase 2).
+    var extraCapabilities: [String] = []
     var offersOps = true
     /// Whether `slice.libraryRelations` (membership, Option B) is served.
     var offersRelations = true
@@ -506,6 +511,24 @@ final class SpanDACLibraryAddTests: XCTestCase {
                       "the CLI's catalogue seam is the SpanDAC one, not the REST add")
     }
 
+    /// library.consent_v1 is REQUIRED (Phase 2): an older Companion that
+    /// serves the ops but does not validate the consent still plays what he
+    /// owns by identity, and a play that would add is refused with the update
+    /// sentence before any write.
+    func testAnOlderCompanionWithoutConsentValidationPlaysOwnedAndRefusesAnAdd() {
+        let owned = rig(owned: true)
+        owned.mac.validatesConsent = false
+        XCTAssertEqual(owned.player.play(teardrop, library: owned.mac.client), .playing(title: "Teardrop", note: nil))
+        XCTAssertTrue(owned.mac.ops("slice.libraryAdd").isEmpty)
+
+        let r = rig()
+        r.mac.validatesConsent = false
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])),
+                       .refused(updateCompanionToAddFromHere))
+        XCTAssertTrue(r.mac.ops("slice.libraryAdd").isEmpty, "nothing is written to an older Companion")
+        XCTAssertEqual(r.lib.allSeeded, [], "nothing played")
+    }
+
     func testASpanDACWithoutTheOpsSaysUpdate() {
         let r = rig()
         r.mac.offersOps = false
@@ -516,7 +539,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         // A SpanDAC that advertises the ops but answers `unknown_op` says the same.
         XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in
             #"{"ok":false,"op":"slice.libraryAdd","error":{"kind":"unknown_op","detail":"no"}}"#
-        }).add(catalogueIDs: ["1"], consent: testAddConsent(["1"]))) { XCTAssertEqual($0 as? SpanDACLibraryOpError, .notOffered) }
+        }, knownCapabilities: consentValidatingCapabilities).add(catalogueIDs: ["1"], consent: testAddConsent(["1"]))) { XCTAssertEqual($0 as? SpanDACLibraryOpError, .notOffered) }
     }
 
     // MARK: Unknown outcomes
@@ -580,7 +603,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
     /// never a confirmed failure; a request that never left is confirmed.
     func testWriteOutcomesAreClassifiedHonestly() {
         func add(_ transport: @escaping (String, String) throws -> String) -> Error? {
-            do { try SpanDACLibraryAdd(path: "/x", transport: transport).add(catalogueIDs: ["1"], consent: testAddConsent(["1"])); return nil }
+            do { try SpanDACLibraryAdd(path: "/x", transport: transport, knownCapabilities: consentValidatingCapabilities).add(catalogueIDs: ["1"], consent: testAddConsent(["1"])); return nil }
             catch { return error }
         }
         XCTAssertNil(add { _, _ in #"{"ok":true,"op":"slice.libraryAdd"}"# })
@@ -601,7 +624,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
             return XCTFail("a connect that failed sent nothing: confirmed")
         }
         // An ensure whose ok reply carries no playlist may have made one.
-        XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in #"{"ok":true,"created":true}"# })
+        XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in #"{"ok":true,"created":true}"# },
+                                                   knownCapabilities: consentValidatingCapabilities)
             .ensurePlaylist(name: "n", catalogueIDs: ["1"],
                             consent: .explicitCommand(.playlistCreate, for: .createPlaylist("n", ids: ["1"])))) {
             guard case .outcomeUnknown? = $0 as? SpanDACLibraryOpError else { return XCTFail("\($0)") }
@@ -825,12 +849,19 @@ final class SpanDACLibraryAddTests: XCTestCase {
     }
 }
 
+/// Capabilities of a Companion that validates the consent (required since
+/// Phase 2), for a wire test that writes without a capability check.
+let consentValidatingCapabilities = spandacLibraryOpNames + [companionLibraryConsentCapability]
+
 extension FakeSpanDACMac {
-    /// A `slice.status` reply that advertises the three library ops.
+    /// A `slice.status` reply that advertises the three library ops and
+    /// `library.consent_v1` (required since Phase 2).
     /// With `outputDAC` set, the reply also carries the `output` object, so a
     /// test can stand in a SpanDAC with no DAC on its cable.
     var statusWithOps: String {
         let output = outputDAC.map { #","output":{"dac":"\#($0)"}"# } ?? ""
-        return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","authorization":"authorized","contract":3,"capabilities":["slice.status","slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"]\#(output)}}"#
+        let consent = (validatesConsent ? #","library.consent_v1""# : "")
+            + extraCapabilities.map { ",\"\($0)\"" }.joined()
+        return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","authorization":"authorized","contract":3,"capabilities":["slice.status","slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"\#(consent)]\#(output)}}"#
     }
 }

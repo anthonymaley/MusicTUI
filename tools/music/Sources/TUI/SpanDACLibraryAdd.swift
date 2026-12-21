@@ -24,6 +24,12 @@ import Foundation
 /// wording, score C-ADD).
 let updateSpanDACToPlayOnMusicTUI = "Update \(companionName) on this Mac to play this on MusicTUI."
 
+/// Said when a play surface would write to a Companion that does not validate
+/// the consent object (`library.consent_v1`): an older Companion is never sent
+/// a write from a play surface. `music add` keeps working through MusicTUI's
+/// own path.
+let updateCompanionToAddFromHere = "Update \(companionName) to add from here."
+
 /// The three library ops, as `capabilities` names them.
 let spandacLibraryOpNames = ["slice.libraryAdd", "slice.libraryLookup", "slice.libraryEnsurePlaylist"]
 
@@ -60,18 +66,35 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     let path: String
     let transport: (String, String) throws -> String
 
-    init(path: String, transport: @escaping (String, String) throws -> String) {
+    /// `knownCapabilities`: TEST SEAM. Capabilities as if a status read had
+    /// named them, for a wire test that writes without a capability check.
+    /// Production never passes it: every production write follows a check.
+    init(path: String, transport: @escaping (String, String) throws -> String,
+         knownCapabilities: [String]? = nil) {
         self.path = path
         self.transport = transport
+        seen.capabilities = knownCapabilities
     }
 
     /// True only when `slice.status` answers and its `capabilities` name all
-    /// three ops. Anything else, including a status that cannot be read, is
-    /// false: nothing is sent to a SpanDAC that has not said it serves them.
+    /// three ops AND `library.consent_v1` (REQUIRED since Phase 2: no write
+    /// goes to a Companion that cannot check the consent). Anything else,
+    /// including a status that cannot be read, is false.
     var canAdd: Bool {
         guard let capabilities = readCapabilities() else { return false }
         return spandacLibraryOpNames.allSatisfy(capabilities.contains)
+            && capabilities.contains(companionLibraryConsentCapability)
     }
+
+    /// The ops are served (reads work), whether or not the consent is
+    /// validated: an older Companion still answers lookups, so what he owns
+    /// still plays by identity.
+    var offersLibraryReads: Bool {
+        guard let capabilities = readCapabilities() else { return false }
+        return spandacLibraryOpNames.allSatisfy(capabilities.contains)
+    }
+
+    var advertisedCapabilities: [String]? { seen.capabilities }
 
     /// The capabilities the last `slice.status` read named, so a write right
     /// after `canAdd` does not ask again.
@@ -87,11 +110,11 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     }
 
     /// Transport only: reached through `add(catalogueIDs:consent:)`, which
-    /// checked and spent `consent`. The consent travels on the wire only to a
-    /// Companion that says it validates one (`library.consent_v1`); an older
-    /// Companion is not refused for lacking it (Phase 1).
+    /// checked and spent `consent`. The consent ALWAYS travels on the wire,
+    /// and only to a Companion that said it validates one
+    /// (`library.consent_v1`); any other is refused before anything is sent.
     func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {
-        _ = try write(withConsent(["op": "slice.libraryAdd", "ids": catalogueIDs], consent))
+        _ = try write(try withConsent(["op": "slice.libraryAdd", "ids": catalogueIDs], consent))
     }
 
     /// Per requested id, its library persistent-ID alias, or nil when the song
@@ -119,8 +142,8 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
     /// an unknown outcome: something may have been made.
     func sendEnsurePlaylist(name: String, catalogueIDs: [String],
                             consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
-        let reply = try write(withConsent(["op": "slice.libraryEnsurePlaylist", "name": name, "ids": catalogueIDs],
-                                          consent))
+        let reply = try write(try withConsent(["op": "slice.libraryEnsurePlaylist", "name": name, "ids": catalogueIDs],
+                                              consent))
         guard let created = reply["created"] as? Bool,
               let playlist = reply["playlist"] as? [String: Any],
               let id = playlist["id"] as? String, !id.isEmpty else {
@@ -141,9 +164,12 @@ struct SpanDACLibraryAdd: SpanDACLibraryAdding {
         seen.capabilities?.contains(companionLibraryConsentCapability) ?? false
     }
 
-    /// `body` with the consent object added when this Companion validates one.
-    private func withConsent(_ body: [String: Any], _ consent: LibraryAddConsent) -> [String: Any] {
-        guard validatesConsent else { return body }
+    /// `body` with the consent object added. A Companion that has not said it
+    /// validates one (`library.consent_v1`, from the capability check every
+    /// production write makes first) is refused here, before anything is
+    /// sent: no write from a play surface goes to an older Companion.
+    private func withConsent(_ body: [String: Any], _ consent: LibraryAddConsent) throws -> [String: Any] {
+        guard validatesConsent else { throw SpanDACLibraryOpError.failed(updateCompanionToAddFromHere) }
         var out = body
         out["consent"] = consent.wireObject
         return out

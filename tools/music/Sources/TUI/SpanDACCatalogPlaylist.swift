@@ -32,12 +32,16 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
     /// The add alone (a longer timeout).
     let addTransport: (String, String) throws -> String
 
+    /// `knownCapabilities`: TEST SEAM. Capabilities as if a status read had
+    /// named them, for a wire test that writes without a capability check.
     init(path: String,
          transport: @escaping (String, String) throws -> String,
-         addTransport: @escaping (String, String) throws -> String) {
+         addTransport: @escaping (String, String) throws -> String,
+         knownCapabilities: [String]? = nil) {
         self.path = path
         self.transport = transport
         self.addTransport = addTransport
+        seen.capabilities = knownCapabilities
     }
 
     // MARK: Capability
@@ -100,11 +104,13 @@ struct SpanDACCatalogPlaylist: SpanDACCatalogPlaylistOps {
     // MARK: W4, the write
 
     /// Transport only: reached through `addCatalogPlaylist(id:consent:)`,
-    /// which checked and spent `consent`. The consent object travels only to
-    /// a Companion that advertises `library.consent_v1` (none does yet).
+    /// which checked and spent `consent`. The consent object always travels,
+    /// and only to a Companion that advertises `library.consent_v1`
+    /// (REQUIRED since Phase 2); any other is refused with nothing sent.
     func sendAddCatalogPlaylist(id: String, consent: LibraryAddConsent) -> CatalogPlaylistAddOutcome {
+        guard validatesConsent else { return .refused(updateCompanionToAddFromHere) }
         var body: [String: Any] = ["op": "slice.libraryAddPlaylist", "id": id]
-        if validatesConsent { body["consent"] = consent.wireObject }
+        body["consent"] = consent.wireObject
         guard let line = Self.encode(body) else {
             return .refused("Couldn't write the request to \(companionName).")
         }

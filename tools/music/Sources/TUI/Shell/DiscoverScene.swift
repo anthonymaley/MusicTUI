@@ -986,7 +986,10 @@ final class DiscoverScene: Scene {
         // Outside the boundary from here on.
         guard let phaseA else { return }
         let ops = libraryOps()
-        guard ops.canAdd else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
+        // Reads only here: what he owns plays by identity from any Companion
+        // that serves the lookups. A WRITE needs library.consent_v1 too
+        // (required since Phase 2), checked before the add below.
+        guard ops.offersLibraryReads else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
         let membership = self.membershipSource ?? discoverLibraryMembership(ops: ops)
         let store = self.pendingAdds ?? routing.pendingLibraryAddsStore
         let pending: Set<String>
@@ -1020,6 +1023,8 @@ final class DiscoverScene: Scene {
                 askForConsent(request, routeOn: phaseA.routeOn, fence: fence, replay: replay)
                 return
             }
+            // An older Companion is never sent a write from a play surface.
+            guard ops.consentValidated else { throw ActionError(message: updateCompanionToAddFromHere) }
             // Exactly the songs he agreed to, under the fence he agreed under
             // (fewer is allowed: one that turned up owned is not added). The
             // consent's own reason when it refuses (review I3).

@@ -81,7 +81,8 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
 
     private func ops(_ transport: RecordingTransport, add: RecordingTransport? = nil) -> SpanDACCatalogPlaylist {
         SpanDACCatalogPlaylist(path: "p", transport: transport.transport,
-                               addTransport: (add ?? RecordingTransport.replying("")).transport)
+                               addTransport: (add ?? RecordingTransport.replying("")).transport,
+                               knownCapabilities: [spandacCatalogPlaylistCapability, companionLibraryConsentCapability])
     }
 
     private func status(_ capabilities: String) -> String {
@@ -235,7 +236,9 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
         let request = try parse(addT.sent[0])
         XCTAssertEqual(request["op"] as? String, "slice.libraryAddPlaylist")
         XCTAssertEqual(request["id"] as? String, playlist)
-        XCTAssertEqual(request.count, 2)
+        // The consent always travels (library.consent_v1, required since Phase 2).
+        XCTAssertEqual((request["consent"] as? [String: Any])?["op"] as? String, "add_catalog_playlist")
+        XCTAssertEqual(request.count, 3)
 
         let readOnly = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let addOnly = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
@@ -262,34 +265,68 @@ final class SpanDACCatalogPlaylistTests: XCTestCase {
         XCTAssertEqual(spandacCatalogPlaylistAddTimeoutSeconds, 50)
     }
 
+    /// A command-transport answer that is a capability status for a status
+    /// request (naming the catalogue-playlist op and library.consent_v1, which
+    /// every add needs since Phase 2) and `reply` for anything else.
+    private func answering(_ reply: String) -> RecordingTransport {
+        RecordingTransport { line in
+            line.contains("slice.status")
+                ? self.status(#""\#(spandacCatalogPlaylistCapability)","\#(companionLibraryConsentCapability)""#)
+                : reply
+        }
+    }
+
     func testTheClientRoutesTheOpsToItsOwnTransports() throws {
-        let command = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
+        let command = answering(#"{"ok":true,"copies":[]}"#)
         let library = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let addT = RecordingTransport.replying(#"{"ok":true,"copies":[{"alias":null}]}"#)
         let client = SourceAppClient(path: "p", transport: command.transport,
                                      libraryTransport: library.transport,
                                      catalogPlaylistAddTransport: addT.transport)
-        _ = try client.catalogPlaylistOps().copies(ofCatalogPlaylist: playlist)
-        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
-        XCTAssertEqual(command.sent.count, 1)
+        let ops = client.catalogPlaylistOps()
+        _ = try ops.copies(ofCatalogPlaylist: playlist)
+        XCTAssertTrue(ops.offersCatalogPlaylist)
+        _ = try? ops.addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
+        XCTAssertEqual(command.sent.count, 2, "the copies read and the capability check")
         XCTAssertEqual(addT.sent.count, 1)
         XCTAssertTrue(library.sent.isEmpty)
     }
 
     func testTheAddTransportDefaultsToTheLibraryTransportOnTheThreeArgumentInit() {
-        let command = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
+        let command = answering(#"{"ok":true,"copies":[]}"#)
         let library = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
         let client = SourceAppClient(path: "p", transport: command.transport, libraryTransport: library.transport)
-        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
+        let ops = client.catalogPlaylistOps()
+        XCTAssertTrue(ops.offersCatalogPlaylist)
+        _ = try? ops.addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
         XCTAssertEqual(library.sent.count, 1)
-        XCTAssertTrue(command.sent.isEmpty)
+        XCTAssertEqual(command.sent.count, 1, "only the capability check")
     }
 
     func testTheTwoArgumentTestInitUsesTheOneTransportForEverything() {
-        let one = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
+        let one = answering(#"{"ok":true,"copies":[]}"#)
         let client = SourceAppClient(path: "p", transport: one.transport)
-        _ = try? client.catalogPlaylistOps().copies(ofCatalogPlaylist: playlist)
-        _ = try? client.catalogPlaylistOps().addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
-        XCTAssertEqual(one.sent.count, 2)
+        let ops = client.catalogPlaylistOps()
+        _ = try? ops.copies(ofCatalogPlaylist: playlist)
+        XCTAssertTrue(ops.offersCatalogPlaylist)
+        _ = try? ops.addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist))
+        XCTAssertEqual(one.sent.count, 3)
+    }
+
+    /// An add with no capability check made, or to a Companion that does not
+    /// validate the consent, sends nothing (library.consent_v1, required).
+    func testAnAddToACompanionThatDoesNotValidateTheConsentSendsNothing() {
+        let addT = RecordingTransport.replying(#"{"ok":true,"copies":[]}"#)
+        let unchecked = SpanDACCatalogPlaylist(path: "p", transport: RecordingTransport.replying("").transport,
+                                               addTransport: addT.transport)
+        XCTAssertEqual(try? unchecked.addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist)),
+                       .refused(updateCompanionToAddFromHere))
+        let older = SpanDACCatalogPlaylist(path: "p",
+                                           transport: RecordingTransport.replying(status(#""library.catalog_playlist""#)).transport,
+                                           addTransport: addT.transport)
+        XCTAssertTrue(older.offersCatalogPlaylist)
+        XCTAssertEqual(try? older.addCatalogPlaylist(id: playlist, consent: testCatalogPlaylistConsent(playlist)),
+                       .refused(updateCompanionToAddFromHere))
+        XCTAssertTrue(addT.sent.isEmpty)
     }
 }

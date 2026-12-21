@@ -105,7 +105,19 @@ struct RefusingHandoff: MusicTUIHandoff {
 /// pins that. So every conformer, the real client and every test fake alike,
 /// is reached only after the consent was checked and spent.
 protocol SpanDACLibraryAdding {
+    /// Whether a WRITE may be sent: the library ops are served AND the
+    /// Companion validates the consent object on its own side
+    /// (`library.consent_v1`, required since Phase 2).
     var canAdd: Bool { get }
+    /// Whether the library READS (lookup, relations) are served, whatever the
+    /// consent capability: what owned songs need to play by identity. A
+    /// conformer that does not say defaults to `canAdd`.
+    var offersLibraryReads: Bool { get }
+    /// The capabilities the last `slice.status` read named, when this
+    /// conformer read one (`offersLibraryReads` / `canAdd` read it); nil when
+    /// none was read. The prompt asks it whether Companion listens on this
+    /// Mac (`output.listen_mac`) without reading the status again.
+    var advertisedCapabilities: [String]? { get }
     func lookup(catalogueIDs: [String]) throws -> [String: String?]
     /// Transport for `slice.libraryAdd`. Call `add(catalogueIDs:consent:)`.
     func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws
@@ -116,6 +128,17 @@ protocol SpanDACLibraryAdding {
 }
 
 extension SpanDACLibraryAdding {
+    var offersLibraryReads: Bool { canAdd }
+    var advertisedCapabilities: [String]? { nil }
+
+    /// Whether a write may go: from the capabilities already read when there
+    /// were any (no second status read), else `canAdd`.
+    var consentValidated: Bool {
+        advertisedCapabilities.map {
+            spandacLibraryOpNames.allSatisfy($0.contains) && $0.contains(companionLibraryConsentCapability)
+        } ?? canAdd
+    }
+
     /// Adds catalogue songs to the library. A WRITE: `consent` is checked and
     /// spent first; a mismatch throws `LibraryAddConsentError` and sends nothing.
     /// `storefront`: the writer's, when known (checked against the consent's).

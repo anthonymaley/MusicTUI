@@ -776,7 +776,10 @@ final class SpanDACCataloguePlayer {
               consent: LibraryAddConsent? = nil) -> SpanDACCataloguePlayOutcome {
         let id = song.catalogueID
         let label = song.title ?? "that song"
-        guard library.canAdd else { return .refused(updateSpanDACToPlayOnMusicTUI) }
+        // The reads are what an owned song needs; the consent capability is
+        // asked only before a write (below), so an older Companion still plays
+        // what he owns.
+        guard library.offersLibraryReads else { return .refused(updateSpanDACToPlayOnMusicTUI) }
 
         // (1) Already owned, by identity. After an add whose outcome was
         // unknown, this is the reconciliation: the add landed, so nothing is
@@ -794,6 +797,9 @@ final class SpanDACCataloguePlayer {
         guard let consent else {
             return .needsConsent(.addSongs(title: label, ids: [id]))
         }
+        // library.consent_v1 is required (Phase 2): no write from a play goes
+        // to a Companion that cannot check the consent.
+        guard library.consentValidated else { return .refused(updateCompanionToAddFromHere) }
 
         // The baseline: the one taken before the FIRST add, if there was one.
         lock.lock(); let earlier = unknown[id]; lock.unlock()

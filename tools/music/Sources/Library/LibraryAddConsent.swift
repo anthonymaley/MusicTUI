@@ -600,9 +600,8 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
 
     // MARK: Wire
 
-    /// The `consent` object a Companion that advertises
-    /// `library.consent_v1` receives with a write (Phase 1 sends it only then;
-    /// no Companion does yet).
+    /// The `consent` object every Companion write carries (`library.consent_v1`,
+    /// required since Phase 2).
     var wireObject: [String: Any] {
         var destinationWire: [String: Any]
         switch destination {
@@ -634,13 +633,13 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
 /// The capability a Companion advertises when it validates a `consent` object
 /// on its own side (Phase 2, private repo).
 ///
-/// RELEASE GATE (review B3, 2026-12-20): in Phase 1 this capability is
-/// OPTIONAL. A Companion without it still receives writes (no consent object
-/// on the wire), because Anthony live-tests Phase 1 against the installed
-/// Companion, which predates it; enforcement is client-side only until then.
-/// TODO(before v3.31.0): once Phase 2 ships Companion's server-side
-/// validation, make it REQUIRED: `SpanDACLibraryAdd.canAdd` must also demand
-/// it, so no write goes to a Companion that cannot check the consent.
+/// REQUIRED since Phase 2 (2026-12-20, the release gate review B3 set for
+/// v3.31.0): `SpanDACLibraryAdd.canAdd` demands it, and every Companion write
+/// boundary (`slice.libraryAdd`, `slice.libraryEnsurePlaylist`,
+/// `slice.libraryAddPlaylist`) refuses with `updateCompanionToAddFromHere`
+/// and sends nothing to a Companion that has not advertised it. The consent
+/// object always travels with a write. Explicit `music add` through
+/// MusicTUI's own path (Music.app / the web API) is unaffected.
 let companionLibraryConsentCapability = "library.consent_v1"
 
 // MARK: - Helpers

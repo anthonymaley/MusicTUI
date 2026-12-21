@@ -575,7 +575,8 @@ final class DiscoverLifecycleCoordinator {
             return .refused(.needsLibraryConsent)
         }
         guard library.canAdd else {
-            seams.post(.outcome(.refused(updateSpanDACToPlayOnMusicTUI), title: title))
+            seams.post(.outcome(.refused(library.offersLibraryReads ? updateCompanionToAddFromHere
+                                                                    : updateSpanDACToPlayOnMusicTUI), title: title))
             return .refused(.libraryOpsNotOffered)
         }
         // The stamp at entry, read again just before the one sound mutation.
