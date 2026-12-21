@@ -87,14 +87,14 @@ final class ListenSessionTests: XCTestCase {
         XCTAssertEqual(updateCompanionToListenOnMac, "Update MusicTUI Companion to listen on this Mac.")
 
         // One that advertises it but answers unknown_op to the start: nothing
-        // plays, the record goes back to inactive, MusicTUI stays paused.
+        // proves nothing was touched (C-B2), so the fence is held; MusicTUI
+        // stays paused. Only the process going away releases it then.
         let liar = ListenRig()
         liar.companion.servesListen = false
         assertAction("Update MusicTUI Companion to listen on this Mac.") {
             try liar.controller().start(ids: ["1"], title: "T")
         }
-        XCTAssertNil(liar.record)
-        XCTAssertTrue(liar.world.events.contains("restore:Kitchen + Office"))
+        XCTAssertEqual(liar.record?.phase, .recovering)
         XCTAssertFalse(liar.world.musicTUIPlaying, "MusicTUI stays paused (D-B4)")
     }
 
@@ -133,12 +133,17 @@ final class ListenSessionTests: XCTestCase {
                                                         "licence": ["serving": false, "state": "none"]]), .offered)
     }
 
-    func testAnUnlicensedCompanionSaysItsSentenceAndNothingHolds() {
+    func testAnUnlicensedCompanionSaysItsSentenceAndNothingHolds() throws {
         let rig = ListenRig()
         rig.companion.licensed = false
         assertAction("trial has ended") { try rig.controller().start(ids: ["1"], title: "T") }
-        XCTAssertNil(rig.record)
         XCTAssertFalse(rig.companion.isPlaying)
+        // C-B2: a refusal with no listen is not explicitly pre-mutation: held
+        // until a status refusal proves no session (Companion serves status
+        // unlicensed), then released.
+        XCTAssertEqual(rig.record?.phase, .recovering)
+        guard case .ended = try rig.controller().recover() else { return XCTFail() }
+        XCTAssertNil(rig.record)
     }
 
     func testAnUnconfirmedPauseStartsNothing() {

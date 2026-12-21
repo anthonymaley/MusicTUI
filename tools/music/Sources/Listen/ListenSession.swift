@@ -455,10 +455,13 @@ final class ListenSessionController {
                 kept.resumePhase = kept.phase == .recovering ? .active : nil
                 try write(advanced(kept))
                 setStatus(current)
-                throw ActionError(message: "\(detail) Listening on this Mac is paused; \(goBack).")
+                // Gemini O2: say what it is now.
+                throw ActionError(message: "\(detail) Listening on this Mac is "
+                                  + "\(kept.phase == .active ? "still playing" : "paused"); \(goBack).")
             }
-            if current.noSession && current.state != .starting {
-                // Refused before anything was touched: no session at Companion.
+            if error.isPreMutationStartRefusal {
+                // C-B2: explicitly before anything was touched (null ids,
+                // stopped): no session at Companion.
                 try abandonStart(record)
                 throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI is paused.")
             }
@@ -471,10 +474,12 @@ final class ListenSessionController {
             try keepRecovering(record, resume: .active)
             throw ActionError(message: "\(error.message) MusicTUI stays paused; \(goBack).")
         default:
-            // Refused before any mutation, by kind (unlicensed, unknown_op,
-            // bad_request with nothing carried): nothing of ours exists.
-            try abandonStart(record)
-            throw ActionError(message: "Listening on this Mac didn't start: \(error.message) MusicTUI is paused.")
+            // C-B2: a refusal that doesn't SHOW nothing was touched (no
+            // listen, an unreadable one, `start_timeout`) stays ambiguous:
+            // kept, settled by recovery's status read.
+            try keepRecovering(record, resume: .active)
+            throw ActionError(message: "Listening on this Mac didn't start: \(error.message) MusicTUI stays paused; "
+                              + "\(goBack).")
         }
     }
 
@@ -581,22 +586,16 @@ final class ListenSessionController {
     /// S2 (b) or (c), asked with `listen.status` for the given ids.
     private func noSessionProof(sessionID: String, queueToken: String) -> Proof {
         do {
-            let status = try engine().send(.status, sessionID: sessionID, queueToken: queueToken)
-            return status.noSession && status.state != .starting
-                ? .proven("\(companionName) has no listening session") : .notProven("\(companionName) still has a session.")
+            _ = try engine().send(.status, sessionID: sessionID, queueToken: queueToken)
+            return .notProven("\(companionName) still has a session.")
         } catch let error as ListenWireError {
+            if error.provesNoSession { return .proven("\(companionName) has no listening session") }   // (b)
             switch error {
-            case .nothingLoaded(_, let current):
-                if current == nil || (current!.noSession && current!.state != .starting) {
-                    return .proven("\(companionName) has no listening session")    // (b)
-                }
-                return .notProven("\(companionName) still has a session.")
-            case .staleSession(_, let current):
-                if let current, current.noSession, current.state != .starting {
-                    return .proven("\(companionName) has no listening session")
-                }
+            case .staleSession(_, let current?) where !current.noSession:
                 return .notProven("\(companionName) is playing something MusicTUI didn't start; stop it in "
                                   + "\(companionName).")
+            case .staleSession, .nothingLoaded, .playerFailed:
+                return .notProven("\(companionName)'s answer didn't show that it has no session.")
             case .notRunning, .unreachable:
                 return seams.companionAbsent() ? .proven("\(companionName) isn't running")       // (c)
                     : .notProven("\(companionName) couldn't be reached, and it may still be running.")
@@ -699,7 +698,9 @@ final class ListenSessionController {
                     // a moved session: kept as it is.
                     throw ActionError(message: error.message)
                 }
-                switch try sessionMoved(record, current: current) {
+                // Not ours: settled by recovery's own status read (C-B2: only
+                // a status refusal proves no session).
+                switch try recoverHolding(record) {
                 case .ended(let line), .unreachable(let line): throw ActionError(message: line)
                 case .inFlight: throw ActionError(message: "\(companionName) is still starting this; try again in a moment.")
                 case .resumed, .none: throw ActionError(message: error.message)
@@ -796,6 +797,12 @@ final class ListenSessionController {
             status = try engine().send(.status, sessionID: record.sessionID, queueToken: record.queueToken)
         } catch let error as ListenWireError {
             switch error {
+            case _ where error.provesNoSession:
+                // S2 (b): Companion has no session.
+                guard case .nothingLoaded(_, let current?) = error else { return .none }
+                let restarted = record.instanceID != nil && current.instanceID != record.instanceID
+                return try end(record, line: record.instanceID == nil ? "Listening on this Mac didn't start."
+                                   : (restarted ? listenCompanionRestartedLine : listenSessionGoneLine))
             case .staleSession(_, let current), .nothingLoaded(_, let current), .playerFailed(_, let current):
                 if let current, Self.isOurs(current, record) { return try resumeFrom(record, current) }
                 return try sessionMoved(record, current: current)
@@ -854,9 +861,11 @@ final class ListenSessionController {
         }
         let restarted = record.instanceID != nil && current.instanceID != record.instanceID
         if current.noSession {
-            let line = record.instanceID == nil ? "Listening on this Mac didn't start."
-                : (restarted ? listenCompanionRestartedLine : listenSessionGoneLine)
-            return try end(record, line: line)
+            // Null ids outside a `nothing_loaded` status refusal: not S2 (b)'s
+            // proof (C-B2). Kept.
+            try keepRecovering(record, resume: record.resumePhase ?? .active)
+            return .unreachable("\(companionName)'s answer didn't show clearly that it has no session. "
+                                + "MusicTUI stays paused; \(goBack).")
         }
         // A session MusicTUI didn't start: not stopped; the record goes.
         return try end(record, line: restarted ? listenCompanionRestartedLine : listenAnotherSessionLine)

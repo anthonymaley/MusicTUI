@@ -53,6 +53,10 @@ let listenStartRefusalKinds: Set<String> = ["bad_request", "unavailable", "rate_
 /// of the player's silence, so this must be at least 6 s (as built).
 let listenReplyTimeoutSeconds = 10
 
+/// How long `listen.start` may take (C-I4 / G-I3): the engine's 15 s start
+/// bound plus up to 5 s of silence wait on its own failure cleanup.
+let listenStartTimeoutSeconds = 25
+
 /// The capability a Companion advertises when it serves `listen.*` on this
 /// Mac (and only while its licence is serving).
 let listenMacCapability = "output.listen_mac"
@@ -141,7 +145,8 @@ struct ListenStatus: Equatable {
         self.sessionID == sessionID && self.queueToken == queueToken
     }
 
-    /// Companion reports no session at all (null session ids: S2 (b)).
+    /// Both identity fields were explicit nulls (only a refusal's lenient
+    /// read produces them; a missing field is malformed).
     var noSession: Bool { sessionID.isEmpty && queueToken.isEmpty }
 }
 
@@ -210,6 +215,33 @@ enum ListenWireError: Error, Equatable {
     }
 }
 
+extension ListenWireError {
+    /// S2 (b), the ONE predicate for "Companion has no session" (C-B2 /
+    /// G-I2): a well-formed `nothing_loaded` refusal whose `listen` parsed,
+    /// with both identity fields explicitly null and state "stopped". A
+    /// missing or malformed `listen`, or a missing field, is not proof.
+    var provesNoSession: Bool {
+        guard case .nothingLoaded(_, let current?) = self else { return false }
+        return current.noSession && current.state == .stopped
+    }
+
+    /// An explicitly pre-mutation start refusal: its `listen` parsed with
+    /// null ids and "stopped" (nothing was touched, no session exists). A
+    /// `start_timeout` never is, whatever it carries.
+    var isPreMutationStartRefusal: Bool {
+        let current: ListenStatus?
+        switch self {
+        case .startRefused(let kind, _, let c):
+            guard kind != "start_timeout" else { return false }
+            current = c
+        case .playerFailed(_, let c), .staleSession(_, let c), .nothingLoaded(_, let c): current = c
+        default: return false
+        }
+        guard let current else { return false }
+        return current.noSession && current.state == .stopped
+    }
+}
+
 extension ListenWireError: LocalizedError {
     var errorDescription: String? { message }
 }
@@ -231,16 +263,21 @@ protocol ListenEngine {
 struct ListenWireClient: ListenEngine {
     let path: String
     let transport: (String, String) throws -> String
+    /// `listen.start` alone (C-I4 / G-I3): its own, longer wait.
+    let startTransport: (String, String) throws -> String
 
-    init(path: String, transport: @escaping (String, String) throws -> String) {
+    init(path: String, transport: @escaping (String, String) throws -> String,
+         startTransport: ((String, String) throws -> String)? = nil) {
         self.path = path
         self.transport = transport
+        self.startTransport = startTransport ?? transport
     }
 
     /// Companion on this Mac, over its Unix socket.
     static func mac() -> ListenWireClient {
         ListenWireClient(path: SourceAppStationSearch.socketPath,
-                         transport: SourceAppStationSearch.sender(timeoutSeconds: listenReplyTimeoutSeconds))
+                         transport: SourceAppStationSearch.sender(timeoutSeconds: listenReplyTimeoutSeconds),
+                         startTransport: SourceAppStationSearch.sender(timeoutSeconds: listenStartTimeoutSeconds))
     }
 
     func capabilities() throws -> [String] {
@@ -261,7 +298,7 @@ struct ListenWireClient: ListenEngine {
 
     func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus {
         try listen(exchange(["op": "listen.start", "ids": ids, "start_index": startIndex,
-                             "session_id": sessionID, "queue_token": queueToken]))
+                             "session_id": sessionID, "queue_token": queueToken], over: startTransport))
     }
 
     func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus {
@@ -275,14 +312,15 @@ struct ListenWireClient: ListenEngine {
 
     // MARK: - Framing
 
-    private func exchange(_ body: [String: Any]) throws -> [String: Any] {
+    private func exchange(_ body: [String: Any],
+                          over send: ((String, String) throws -> String)? = nil) throws -> [String: Any] {
         guard let data = try? JSONSerialization.data(withJSONObject: body),
               let line = String(data: data, encoding: .utf8) else {
             throw ListenWireError.refused("couldn't write the request")
         }
         let raw: String
         do {
-            raw = try transport(path, line)
+            raw = try (send ?? transport)(path, line)
         } catch let error as SourceAppError {
             switch error {
             case .notRunning: throw ListenWireError.notRunning
@@ -341,7 +379,9 @@ struct ListenWireClient: ListenEngine {
         }
         let instance = try text("instance_id")
         func sessionText(_ key: String) throws -> String {
-            if sessionMayBeNull, object[key] == nil || object[key] is NSNull { return "" }
+            // C-B2: only an EXPLICIT null reads as no session; a missing
+            // field is malformed (the refusal then carries no listen).
+            if sessionMayBeNull, object[key] is NSNull { return "" }
             return try text(key)
         }
         let session = try sessionText("session_id")

@@ -33,6 +33,8 @@ final class FakeListenCompanion {
         case errorWithListen(kind: String, detail: String)
         /// `ok:true` with a listen object that breaks the contract.
         case malformedOK
+        /// This exact reply.
+        case raw(String)
     }
 
     private let lock = NSLock()
@@ -133,6 +135,7 @@ final class FakeListenCompanion {
             case .error(let kind, let detail): return Self.error(op, kind, detail)
             case .errorWithListen(let kind, let detail): return Self.error(op, kind, detail, listen: listenObject())
             case .malformedOK: return #"{"ok":true,"op":"\#(op)","listen":{"instance_id":"x","state":"loud"}}"#
+            case .raw(let reply): return reply
             }
         }
         if op == "slice.status" {

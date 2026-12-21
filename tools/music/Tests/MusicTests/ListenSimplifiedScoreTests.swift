@@ -471,12 +471,19 @@ final class ListenSimplifiedScoreTests: XCTestCase {
     // MARK: - As built (private 251e146)
 
     func testTheStartRefusalsAsBuiltReleaseOnlyANullSession() throws {
-        for kind in ["terminating", "start_timeout"] {
-            // Null ids, stopped: silenced, no session: released.
+        // Null ids, stopped: silenced, no session: released.
+        do {
             let rig = ListenRig()
-            rig.companion.faults["listen.start"] = .errorWithListen(kind: kind, detail: "Not now.")
+            rig.companion.faults["listen.start"] = .errorWithListen(kind: "terminating", detail: "Not now.")
             assertAction("Not now.") { try rig.controller().start(ids: ["1"], title: "T") }
-            XCTAssertNil(rig.record, kind)
+            XCTAssertNil(rig.record)
+        }
+        // C-B2: start_timeout stays ambiguous, whatever it carries.
+        do {
+            let rig = ListenRig()
+            rig.companion.faults["listen.start"] = .errorWithListen(kind: "start_timeout", detail: "Too slow.")
+            assertAction("Too slow.") { try rig.controller().start(ids: ["1"], title: "T") }
+            XCTAssertEqual(rig.record?.phase, .recovering)
         }
         XCTAssertEqual(listenStartRefusalKinds,
                        ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout"])
@@ -493,5 +500,91 @@ final class ListenSimplifiedScoreTests: XCTestCase {
         XCTAssertEqual(stop.state, .stopped)
         XCTAssertNil(stop.now)
         XCTAssertTrue(stop.matches(sessionID: "s", queueToken: "q"))
+    }
+
+    // MARK: - Last pass: C-B2 / G-I2, the no-session proof is explicit
+
+    private static let missingListen = #"{"ok":false,"op":"listen.status","error":{"kind":"nothing_loaded","detail":"x"}}"#
+    private static let missingField = #"{"ok":false,"op":"listen.status","error":{"kind":"nothing_loaded","detail":"x"},"listen":{"instance_id":"inst-1","queue_token":null,"state":"stopped"}}"#
+    private static let malformedListen = #"{"ok":false,"op":"listen.status","error":{"kind":"nothing_loaded","detail":"x"},"listen":{"instance_id":"inst-1","session_id":null,"queue_token":null,"state":"loud"}}"#
+    private static let notStopped = #"{"ok":false,"op":"listen.status","error":{"kind":"nothing_loaded","detail":"x"},"listen":{"instance_id":"inst-1","session_id":null,"queue_token":null,"state":"paused"}}"#
+    private static let staleNulls = #"{"ok":false,"op":"listen.status","error":{"kind":"stale_session","detail":"x"},"listen":{"instance_id":"inst-1","session_id":null,"queue_token":null,"state":"stopped"}}"#
+    private static let explicit = #"{"ok":false,"op":"listen.status","error":{"kind":"nothing_loaded","detail":"x"},"listen":{"instance_id":"inst-1","session_id":null,"queue_token":null,"state":"stopped"}}"#
+
+    func testTheNoSessionPredicateIsExplicit() throws {
+        func error(_ raw: String) -> ListenWireError? {
+            do { _ = try ListenWireClient(path: "/x", transport: { _, _ in raw }).send(.status, sessionID: "a", queueToken: "b") }
+            catch { return error as? ListenWireError }
+            return nil
+        }
+        XCTAssertEqual(error(Self.explicit)?.provesNoSession, true)
+        for raw in [Self.missingListen, Self.missingField, Self.malformedListen, Self.notStopped, Self.staleNulls] {
+            XCTAssertEqual(error(raw)?.provesNoSession, false, raw)
+        }
+    }
+
+    /// Every path that releases on (b) uses the one predicate: Return, the
+    /// unreadable-record reset and recovery all keep the fence otherwise.
+    func testReturnResetAndRecoveryKeepTheFenceWithoutExplicitNoSessionEvidence() throws {
+        for raw in [Self.missingListen, Self.missingField, Self.malformedListen, Self.notStopped, Self.staleNulls] {
+            // Return: our stop is refused as stale, then the status says this.
+            do {
+                let rig = ListenRig()
+                let listen = rig.controller()
+                try listen.start(ids: ["1"], title: "T")
+                rig.companion.faults["listen.stop"] = .raw(#"{"ok":false,"op":"listen.stop","error":{"kind":"stale_session","detail":"x"}}"#)
+                rig.companion.faults["listen.status"] = .raw(raw)
+                assertAction("Couldn't confirm") { try listen.returnToSavedOutput() }
+                XCTAssertNotNil(rig.record, raw)
+            }
+            // The unreadable-record reset.
+            do {
+                let rig = ListenRig()
+                try Data("not json".utf8).write(to: URL(fileURLWithPath: rig.store.path))
+                rig.companion.faults["listen.status"] = .raw(raw)
+                assertAction("It wasn't reset") { try rig.controller().returnToSavedOutput() }
+                XCTAssertTrue(rig.store.read().holds, raw)
+            }
+            // Recovery.
+            do {
+                let rig = ListenRig()
+                try rig.controller().start(ids: ["1"], title: "T")
+                rig.companion.faults["listen.status"] = .raw(raw)
+                guard case .unreachable = try rig.controller("tui 2").recover() else { return XCTFail(raw) }
+                XCTAssertNotNil(rig.record, raw)
+            }
+        }
+        // The explicit form releases on all three.
+        let rig = ListenRig()
+        try Data("not json".utf8).write(to: URL(fileURLWithPath: rig.store.path))
+        rig.companion.faults["listen.status"] = .raw(Self.explicit)
+        guard case .reset = try rig.controller().returnToSavedOutput() else { return XCTFail() }
+    }
+
+    /// A start refusal with an unreadable payload stays ambiguous.
+    func testAStartRefusalWithAnUnreadablePayloadIsAmbiguous() throws {
+        for raw in [#"{"ok":false,"op":"listen.start","error":{"kind":"bad_request","detail":"x"},"listen":{"state":"stopped"}}"#,
+                    #"{"ok":false,"op":"listen.start","error":{"kind":"rate_busy","detail":"x"}}"#,
+                    #"{"ok":false,"op":"listen.start","error":{"kind":"start_timeout","detail":"x"},"listen":{"instance_id":"i","session_id":null,"queue_token":null,"state":"stopped"}}"#] {
+            let rig = ListenRig()
+            rig.companion.faults["listen.start"] = .raw(raw)
+            XCTAssertThrowsError(try rig.controller().start(ids: ["1"], title: "T"))
+            XCTAssertEqual(rig.record?.phase, .recovering, raw)
+        }
+    }
+
+    // MARK: - Last pass: C-I4 / G-I3, the start's own timeout
+
+    func testListenStartHasItsOwnLongerTimeout() throws {
+        XCTAssertGreaterThanOrEqual(listenStartTimeoutSeconds, 22, "15 s start bound + up to 5 s silence wait")
+        var viaStart = 0, viaOther = 0
+        let companion = FakeListenCompanion()
+        let client = ListenWireClient(path: "/x",
+                                      transport: { p, l in viaOther += 1; return try companion.transport(p, l) },
+                                      startTransport: { p, l in viaStart += 1; return try companion.transport(p, l) })
+        _ = try client.start(ids: ["1"], startIndex: 0, sessionID: "s", queueToken: "q")
+        _ = try client.send(.status, sessionID: "s", queueToken: "q")
+        XCTAssertEqual(viaStart, 1)
+        XCTAssertEqual(viaOther, 1)
     }
 }
