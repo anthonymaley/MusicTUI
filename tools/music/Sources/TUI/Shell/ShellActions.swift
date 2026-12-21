@@ -290,15 +290,31 @@ final class ActionRunner {
     }
 
     func run(_ label: String, _ body: @escaping () throws -> Void) {
-        if Self.startingLabels.contains(label) { status.stateChanged() }
+        run(label, unlessSupersededSince: nil, body)
+    }
+
+    /// Queues `body` only if no superseding action was enqueued since `mark`
+    /// (review round 3, I1). The check and the enqueue are one step under the
+    /// superseding lock, so a Pause or Skip pressed between a worker's own
+    /// check and this hand-off can never be overtaken by a stale autoplay: it
+    /// is either seen here (nothing is queued, returns false) or enqueued
+    /// after this action and so runs after it. A plain `run` passes nil.
+    @discardableResult
+    func run(_ label: String, unlessSupersededSince mark: Int?, _ body: @escaping () throws -> Void) -> Bool {
+        if mark == nil, Self.startingLabels.contains(label) { status.stateChanged() }
         let lasting = Self.wontPlayLabels.contains(label)
         let isSuperseding = Self.supersedingLabels.contains(label)
         let supersede = isSuperseding ? onSuperseding : nil
         let epochAtEnqueue: Int
         supersedingLock.lock()
+        if let mark, supersedingEpoch != mark {
+            supersedingLock.unlock()
+            return false
+        }
         if isSuperseding { supersedingEpoch += 1 }
         epochAtEnqueue = supersedingEpoch
         supersedingLock.unlock()
+        if mark != nil, Self.startingLabels.contains(label) { status.stateChanged() }
         queue.async {
             var skipPlayPause = false
             self.supersedingLock.lock()
@@ -332,6 +348,7 @@ final class ActionRunner {
                 self.status.post(refusal?.take() ?? "\(label) failed.", error: true, untilStateChange: lasting)
             }
         }
+        return true
     }
 
     /// The same serial queue, with no status post and no state change: for

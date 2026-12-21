@@ -1106,7 +1106,7 @@ final class DiscoverScene: Scene {
             /// action, and he should still hear why nothing played).
             let speaks = { !stale() || routing.reservationCheck(b.reservation) == .sourceChanged }
             do {
-                try self?.runPhaseB(b, shouldStop: shouldStop)
+                try self?.runPhaseB(b, mark: mark, shouldStop: shouldStop)
             } catch let error as ActionError {
                 if speaks() { status.post(error.message, error: true, untilStateChange: true) }
             } catch {
@@ -1118,7 +1118,7 @@ final class DiscoverScene: Scene {
     /// The add (when consented) and the wait, on the library worker, then the
     /// play back on the action queue, inside the boundary, under the
     /// reservation.
-    private func runPhaseB(_ b: DiscoverLibraryPhaseB, shouldStop: @escaping () -> Bool) throws {
+    private func runPhaseB(_ b: DiscoverLibraryPhaseB, mark: Int, shouldStop: @escaping () -> Bool) throws {
         let status = self.status
         let run = cataloguePlayer.seams.run
         let ops = b.context.ops
@@ -1139,11 +1139,13 @@ final class DiscoverScene: Scene {
             try sayStopped(b, sent: sent, of: total)
         case .complete(let hexes):
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
-            try onActionQueue { try self.playUnderReservation(b, hexByID: hexes) }
+            try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) {
+                try self.playUnderReservation(b, hexByID: hexes)
+            }
         case .completeRecordKept(let hexes, let why):
             // D2: the record could not be told; the songs play and it is said.
             if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
-            try onActionQueue {
+            try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) {
                 try self.playUnderReservation(b, hexByID: hexes, note: libraryAddRecordKeptNote(why))
             }
         case .partial(let found, _):
@@ -1186,11 +1188,14 @@ final class DiscoverScene: Scene {
             if let arrivalChoice {
                 let choice = arrivalChoice(prompt)
                 if choice == .playAvailable {
-                    try onActionQueue { try answer(choice) }
+                    try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) { try answer(choice) }
                 } else {
                     try answer(choice)
                 }
             } else if let center = promptCenter {
+                // Checked again right before it shows (review round 3, I1): a
+                // Pause or Skip since the last check means no question at all.
+                if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
                 let actions = self.actions
                 center.present(prompt, onChoice: { choice in actions.run("Play") { try answer(choice) } })
             } else {
@@ -1219,6 +1224,21 @@ final class DiscoverScene: Scene {
     /// inline worker is already on it.
     private func onActionQueue(_ body: @escaping () throws -> Void) throws {
         if libraryWorker.isInline { try body() } else { actions.run("Play", body) }
+    }
+
+    /// The final hand-off of a wait (review round 3, I1): queued only if no
+    /// Pause, Skip, jump, shuffle, switch or newer play was pressed since the
+    /// play's mark, checked atomically with the enqueue
+    /// (`ActionRunner.run(_:unlessSupersededSince:_:)`). Otherwise nothing
+    /// plays and nothing is said: the newer action speaks for itself.
+    private func onActionQueue(unlessSupersededSince mark: Int, shouldStop: @escaping () -> Bool,
+                               _ body: @escaping () throws -> Void) throws {
+        if libraryWorker.isInline {
+            if shouldStop() { return }
+            return try body()
+        }
+        // Refused: something newer was pressed; it speaks for itself.
+        _ = actions.run("Play", unlessSupersededSince: mark, body)
     }
 
     /// The final play, back inside the boundary: only while nothing has moved
