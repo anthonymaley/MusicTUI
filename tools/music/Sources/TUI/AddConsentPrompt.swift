@@ -504,9 +504,10 @@ private func cutPromptRows(_ rows: [String], to count: Int, width: Int) -> [Stri
 ///
 /// The first line is the title; every line after it is the choice (the key
 /// lines, with what [A] adds, that it stays and where it plays). The choice's
-/// rows are reserved first and are never cut; the title gets the rows left
-/// over, its last one cut with "…" when they run out, and none at all when
-/// there are none (review round 2, B1). At a normal size nothing is cut.
+/// rows are reserved first and are never cut, together with at least ONE
+/// title row (review round 3, I3: [A] never arms without the row naming what
+/// it adds); the title gets the rows left over, its last one cut with "…"
+/// when they run out (review round 2, B1). At a normal size nothing is cut.
 ///
 /// When the body is too short or too narrow for the whole choice, the box
 /// shows only `promptTooSmallLine` and [Esc], and `choiceWhole` is false: the
@@ -530,7 +531,10 @@ func renderPromptBox(_ lines: [String], frame: ShellFrame)
     var body: [String] = []
     var boldRows = 0
     var choiceWhole = false
-    if choiceRows.count <= maxBodyLines {
+    // At least one title row is reserved beside the choice (review round 3,
+    // I3): [A] never arms without the row that says WHAT it adds.
+    let titleNeeded = titleRows.isEmpty ? 0 : 1
+    if choiceRows.count + titleNeeded <= maxBodyLines {
         let title = cutPromptRows(titleRows, to: maxBodyLines - choiceRows.count, width: textWidth)
         body = title + choiceRows
         boldRows = title.count

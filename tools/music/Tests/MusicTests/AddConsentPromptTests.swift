@@ -392,6 +392,32 @@ final class AddConsentPromptTests: XCTestCase {
         XCTAssertFalse(plain.beforeScene(promptShowing: false))
     }
 
+    /// Review round 3, I3: at every terminal height, a paint that arms [A]
+    /// also shows at least one row of the title naming what [A] adds. Where
+    /// title, [A] and [Esc] can't all fit, the box asks for a larger window
+    /// and [A] stays dead.
+    func testAChoiceIsNeverArmedWithoutATitleRowAtAnyHeight() {
+        var sawTooSmall = false
+        var sawArmed = false
+        for height in 4...30 {
+            let center = AddConsentPromptCenter()
+            var answers: [AddConsentChoice] = []
+            center.present(consent(12, title: "Kid A"), fence: { nil }, onChoice: { answers.append($0) })
+            let paint = center.render(frame: shellLayout(width: 100, height: height, cellW: 8, cellH: 16))
+            center.markPainted(paint.generation!, choiceWhole: paint.choiceWhole)
+            center.handle(.char("a"))
+            if paint.choiceWhole {
+                sawArmed = true
+                XCTAssertTrue(paint.ansi.contains("Kid A"), "height \(height): [A] armed with no title row")
+                XCTAssertEqual(answers.count, 1, "height \(height)")
+            } else {
+                sawTooSmall = sawTooSmall || paint.ansi.contains(promptTooSmallLine)
+                XCTAssertEqual(answers, [], "height \(height): [A] answered on a clipped prompt")
+            }
+        }
+        XCTAssertTrue(sawArmed && sawTooSmall, "the sweep never crossed the size boundary")
+    }
+
     private func frame(width: Int) -> ShellFrame {
         shellLayout(width: width, height: 30, cellW: 8, cellH: 16)
     }
