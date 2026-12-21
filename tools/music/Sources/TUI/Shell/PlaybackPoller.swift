@@ -242,6 +242,56 @@ final class PlaybackPoller {
         self.intervalMs = intervalMs
     }
 
+    /// The listening session (Option B §2.2). While its record holds, Now reads
+    /// MusicTUI Companion's Mac listen engine and NOTHING of the Music.app
+    /// path runs: no AppleScript read, no queue advance, no rate status, no
+    /// report to the DAC route. Nil (every test that predates it) is today's
+    /// behaviour exactly.
+    var listen: ListenSessionController? = nil
+    /// Called on the poller thread when a poll found the session needs
+    /// `recover` (Companion answered for another session, or a recovering
+    /// record can be settled). The shell hands it to the action queue.
+    var onListenNeedsRecovery: (() -> Void)? = nil
+    /// The last outcome the listen engine gave for our session, kept through a
+    /// missed poll.
+    private var lastListenOutcome: PollOutcome = .stopped
+
+    /// Now, read from the listen engine.
+    private func tickFromListen(_ poll: ListenPoll) {
+        let outcome: PollOutcome
+        if let status = poll.status {
+            outcome = listenOutcome(status)
+            lastListenOutcome = outcome
+        } else {
+            outcome = lastListenOutcome
+        }
+        onPoll?(poll.status == nil ? .unavailable : outcome)
+        if poll.needsRecovery { onListenNeedsRecovery?() }
+        store.write(NowPlayingSnapshot(outcome: outcome, history: [], surrounding: []))
+    }
+
+    private func listenOutcome(_ status: ListenStatus) -> PollOutcome {
+        var np = NowPlayingState()
+        np.track = status.now?.title ?? ""
+        np.artist = status.now?.artist ?? ""
+        np.album = ""
+        switch status.state {
+        case .playing: np.state = "playing"
+        case .paused: np.state = "paused"
+        case .stopped: return .stopped
+        }
+        let pos = Self.safeWholeSeconds(status.position)
+        if let total = Self.safeWholeSeconds(status.duration), total >= 1 {
+            np.duration = total
+            np.position = min(total, pos ?? 0)
+            np.positionKnown = pos != nil
+        } else {
+            np.position = pos ?? 0
+            np.positionKnown = pos != nil
+        }
+        return .active(np)
+    }
+
     /// Optional per-poll playback observer invoked on the poller thread for every
     /// real poll tick (Music.app, Companion/Bridge, or blocked/stopped), delivering
     /// the raw `PollOutcome` directly without depending on `NowPlayingStore`
@@ -655,6 +705,12 @@ final class PlaybackPoller {
 
     func tick() {
         onTick?()
+        // A listening session holds MusicTUI: Now follows Companion's engine,
+        // and the paused Music.app is not read at all.
+        if let listen, let poll = listen.poll() {
+            tickFromListen(poll)
+            return
+        }
         // Bridge owns playback in Source Mode, so Now must read IT. Until this,
         // the screen said "Nothing playing" while Bridge played — the poller was
         // faithfully reporting Music.app, which was paused and correct to be.

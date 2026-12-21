@@ -579,6 +579,10 @@ func liveCLIRoutePlayer(owner: String = RateFence.newOwnerID()) -> (player: MacR
     // Music's own report of the rate it opened, for a streamed song that upgrades mid-song
     // (finding 6). Started at the first play, ended by `shutdown`.
     player.decoderFeed = LogStreamDecoderFeed()
+    // A listening session holds MusicTUI (Option B §2.2): the runner plays and
+    // writes nothing while it does.
+    let listen = ListenSessionStore(beside: modes)
+    player.listenHolds = { listen.read().holds }
     return (player, route, routeStore, backend)
 }
 

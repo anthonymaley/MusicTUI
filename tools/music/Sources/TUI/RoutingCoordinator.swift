@@ -97,6 +97,13 @@ final class RoutingCoordinator {
     /// The write-ahead record of library adds on their way (Option B §1.3),
     /// beside this coordinator's mode file.
     var pendingLibraryAddsStore: PendingLibraryAddsStore { PendingLibraryAddsStore(beside: store) }
+    /// The listening session's record (Option B §2.2), beside this
+    /// coordinator's mode file. While it holds, every Music.app play and
+    /// transport routed here is refused (`listenRefusal`): the callers redirect
+    /// transport to the listen engine before they get here, and anything that
+    /// did not is refused rather than reaching a paused MusicTUI. Nil (every
+    /// coordinator a test builds directly) gates nothing; `live` always sets it.
+    var listenStore: ListenSessionStore?
     /// Builds the client for a source-backed mode: the Mac's own SpanDAC for
     /// `.source`, the paired network link for `.networkSource`.
     private let makeSource: (PlaybackMode) -> SourceAppClient
@@ -294,6 +301,7 @@ final class RoutingCoordinator {
                                          starter: starter,
                                          licence: licence,
                                          outputQueues: queues)
+        routing.listenStore = ListenSessionStore(beside: store)
         routing.primeLicenceAtComposition(
             socketExists: licenceSocketExists,
             readStatus: { _ = try SourceAppClient.macLicencePrime(observing: licence).control.status() })
@@ -628,6 +636,7 @@ final class RoutingCoordinator {
                 throw ActionError(message: anotherPlayAdmittedNothingPlayed)
             }
             try claim?()
+            if action.touchesPlayback, let why = listenRefusal() { throw ActionError(message: why) }
             if let target = settled.playOut,
                try gatePlayOut(target, action: action, settled: settled, source: source) { return }
             let now = settled.selection
@@ -1027,6 +1036,9 @@ final class RoutingCoordinator {
         try exclusively { try underOutputLock {
             let outgoing = mode
             guard target != outgoing else { return .alreadyInMode }
+            // A listening session holds MusicTUI: Return first, so the sound
+            // comes back to the route it saved before anything else moves.
+            if let why = listenRefusal() { throw ActionError(message: why) }
             // The repair block is decided first; the licence refusal applies
             // only where it does not.
             if case .stored = dataAxis, !accepted {
@@ -1039,6 +1051,45 @@ final class RoutingCoordinator {
             return try commitOutputSwitch(to: target, readiness: readiness,
                                           pauseOutgoing: pauseOutgoing, dropQueue: dropQueue)
         } }
+    }
+
+    // MARK: - The listening session (Option B §2.2)
+
+    /// The sentence a Music.app play or transport meets while the listening
+    /// record holds, or nil. Read from the file each time (it is small, and
+    /// another process may have written it): an unreadable record holds too
+    /// (fail closed), with its own way out.
+    func listenRefusal() -> String? {
+        guard let listenStore else { return nil }
+        switch listenStore.read() {
+        case .none: return nil
+        case .held(let record):
+            return listenHoldsMusicTUIRefusal(savedName: record.savedRoute.displayName, surface: surface)
+        case .unreadable(let why):
+            return listenRecordUnreadableRefusal(why, surface: surface)
+        }
+    }
+
+    /// A listening-session transition's fence: this coordinator's ordering
+    /// boundary, then the output lock, with the persisted output checked
+    /// against the one held in memory (another process that moved it refuses,
+    /// as a switch does). No coordinator branch may call it: it is not
+    /// re-entrant.
+    func withListenFence<T>(_ body: () throws -> T) throws -> T {
+        try exclusively {
+            guard let outputLock else { return try body() }
+            do {
+                return try outputLock.withLock {
+                    guard store.mode() == mode else {
+                        throw ActionError(message: surface == .cli ? OutputLock.cliModeChangedMessage(now: store.mode())
+                                                                   : OutputLock.tuiModeChangedMessage)
+                    }
+                    return try body()
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
+        }
     }
 
     // MARK: - private
@@ -1165,6 +1216,7 @@ final class RoutingCoordinator {
     /// cache, which can advance `_dataEpoch` and set or clear `playOut`.
     /// `perform` re-decides when the action runs; this is never the authority.
     func refusal(for action: MusicTUIAction) -> String? {
+        if action.touchesPlayback, let why = listenRefusal() { return why }
         let settled = settledState()
         if let why = playOutRefusal(for: action, settled) { return why }
         if case .refused(let why) = routeAction(action, selection: settled.selection, from: surface).sound {
@@ -1469,3 +1521,6 @@ func macCompanionNotReadyMessage(_ readiness: SourceReadiness, then rest: String
     let sentence = rest.prefix(1).uppercased() + rest.dropFirst()
     return "\(clause). \(sentence)" + (sentence.hasSuffix(".") ? "" : ".")
 }
+
+
+extension RoutingCoordinator: ListenOrdering {}

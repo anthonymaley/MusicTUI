@@ -1,0 +1,238 @@
+// tools/music/Sources/Listen/ListenWire.swift
+//
+// The client half of MusicTUI Companion's Mac listen engine (Option B plan
+// §2.1, the Phase 2 wire contract). Companion plays catalogue songs on this
+// Mac through its own MusicKit player, adding nothing to the library; MusicTUI
+// asks it over the Mac's Unix socket with the same request/reply framing as
+// the `slice.*` ops:
+//
+//   listen.start   {ids, start_index, session_id, queue_token} -> {ok, listen:{...}}
+//   listen.pause | resume | next | previous | stop | status
+//                  {session_id, queue_token}                   -> {ok, listen:{...}}
+//   listen.seek    {session_id, queue_token, seconds}          -> {ok, listen:{...}}
+//
+// The reply's `listen` object: {instance_id, session_id, queue_token,
+// state: "playing"|"paused"|"stopped", index, position, duration,
+// now:{id,title,artist}, format: "aac_44100_observed"|null}. `instance_id`
+// is minted once per Companion process start.
+//
+// Refusals the client tells apart by KIND, never by prose:
+//   - `unknown_op`: an older Companion. "Update MusicTUI Companion to listen
+//     on this Mac."
+//   - `stale_session`: the session id or queue token is not the current one;
+//     nothing changed.
+//   - `unlicensed`: Companion is not serving; its sentence is shown verbatim.
+//
+// The capability that says the ops exist is `output.listen_mac`, advertised
+// in `slice.status` only on macOS and only while the licence is serving.
+//
+// Nothing here opens a socket of its own: the transport is the caller's, so a
+// test's fake Companion answers every op and no test can reach the real one.
+import Foundation
+
+/// The capability a Companion advertises when it serves `listen.*` on this
+/// Mac (and only while its licence is serving).
+let listenMacCapability = "output.listen_mac"
+
+/// Said when the connected Companion does not serve listening on this Mac
+/// (an older Companion answers `unknown_op`, or does not advertise it).
+let updateCompanionToListenOnMac = "Update \(companionName) to listen on this Mac."
+
+/// The `format` value the contract defines: what the engine was observed to
+/// play on the tested macOS (AAC 44.1), never a claim that it always does.
+let listenFormatAACObserved = "aac_44100_observed"
+
+/// The transport ops that act on the current session.
+enum ListenTransportOp: String, CaseIterable, Equatable {
+    case pause, resume, next, previous, stop, status
+
+    var wireName: String { "listen.\(rawValue)" }
+}
+
+/// The song the engine reports as current.
+struct ListenNowItem: Equatable {
+    let id: String?
+    let title: String?
+    let artist: String?
+}
+
+/// One `listen` object from a reply.
+struct ListenStatus: Equatable {
+    enum State: String, Equatable { case playing, paused, stopped }
+
+    let instanceID: String
+    let sessionID: String
+    let queueToken: String
+    let state: State
+    let index: Int?
+    let position: Double?
+    let duration: Double?
+    let now: ListenNowItem?
+    let format: String?
+
+    /// Whether this status is about the session and queue a record names.
+    func matches(sessionID: String, queueToken: String) -> Bool {
+        self.sessionID == sessionID && self.queueToken == queueToken
+    }
+}
+
+/// How a listen op did not succeed.
+enum ListenWireError: Error, Equatable {
+    /// An older Companion: `unknown_op`, or the capability is not advertised.
+    case notOffered
+    /// `stale_session`: the session id or queue token sent is not the current
+    /// one. Companion changed nothing.
+    case staleSession(String)
+    /// `unlicensed`, with Companion's own sentence.
+    case unlicensed(String)
+    /// Companion is not running: the connect failed, so it cannot have read
+    /// the request, and no Companion process is there to be playing.
+    case notRunning
+    /// Companion could not be reached or did not answer in a usable way (a
+    /// timeout, a socket it cannot use, an unreadable reply). For a request
+    /// that may have arrived, the outcome is unknown.
+    case unreachable(String)
+    /// Any other refusal, in Companion's words.
+    case refused(String)
+    /// The reply said ok and does not satisfy the contract.
+    case malformed(String)
+
+    var message: String {
+        switch self {
+        case .notOffered: return updateCompanionToListenOnMac
+        case .staleSession(let detail):
+            return detail.isEmpty ? "\(companionName) is playing something else now." : detail
+        case .unlicensed(let detail): return detail
+        case .notRunning: return "\(companionName) is not running."
+        case .unreachable(let detail): return "\(companionName) not reachable (\(detail))."
+        case .refused(let detail): return "\(companionName) refused: \(detail)"
+        case .malformed(let detail): return detail
+        }
+    }
+}
+
+extension ListenWireError: LocalizedError {
+    var errorDescription: String? { message }
+}
+
+/// The engine, as MusicTUI sees it. The real one is `ListenWireClient`; tests
+/// pass a fake Companion's transport to it, or a fake of this.
+protocol ListenEngine {
+    /// `slice.status`'s capabilities. Throws when the status cannot be read.
+    func capabilities() throws -> [String]
+    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus
+    func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus
+    func seek(toSeconds seconds: Double, sessionID: String, queueToken: String) throws -> ListenStatus
+}
+
+/// `listen.*` over a `(path, line) -> reply` transport.
+struct ListenWireClient: ListenEngine {
+    let path: String
+    let transport: (String, String) throws -> String
+
+    init(path: String, transport: @escaping (String, String) throws -> String) {
+        self.path = path
+        self.transport = transport
+    }
+
+    /// Companion on this Mac, over its Unix socket.
+    static func mac() -> ListenWireClient {
+        ListenWireClient(path: SourceAppStationSearch.socketPath, transport: SourceAppStationSearch.sendOverUnixSocket)
+    }
+
+    func capabilities() throws -> [String] {
+        let reply = try exchange(["op": "slice.status"])
+        guard let status = reply["status"] as? [String: Any] else {
+            throw ListenWireError.malformed("\(companionName)'s status reply has no status.")
+        }
+        return status["capabilities"] as? [String] ?? []
+    }
+
+    func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus {
+        try listen(exchange(["op": "listen.start", "ids": ids, "start_index": startIndex,
+                             "session_id": sessionID, "queue_token": queueToken]))
+    }
+
+    func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus {
+        try listen(exchange(["op": op.wireName, "session_id": sessionID, "queue_token": queueToken]))
+    }
+
+    func seek(toSeconds seconds: Double, sessionID: String, queueToken: String) throws -> ListenStatus {
+        try listen(exchange(["op": "listen.seek", "session_id": sessionID, "queue_token": queueToken,
+                             "seconds": seconds]))
+    }
+
+    // MARK: - Framing
+
+    private func exchange(_ body: [String: Any]) throws -> [String: Any] {
+        guard let data = try? JSONSerialization.data(withJSONObject: body),
+              let line = String(data: data, encoding: .utf8) else {
+            throw ListenWireError.refused("couldn't write the request")
+        }
+        let raw: String
+        do {
+            raw = try transport(path, line)
+        } catch let error as SourceAppError {
+            switch error {
+            case .notRunning: throw ListenWireError.notRunning
+            default: throw ListenWireError.unreachable(error.message)
+            }
+        } catch {
+            throw ListenWireError.unreachable(error.localizedDescription)
+        }
+        guard let replyData = raw.data(using: .utf8),
+              let reply = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
+              let ok = reply["ok"] as? Bool else {
+            throw ListenWireError.unreachable("\(companionName) sent an unreadable reply")
+        }
+        guard ok else {
+            let error = reply["error"] as? [String: Any]
+            let detail = (error?["detail"] as? String) ?? ""
+            switch error?["kind"] as? String {
+            case "unknown_op": throw ListenWireError.notOffered
+            case "stale_session": throw ListenWireError.staleSession(detail)
+            case spanDACLicenceRefusalKind:
+                throw ListenWireError.unlicensed(detail.isEmpty ? "\(companionName) is not licensed." : detail)
+            default: throw ListenWireError.refused(detail.isEmpty ? "no detail" : detail)
+            }
+        }
+        return reply
+    }
+
+    /// The reply's `listen` object, held to the contract.
+    func listen(_ reply: [String: Any]) throws -> ListenStatus {
+        try Self.decodeListen(reply["listen"])
+    }
+
+    static func decodeListen(_ raw: Any?) throws -> ListenStatus {
+        func bad(_ why: String) -> ListenWireError {
+            .malformed("\(companionName)'s listen reply \(why).")
+        }
+        guard let object = raw as? [String: Any] else { throw bad("has no listen object") }
+        func text(_ key: String) throws -> String {
+            guard let value = object[key] as? String, !value.isEmpty else { throw bad("has no \(key)") }
+            return value
+        }
+        let instance = try text("instance_id")
+        let session = try text("session_id")
+        let token = try text("queue_token")
+        guard let stateText = object["state"] as? String, let state = ListenStatus.State(rawValue: stateText) else {
+            throw bad("has a state that is not playing, paused or stopped")
+        }
+        func number(_ key: String) -> Double? {
+            guard let value = object[key], CFGetTypeID(value as CFTypeRef) != CFBooleanGetTypeID(),
+                  let n = value as? Double, n.isFinite, n >= 0 else { return nil }
+            return n
+        }
+        let index: Int?
+        if let n = number("index"), n == n.rounded(), n < Double(Int32.max) { index = Int(n) } else { index = nil }
+        var now: ListenNowItem?
+        if let item = object["now"] as? [String: Any] {
+            now = ListenNowItem(id: item["id"] as? String, title: item["title"] as? String,
+                                artist: item["artist"] as? String)
+        }
+        return ListenStatus(instanceID: instance, sessionID: session, queueToken: token, state: state,
+                            index: index, position: number("position"), duration: number("duration"),
+                            now: now, format: object["format"] as? String)
+    }
+}
