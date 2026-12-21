@@ -357,14 +357,14 @@ final class ListenSessionTests: XCTestCase {
             XCTAssertNil(record.resumePhase)
         }
 
-        // Companion crashed and relaunched (no session; the contract answers
-        // stale_session, which carries no instance id): inactive with a line.
+        // Companion crashed and relaunched: its stale_session carries the
+        // current listen object, another instance with no session (null ids).
         do {
             let rig = ListenRig()
             try rig.controller().start(ids: ["1"], title: "T")
             rig.companion.restart()
             guard case .ended(let line) = try rig.controller("tui 2").recover() else { return XCTFail() }
-            XCTAssertTrue(line.hasPrefix(listenSessionGoneLine), line)
+            XCTAssertTrue(line.hasPrefix(listenCompanionRestartedLine), line)
             XCTAssertTrue(line.hasSuffix("Back to Kitchen + Office. MusicTUI is paused."), line)
             XCTAssertNil(rig.record)
             XCTAssertFalse(rig.world.musicTUIPlaying, "MusicTUI stays paused")
@@ -380,6 +380,47 @@ final class ListenSessionTests: XCTestCase {
             XCTAssertTrue(line.hasPrefix("MusicTUI Companion restarted, so listening on this Mac ended."), line)
             XCTAssertNil(rig.record)
         }
+    }
+
+    /// What a session refusal's current `listen` object says (MusicTUI
+    /// Companion carries one on stale_session and nothing_loaded).
+    func testASessionRefusalSaysWhetherCompanionRestartedOrAnotherSessionTookOver() throws {
+        // A different instance: restarted.
+        let restarted = ListenRig()
+        try restarted.controller().start(ids: ["1"], title: "T")
+        restarted.companion.restart()
+        assertAction(listenCompanionRestartedLine) { try restarted.controller("cli 2").transport(.next) }
+        XCTAssertNil(restarted.record)
+        XCTAssertTrue(restarted.world.events.contains("restore:Kitchen + Office"))
+
+        // The same instance, another session: it took over.
+        let taken = ListenRig()
+        try taken.controller().start(ids: ["1"], title: "T")
+        taken.companion.replaceSessionElsewhere()
+        assertAction(listenAnotherSessionLine) { try taken.controller("cli 2").transport(.pause) }
+        XCTAssertNil(taken.record)
+
+        // No listen object (an older Companion): the neutral line.
+        let older = ListenRig()
+        try older.controller().start(ids: ["1"], title: "T")
+        older.companion.refusalCarriesListen = false
+        older.companion.restart()
+        assertAction(listenSessionGoneLine) { try older.controller("cli 2").transport(.next) }
+        XCTAssertNil(older.record)
+    }
+
+    /// `nothing_loaded` for OUR session (its queue stopped): the session is
+    /// kept, paused, and the line says so.
+    func testNothingLoadedForOurSessionKeepsItPaused() throws {
+        let rig = ListenRig()
+        let listen = rig.controller()
+        try listen.start(ids: ["1"], title: "T")
+        let record = try XCTUnwrap(rig.record)
+        _ = try ListenWireClient(path: "/x", transport: rig.companion.transport)
+            .send(.stop, sessionID: record.sessionID, queueToken: record.queueToken)
+        assertAction("Nothing is playing on this Mac.") { try listen.transport(.next) }
+        XCTAssertEqual(rig.record?.phase, .paused, "a stopped queue is a paused session, never cleared")
+        XCTAssertFalse(rig.world.events.contains("restore:Kitchen + Office"))
     }
 
     private func crashed(_ rig: ListenRig, phase: ListenPhase, instance: String?) -> ListenSessionRecord {
@@ -488,8 +529,27 @@ final class ListenSessionTests: XCTestCase {
             XCTAssertEqual($0 as? ListenWireError, .unlicensed("Buy it."))
         }
         XCTAssertThrowsError(try client.send(.pause, sessionID: "other", queueToken: "q")) {
-            guard case .staleSession = $0 as? ListenWireError else { return XCTFail("\($0)") }
+            guard case .staleSession(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
+            XCTAssertEqual(current.sessionID, "s", "the refusal names Companion's current session")
+            XCTAssertEqual(current.instanceID, "inst-1")
         }
+        // A refused session op from a Companion with no session: null ids read
+        // as empty, the instance still read.
+        let fresh = FakeListenCompanion()
+        fresh.restart()
+        XCTAssertThrowsError(try ListenWireClient(path: "/x", transport: fresh.transport)
+            .send(.next, sessionID: "s", queueToken: "q")) {
+            guard case .staleSession(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
+            XCTAssertEqual(current.instanceID, "inst-2")
+            XCTAssertEqual(current.sessionID, "")
+        }
+        // nothing_loaded carries it too.
+        _ = try client.send(.stop, sessionID: "s", queueToken: "q")
+        XCTAssertThrowsError(try client.send(.resume, sessionID: "s", queueToken: "q")) {
+            guard case .nothingLoaded(_, let current?) = $0 as? ListenWireError else { return XCTFail("\($0)") }
+            XCTAssertEqual(current.state, .stopped)
+        }
+        _ = try client.start(ids: ["5"], startIndex: 0, sessionID: "s", queueToken: "q")
         companion.faults["listen.status"] = .notRunning
         XCTAssertThrowsError(try client.send(.status, sessionID: "s", queueToken: "q")) {
             XCTAssertEqual($0 as? ListenWireError, .notRunning)

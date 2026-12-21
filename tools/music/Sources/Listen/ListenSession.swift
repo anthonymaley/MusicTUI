@@ -144,7 +144,12 @@ enum ListenRecovery: Equatable {
 }
 
 let notListeningOnMacLine = "Not listening on this Mac."
-/// Companion answered `stale_session` for a session that was playing.
+/// Companion's refusal named another process instance: it restarted.
+let listenCompanionRestartedLine = "\(companionName) restarted, so listening on this Mac ended."
+/// The same Companion now plays another session.
+let listenAnotherSessionLine = "\(companionName) is playing something else now, so listening on this Mac ended."
+/// Companion answered `stale_session` for a session that was playing, and
+/// said nothing about its own (an older Companion).
 let listenSessionGoneLine = "\(companionName) no longer has this listening session (it restarted, or something else "
     + "plays there now), so listening on this Mac ended."
 let companionNotReachableLine = "\(companionName) not reachable. Still listening on this Mac; MusicTUI stays paused."
@@ -495,18 +500,29 @@ final class ListenSessionController {
                 }
                 guard status.matches(sessionID: record.sessionID, queueToken: record.queueToken),
                       record.instanceID == nil || status.instanceID == record.instanceID else {
-                    throw ListenWireError.staleSession("")
+                    throw ListenWireError.staleSession("", current: status)
                 }
                 try settle(record, with: status)
                 return status
             } catch let error as ListenWireError {
                 switch error {
-                case .staleSession:
-                    // Companion no longer has our session: find out why, in
-                    // this same fence, and say so.
-                    switch try recoverHolding(record) {
+                case .staleSession(_, let current):
+                    // Companion no longer has our session: the refusal says
+                    // whose it has now; end ours with the line that fits.
+                    switch try sessionMoved(record, current: current) {
                     case .ended(let line), .unreachable(let line): throw ActionError(message: line)
                     case .resumed, .none: throw ActionError(message: error.message)
+                    }
+                case .nothingLoaded(let detail, let current):
+                    // Our session's queue stopped: a paused session, kept.
+                    if let current, current.matches(sessionID: record.sessionID, queueToken: record.queueToken),
+                       record.instanceID == nil || current.instanceID == record.instanceID {
+                        try settle(record, with: current)
+                        throw ActionError(message: error.message)
+                    }
+                    switch try sessionMoved(record, current: current) {
+                    case .ended(let line), .unreachable(let line): throw ActionError(message: line)
+                    case .resumed, .none: throw ActionError(message: detail)
                     }
                 case .notRunning, .unreachable:
                     var kept = record
@@ -598,12 +614,8 @@ final class ListenSessionController {
             status = try engine().send(.status, sessionID: record.sessionID, queueToken: record.queueToken)
         } catch let error as ListenWireError {
             switch error {
-            case .staleSession:
-                // The contract's `stale_session` carries no instance id, so a
-                // restart and another session look the same from here.
-                return try end(record, line: record.instanceID == nil
-                               ? "Listening on this Mac didn't start."
-                               : listenSessionGoneLine)
+            case .staleSession(_, let current), .nothingLoaded(_, let current):
+                return try sessionMoved(record, current: current)
             case .notRunning, .unreachable, .unlicensed:
                 // Never cleared for a Companion that does not answer.
                 var kept = record
@@ -616,10 +628,10 @@ final class ListenSessionController {
             }
         }
         if let known = record.instanceID, status.instanceID != known {
-            return try end(record, line: "\(companionName) restarted, so listening on this Mac ended.")
+            return try end(record, line: listenCompanionRestartedLine)
         }
         guard status.matches(sessionID: record.sessionID, queueToken: record.queueToken) else {
-            return try end(record, line: "\(companionName) is playing something else now, so listening on this Mac ended.")
+            return try end(record, line: listenAnotherSessionLine)
         }
         if record.phase == .starting && status.state != .playing && record.instanceID == nil {
             return try end(record, line: "Listening on this Mac didn't start.")
@@ -632,6 +644,19 @@ final class ListenSessionController {
         try write(next)
         setStatus(status)
         return .resumed(next)
+    }
+
+    /// Companion refused our session (`stale_session`, or `nothing_loaded` for
+    /// another). The current `listen` object it carried says why: another
+    /// `instance_id` is a restart; the same instance with another session or
+    /// token is a session that took over; none is the neutral line.
+    private func sessionMoved(_ record: ListenSessionRecord, current: ListenStatus?) throws -> ListenRecovery {
+        guard let known = record.instanceID else {
+            return try end(record, line: "Listening on this Mac didn't start.")
+        }
+        guard let current else { return try end(record, line: listenSessionGoneLine) }
+        if current.instanceID != known { return try end(record, line: listenCompanionRestartedLine) }
+        return try end(record, line: listenAnotherSessionLine)
     }
 
     /// The session is over without our Stop: the route and rate follow go

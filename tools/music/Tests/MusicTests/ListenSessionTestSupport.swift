@@ -49,6 +49,9 @@ final class FakeListenCompanion {
     /// session id and token across a restart, which the contract does not
     /// promise: the client must still notice the instance changed).
     var answerAsAnotherInstance = false
+    /// Whether a session refusal carries the current `listen` object, as
+    /// MusicTUI Companion's does (false: an older one that sends none).
+    var refusalCarriesListen = true
 
     var ops: [String] { lock.lock(); defer { lock.unlock() }; return requests.compactMap { $0["op"] as? String } }
     var listenOps: [String] { ops.filter { $0.hasPrefix("listen.") } }
@@ -109,7 +112,12 @@ final class FakeListenCompanion {
             return #"{"ok":true,"op":"listen.start","listen":\#(reply)}"#
         }
         guard session == sessionID, token == queueToken, sessionID != nil else {
-            return Self.error(op, "stale_session", "That listening session is not the current one.")
+            return Self.error(op, "stale_session", "That listening session is not the current one.",
+                              listen: refusalCarriesListen ? listenObject() : nil)
+        }
+        if state == .stopped, ["listen.resume", "listen.next", "listen.previous", "listen.seek"].contains(op) {
+            return Self.error(op, "nothing_loaded", "Nothing is playing on this Mac.",
+                              listen: refusalCarriesListen ? listenObject() : nil)
         }
         switch op {
         case "listen.pause": state = .paused
@@ -127,11 +135,15 @@ final class FakeListenCompanion {
     private func listenObject(state forced: ListenStatus.State? = nil, token: String? = nil) -> String {
         let id = ids.indices.contains(index) ? ids[index] : ""
         let instance = answerAsAnotherInstance ? instanceID + "-relaunched" : instanceID
-        return #"{"instance_id":"\#(instance)","session_id":"\#(sessionID ?? "")","queue_token":"\#(token ?? queueToken ?? "")","state":"\#((forced ?? state).rawValue)","index":\#(index),"position":\#(position),"duration":200,"now":{"id":"\#(id)","title":"Song \#(id)","artist":"Artist"},"format":"aac_44100_observed"}"#
+        return #"{"instance_id":"\#(instance)","session_id":\#(Self.json(sessionID)),"queue_token":\#(Self.json(token ?? queueToken)),"state":"\#((forced ?? state).rawValue)","index":\#(index),"position":\#(position),"duration":200,"now":{"id":"\#(id)","title":"Song \#(id)","artist":"Artist"},"format":"aac_44100_observed"}"#
     }
 
-    private static func error(_ op: String, _ kind: String, _ detail: String) -> String {
-        #"{"ok":false,"op":"\#(op)","error":{"kind":"\#(kind)","detail":"\#(detail)"}}"#
+    /// A JSON string, or null (a Companion with no session sends null).
+    private static func json(_ value: String?) -> String { value.map { "\"\($0)\"" } ?? "null" }
+
+    private static func error(_ op: String, _ kind: String, _ detail: String, listen: String? = nil) -> String {
+        let current = listen.map { #","listen":\#($0)"# } ?? ""
+        return #"{"ok":false,"op":"\#(op)","error":{"kind":"\#(kind)","detail":"\#(detail)"}\#(current)}"#
     }
 }
 
