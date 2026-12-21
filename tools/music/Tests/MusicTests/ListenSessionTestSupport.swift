@@ -18,6 +18,9 @@ final class FakeListenCompanion {
         case timedOut
         /// Answers `ok:false` with this kind.
         case error(kind: String, detail: String)
+        /// The same, carrying the CURRENT listen object unchanged (A1: a
+        /// start refused before the queue was touched; `stop_unconfirmed`).
+        case errorWithListen(kind: String, detail: String)
     }
 
     private let lock = NSLock()
@@ -33,6 +36,8 @@ final class FakeListenCompanion {
     var licensed = true
     /// One fault per op, used once, then cleared.
     var faults: [String: Fault] = [:]
+    /// A fault put back once after its first use (two in a row).
+    var faultsAfterUse: [String: Fault] = [:]
     /// Every op, in order.
     private(set) var requests: [[String: Any]] = []
 
@@ -56,6 +61,15 @@ final class FakeListenCompanion {
     /// A start that touches the old queue, installs the new identity, then
     /// fails (A1: `player_failed` with the current listen).
     var startFailsAfterMutation = false
+    /// The state a start that failed after touching the queue leaves: stopped,
+    /// or the player's real state when its stop wasn't confirmed (A1).
+    var stateAfterFailedMutation: ListenStatus.State = .stopped
+
+    /// Another start is in flight at Companion with these ids (A2): a status
+    /// for the old ids gets `stale_session` with state `starting`.
+    func beginStartElsewhere(session: String, token: String) {
+        lock.lock(); sessionID = session; queueToken = token; state = .starting; lock.unlock()
+    }
     /// A start in flight (A2) completes.
     func finishStart() { lock.lock(); if state == .starting { state = .playing }; lock.unlock() }
     /// Something resumed the session (a media key).
@@ -96,10 +110,12 @@ final class FakeListenCompanion {
         lock.lock(); defer { lock.unlock() }
         requests.append(body)
         if let fault = faults.removeValue(forKey: op) {
+            if let again = faultsAfterUse.removeValue(forKey: op) { faults[op] = again }
             switch fault {
             case .notRunning: throw SourceAppError.notRunning
             case .timedOut: throw SourceAppError.timedOut
             case .error(let kind, let detail): return Self.error(op, kind, detail)
+            case .errorWithListen(let kind, let detail): return Self.error(op, kind, detail, listen: listenObject())
             }
         }
         if op == "slice.status" {
@@ -129,7 +145,7 @@ final class FakeListenCompanion {
             sessionID = session; queueToken = token; position = 0
             if startFailsAfterMutation {
                 // A1: the old queue was touched; the new identity is current, stopped.
-                state = .stopped
+                state = stateAfterFailedMutation
                 return Self.error(op, "player_failed", "The song couldn't be played.", listen: listenObject())
             }
             state = startAnswersState ?? .playing

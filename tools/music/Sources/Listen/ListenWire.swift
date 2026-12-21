@@ -146,6 +146,15 @@ enum ListenWireError: Error, Equatable {
     /// touched. `current` is Companion's session now; never assume the old
     /// one survived.
     case playerFailed(String, current: ListenStatus? = nil)
+    /// A start refused with `bad_request`, `unavailable` or `rate_busy`
+    /// (admitted DAC rate work did not finish in time). Every start refusal
+    /// carries the current `listen` (A1): before the queue was touched it is
+    /// the OLD session unchanged; after, the NEW ids, stopped (or the
+    /// player's real state when the stop wasn't confirmed).
+    case startRefused(kind: String, detail: String, current: ListenStatus? = nil)
+    /// `stop_unconfirmed` (A2): the player did not confirm it stopped;
+    /// `current` is in the player's state. Return keeps the fence.
+    case stopUnconfirmed(String, current: ListenStatus? = nil)
     /// `unlicensed`, with Companion's own sentence.
     case unlicensed(String)
     /// Companion is not running: the connect failed, so it cannot have read
@@ -169,6 +178,11 @@ enum ListenWireError: Error, Equatable {
             return detail.isEmpty ? "Nothing is playing on this Mac." : detail
         case .playerFailed(let detail, _):
             return detail.isEmpty ? "\(companionName)'s player failed." : detail
+        case .startRefused(let kind, let detail, _):
+            if !detail.isEmpty { return detail }
+            return kind == "rate_busy" ? "\(companionName) is still changing the DAC's rate; try again." : "\(companionName) refused."
+        case .stopUnconfirmed(let detail, _):
+            return detail.isEmpty ? "\(companionName) couldn't confirm it stopped." : detail
         case .unlicensed(let detail): return detail
         case .notRunning: return "\(companionName) is not running."
         case .unreachable(let detail): return "\(companionName) not reachable (\(detail))."
@@ -276,6 +290,9 @@ struct ListenWireClient: ListenEngine {
             case "stale_session": throw ListenWireError.staleSession(detail, current: Self.refusalListen(reply))
             case "nothing_loaded": throw ListenWireError.nothingLoaded(detail, current: Self.refusalListen(reply))
             case "player_failed": throw ListenWireError.playerFailed(detail, current: Self.refusalListen(reply))
+            case "stop_unconfirmed": throw ListenWireError.stopUnconfirmed(detail, current: Self.refusalListen(reply))
+            case let kind? where ["bad_request", "unavailable", "rate_busy"].contains(kind) && reply["listen"] != nil:
+                throw ListenWireError.startRefused(kind: kind, detail: detail, current: Self.refusalListen(reply))
             case spanDACLicenceRefusalKind:
                 throw ListenWireError.unlicensed(detail.isEmpty ? "\(companionName) is not licensed." : detail)
             default: throw ListenWireError.refused(detail.isEmpty ? "no detail" : detail)
