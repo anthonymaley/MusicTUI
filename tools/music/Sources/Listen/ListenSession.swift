@@ -298,14 +298,16 @@ final class ListenSessionController {
             throw ActionError(message: "Listening on this Mac works from the MusicTUI output. Choose it on the Output tab first.")
         }
         let engine = self.engine()
-        // Capability first: nothing is paused for a Companion that cannot listen.
-        let caps: [String]
-        do { caps = try engine.capabilities() } catch let error as ListenWireError {
+        // Capability first: nothing is paused for a Companion that cannot
+        // listen. Without it, its licence says whether a licence or an update
+        // is what is missing.
+        let availability: ListenAvailability
+        do { availability = try engine.availability() } catch let error as ListenWireError {
             throw ActionError(message: error.message)
         } catch {
             throw ActionError(message: (error as? SourceAppError)?.message ?? error.localizedDescription)
         }
-        guard caps.contains(listenMacCapability) else { throw ActionError(message: updateCompanionToListenOnMac) }
+        if let why = availability.refusal { throw ActionError(message: why) }
 
         let saved = seams.readRoute()
         // 1. The fence: a new rate fence, so a Music.app rate play in flight

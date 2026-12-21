@@ -42,6 +42,49 @@ let listenMacCapability = "output.listen_mac"
 /// (an older Companion answers `unknown_op`, or does not advertise it).
 let updateCompanionToListenOnMac = "Update \(companionName) to listen on this Mac."
 
+/// Said when Companion does not offer listening because its licence does not
+/// admit it, and it sent no sentence of its own.
+let listenNeedsCompanionLicence = "Listening on this Mac without adding needs a \(companionName) licence."
+
+/// The licence states that admit listening on this Mac (the Phase 2 score's
+/// paid gate). A trial joins when the licensing spec is built.
+let listenAdmittingLicenceStates: Set<String> = ["licensed", "licensed_offline"]
+
+/// Whether Companion offers listening now, and if not, why.
+enum ListenAvailability: Equatable {
+    case offered
+    /// The capability is absent and the licence does not admit it: the
+    /// sentence to say (Companion's own when it sent one).
+    case needsLicence(String)
+    /// The capability is absent and the licence serves, or is not reported:
+    /// an older Companion.
+    case needsUpdate
+
+    var refusal: String? {
+        switch self {
+        case .offered: return nil
+        case .needsLicence(let why): return why
+        case .needsUpdate: return updateCompanionToListenOnMac
+        }
+    }
+
+    /// From one `slice.status` body: its capabilities and its `licence`
+    /// object (`SpanDACLicenceInfo`, the same parse the Output tab uses).
+    static func from(status: [String: Any]) -> ListenAvailability {
+        let caps = status["capabilities"] as? [String] ?? []
+        if caps.contains(listenMacCapability) { return .offered }
+        guard let licence = SpanDACLicenceInfo(status: status) else { return .needsUpdate }
+        guard !licence.serving || !listenAdmittingLicenceStates.contains(licence.state) else { return .needsUpdate }
+        // A not-serving licence carries Companion's own sentence; a serving
+        // one that does not admit listening (a trial) carries at most a
+        // reminder, so the plain sentence says it.
+        if !licence.serving, !licence.text.isEmpty, licence.text != SpanDACLicenceInfo.unreadableText {
+            return .needsLicence(licence.text)
+        }
+        return .needsLicence(listenNeedsCompanionLicence)
+    }
+}
+
 /// The `format` value the contract defines: what the engine was observed to
 /// play on the tested macOS (AAC 44.1), never a claim that it always does.
 let listenFormatAACObserved = "aac_44100_observed"
@@ -130,6 +173,9 @@ extension ListenWireError: LocalizedError {
 protocol ListenEngine {
     /// `slice.status`'s capabilities. Throws when the status cannot be read.
     func capabilities() throws -> [String]
+    /// Whether listening is offered, and if not whether a licence or an
+    /// update is what is missing. Throws when the status cannot be read.
+    func availability() throws -> ListenAvailability
     func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus
     func send(_ op: ListenTransportOp, sessionID: String, queueToken: String) throws -> ListenStatus
     func seek(toSeconds seconds: Double, sessionID: String, queueToken: String) throws -> ListenStatus
@@ -151,11 +197,19 @@ struct ListenWireClient: ListenEngine {
     }
 
     func capabilities() throws -> [String] {
+        try statusBody()["capabilities"] as? [String] ?? []
+    }
+
+    func availability() throws -> ListenAvailability {
+        ListenAvailability.from(status: try statusBody())
+    }
+
+    private func statusBody() throws -> [String: Any] {
         let reply = try exchange(["op": "slice.status"])
         guard let status = reply["status"] as? [String: Any] else {
             throw ListenWireError.malformed("\(companionName)'s status reply has no status.")
         }
-        return status["capabilities"] as? [String] ?? []
+        return status
     }
 
     func start(ids: [String], startIndex: Int, sessionID: String, queueToken: String) throws -> ListenStatus {

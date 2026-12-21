@@ -98,6 +98,41 @@ final class ListenSessionTests: XCTestCase {
         XCTAssertFalse(liar.world.musicTUIPlaying, "MusicTUI stays paused (D-B4)")
     }
 
+    /// Without `output.listen_mac`, the licence says which is missing: a
+    /// licence (Companion's own sentence, or the plain one) or an update.
+    func testAMissingCapabilitySaysLicenceOrUpdateFromTheLicence() {
+        func refusal(_ licence: String?) -> String? {
+            let rig = ListenRig()
+            rig.companion.capabilities = ["slice.status"]
+            rig.companion.licenceJSON = licence
+            do { try rig.controller().start(ids: ["1"], title: "T"); return nil } catch let e as ActionError {
+                XCTAssertEqual(rig.world.events, [], "nothing paused")
+                XCTAssertNil(rig.record)
+                return e.message
+            } catch { return "\(error)" }
+        }
+        // Not serving, with Companion's sentence: that sentence.
+        XCTAssertEqual(refusal(#"{"serving":false,"state":"trial_expired","text":"Your trial has ended."}"#),
+                       "Your trial has ended.")
+        // Not serving, no sentence: the plain one.
+        XCTAssertEqual(refusal(#"{"serving":false,"state":"none","text":""}"#), listenNeedsCompanionLicence)
+        XCTAssertEqual(listenNeedsCompanionLicence,
+                       "Listening on this Mac without adding needs a MusicTUI Companion licence.")
+        // Serving on a state that does not admit listening (a trial): the plain one.
+        XCTAssertEqual(refusal(#"{"serving":true,"state":"trial","text":"Trial: 3 days left"}"#),
+                       listenNeedsCompanionLicence)
+        // A licence object it cannot read fails closed: not serving.
+        XCTAssertEqual(refusal(#"{"serving":1}"#), listenNeedsCompanionLicence)
+        // Licensed, or no licence reported (unknown): an older Companion.
+        XCTAssertEqual(refusal(#"{"serving":true,"state":"licensed","text":""}"#), updateCompanionToListenOnMac)
+        XCTAssertEqual(refusal(#"{"serving":true,"state":"licensed_offline","text":""}"#), updateCompanionToListenOnMac)
+        XCTAssertEqual(refusal(nil), updateCompanionToListenOnMac)
+        XCTAssertEqual(refusal("null"), updateCompanionToListenOnMac)
+        // With the capability, the licence is not asked about.
+        XCTAssertEqual(ListenAvailability.from(status: ["capabilities": [listenMacCapability],
+                                                        "licence": ["serving": false, "state": "none"]]), .offered)
+    }
+
     func testAnUnlicensedCompanionSaysItsSentenceAndNothingHolds() {
         let rig = ListenRig()
         rig.companion.licensed = false

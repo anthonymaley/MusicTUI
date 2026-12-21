@@ -660,6 +660,12 @@ extension AddConsentPromptTests {
         without.center.paint().handle(.enter)
         XCTAssertTrue(without.center.isShowing, "Enter answers nothing when it is not offered")
 
+        // Not offered because the licence does not admit it: hidden too.
+        let (unlicensed, _, _) = try listenRig(offered: false)
+        unlicensed.mac.extraCapabilities = []
+        playAlbum(unlicensed)
+        XCTAssertFalse(unlicensed.center.lines?.joined().contains("[Enter]") ?? true)
+
         let (with, _, _) = try listenRig(offered: true)
         playAlbum(with)
         XCTAssertEqual(with.center.lines, [

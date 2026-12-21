@@ -25,6 +25,9 @@ final class FakeListenCompanion {
     private(set) var instanceID = "inst-1"
     private var instances = 1
     var capabilities: [String] = [listenMacCapability, "slice.status"]
+    /// The status's `licence` object as raw JSON; nil leaves it out (an older
+    /// Companion).
+    var licenceJSON: String?
     /// `false`: every listen op answers `unknown_op` (an older Companion).
     var servesListen = true
     var licensed = true
@@ -93,7 +96,8 @@ final class FakeListenCompanion {
         }
         if op == "slice.status" {
             let caps = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
-            return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","capabilities":[\#(caps)]}}"#
+            let licence = licenceJSON.map { #","licence":\#($0)"# } ?? ""
+            return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","capabilities":[\#(caps)]\#(licence)}}"#
         }
         guard op.hasPrefix("listen."), servesListen else {
             return Self.error(op, "unknown_op", "unknown op \(op)")
