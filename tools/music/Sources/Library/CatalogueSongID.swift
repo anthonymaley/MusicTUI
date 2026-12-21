@@ -42,3 +42,15 @@ enum CatalogueSongIDError: Error, LocalizedError, Equatable {
         }
     }
 }
+
+/// The web API write boundary's check (review round 3, B2): every id must be
+/// a well-formed catalogue song id BEFORE the consent is spent or a query or
+/// body is built. A comma inside one "id" ("123,456") would otherwise become
+/// two songs in `ids[songs]=…` while the consent counted one, getting past
+/// `maxAddCount`. Throws `.malformed` naming the first bad id; nothing is
+/// spent and nothing is sent.
+func requireCatalogueSongIDs(_ ids: [String]) throws {
+    if let bad = ids.first(where: { !isCatalogueSongID($0) }) {
+        throw CatalogueSongIDError.malformed(bad)
+    }
+}

@@ -365,6 +365,36 @@ final class LibraryAddConsentTests: XCTestCase {
         XCTAssertEqual(calls, [], "a refused write reached the network")
     }
 
+    /// Review round 3, B2: a consent minted FOR a malformed id ("123,456")
+    /// matches the write it was minted for, so the consent check alone would
+    /// pass and `ids[songs]=123,456` would add two songs under a one-song
+    /// consent. The write boundary refuses the id first: zero requests, and
+    /// the consent is left unspent.
+    func testRESTWritesRefuseAMalformedIDBeforeSpendingOrSending() throws {
+        let api = api()
+        let bad = ["123,456", "", "12a", "١٢٣", String(repeating: "9", count: catalogueSongIDMaxDigits + 1)]
+        let (_, calls) = try withTripwire { () -> Void in
+            for id in bad {
+                let add = LibraryAddConsent.explicitCommand(.add, for: .addSongs([id], storefront: "us"))
+                XCTAssertThrowsError(try syncRun { try await api.addToLibrary(songIDs: [id], consent: add) }) {
+                    XCTAssertEqual($0 as? CatalogueSongIDError, .malformed(id), "\($0)")
+                }
+                XCTAssertFalse(add.isSpent, "the consent was spent on a malformed id \(id)")
+
+                let create = LibraryAddConsent.explicitCommand(.mix, for: .createPlaylist("Mix", ids: ["1", id]))
+                XCTAssertThrowsError(try syncRun { _ = try await api.createPlaylist(name: "Mix", songIDs: ["1", id], consent: create) })
+                XCTAssertFalse(create.isSpent)
+
+                let to = LibraryAddConsent.explicitCommand(.playlistAdd, for: .addCatalogSongsToPlaylist("A", ids: [id]))
+                XCTAssertThrowsError(try syncRun {
+                    try await api.addTracksToPlaylist(playlistID: "p.1", playlistName: "A", songIDs: [id], consent: to)
+                })
+                XCTAssertFalse(to.isSpent)
+            }
+        }
+        XCTAssertEqual(calls, [], "a malformed id reached the network")
+    }
+
     func testRESTWritesWithTheMatchingConsentReachTheRequest() throws {
         let api = api()
         let (_, calls) = try withTripwire { () -> Void in

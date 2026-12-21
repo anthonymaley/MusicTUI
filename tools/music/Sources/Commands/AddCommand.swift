@@ -127,6 +127,11 @@ struct Add: ParsableCommand {
         var trackArtist: String?
 
         if let catalogID = id {
+            // A malformed --id ("123,456") is refused before any consent is
+            // minted or request built (review round 3, B2).
+            guard isCatalogueSongID(catalogID) else {
+                throw ActionError(message: "'\(terminalSafeLine(catalogID))' isn't an Apple Music song id (digits only), so nothing was added.")
+            }
             // `music add --id X`: the command IS the consent, for this one add.
             let consent = LibraryAddConsent.explicitCommand(.add, for: .addSongs([catalogID], storefront: api.storefront))
             try syncRun { try await api.addToLibrary(songIDs: [catalogID], consent: consent) }

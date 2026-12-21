@@ -109,6 +109,7 @@ struct RESTAPIBackend {
     /// exactly this add (R1); it is checked and spent before anything is sent.
     func addToLibrary(songIDs: [String], consent: LibraryAddConsent) async throws {
         guard userToken != nil else { throw AuthError.userTokenRequired }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
         try consent.consume(for: .addSongs(songIDs, storefront: storefront))
         let ids = songIDs.joined(separator: ",")
         let path = "/v1/me/library?ids%5Bsongs%5D=\(ids)"
@@ -164,6 +165,7 @@ struct RESTAPIBackend {
                              consent: LibraryAddConsent) async throws {
         guard userToken != nil else { throw AuthError.userTokenRequired }
         guard !songIDs.isEmpty else { return }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
         try consent.consume(for: .addCatalogSongsToPlaylist(playlistName, ids: songIDs, storefront: storefront))
         let body = try JSONSerialization.data(withJSONObject: playlistTracksRequestBody(songIDs: songIDs))
         let (_, status) = try await post("/v1/me/library/playlists/\(playlistID)/tracks", body: body)
@@ -178,6 +180,7 @@ struct RESTAPIBackend {
     /// `consent` must be for exactly this playlist and these songs.
     func createPlaylist(name: String, songIDs: [String] = [], consent: LibraryAddConsent) async throws -> String {
         guard userToken != nil else { throw AuthError.userTokenRequired }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
         try consent.consume(for: .createPlaylist(name, ids: songIDs, storefront: storefront))
         let body = try JSONSerialization.data(withJSONObject: playlistCreationRequestBody(name: name, songIDs: songIDs))
         let (data, status) = try await post("/v1/me/library/playlists", body: body)

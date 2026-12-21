@@ -69,12 +69,12 @@ final class AddCommandBoundaryTests: XCTestCase {
     /// The shipped catalogue path, unchanged: one cache read (it used to be
     /// two), then tokens, then exactly one POST for the row that read returned.
     func testCatalogueRowReadsOnceAndPostsThatRowsId() throws {
-        try h.cache.writeSongs([.row(1, .catalog, catalogId: "cat111"), .row(2, .catalog, catalogId: "cat222")])
+        try h.cache.writeSongs([.row(1, .catalog, catalogId: "cat111"), .row(2, .catalog, catalogId: "222")])
         h.tokens = ("dev", "user")
         let r = try run(["2"])
         XCTAssertEqual(h.songReads, 1)
         XCTAssertEqual(h.authReads, 1)
-        XCTAssertEqual(r.calls, [.http(method: "POST", path: "/v1/me/library?ids%5Bsongs%5D=cat222")])
+        XCTAssertEqual(r.calls, [.http(method: "POST", path: "/v1/me/library?ids%5Bsongs%5D=222")])
         XCTAssertTrue(r.error is ExternalCallBlocked, "\(String(describing: r.error))")
         XCTAssertEqual(r.output, "Found: T2 — A2 [AL2]\n")
     }
