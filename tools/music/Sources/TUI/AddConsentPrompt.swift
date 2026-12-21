@@ -1,6 +1,6 @@
 // tools/music/Sources/TUI/AddConsentPrompt.swift
 //
-// The consent prompt (Option B plan §1.1, Phase 1: [A] and [Esc] only), and
+// The consent prompt (Option B plan §1.1, with Phase 2's [Enter], §2.3), and
 // the partial-arrival choice that follows an add (D-B1).
 //
 // When a Discover or search play on a MusicTUI output (AirPlay, this Mac, or
@@ -8,9 +8,14 @@
 // added until the person says so here:
 //
 //   'Kid A' isn't in your library.
-//     [A]   Add 12 songs (they stay) and play lossless on SSL 2+   · 3 already yours
-//     [Esc] Cancel
+//     [Enter] Listen on this Mac without adding   · AAC · pauses AirPlay / DAC rate-switch
+//     [A]     Add 12 songs (they stay) and play lossless on SSL 2+   · 3 already yours
+//     [Esc]   Cancel
 //
+// [Enter] shows only when MusicTUI Companion on this Mac advertises
+// `output.listen_mac` (which it does only while its licence is serving);
+// otherwise the dialog is Phase 1's, unchanged. The catalogue DJ never asks
+// here (D-B3).
 // The counts are `LibraryMembership`'s, never a title or artist match: only
 // songs confirmed absent count toward "Add N"; owned-but-unresolved, ambiguous
 // and unreadable songs show as "N can't be checked" and are never added. When
@@ -56,6 +61,8 @@ struct AddConsentPrompt: Equatable {
     /// The Mac DAC route: the Output tab already says "lossless to your DAC"
     /// for it. AirPlay and this Mac's own output say only "play on".
     let lossless: Bool
+    /// Phase 2's [Enter]: Companion advertised `output.listen_mac`.
+    var listenOnMac: Bool = false
 
     /// Nothing is provably absent: only [Esc], and a hint naming `music add`.
     var canAdd: Bool { request.addCount > 0 }
@@ -63,6 +70,9 @@ struct AddConsentPrompt: Equatable {
 
 /// The hint when nothing can be checked.
 let addItYourselfHint = "To add songs yourself: music search, then music add N."
+
+/// [Enter]'s words (§2.3): what it does, then what it costs.
+let listenOnMacPromptChoice = "Listen on this Mac without adding   \u{00B7} AAC \u{00B7} pauses AirPlay / DAC rate-switch"
 
 /// Text from outside MusicTUI (a title, a speaker name) made safe to print:
 /// escape sequences and control characters removed, line breaks and tabs as
@@ -83,16 +93,29 @@ func addConsentPromptLines(_ prompt: AddConsentPrompt) -> [String] {
     if r.alreadyOwned > 0 { extras.append("\(r.alreadyOwned) already yours") }
     if r.cantCheck > 0 { extras.append("\(r.cantCheck) can't be checked") }
     let tail = extras.isEmpty ? "" : "   \u{00B7} " + extras.joined(separator: " \u{00B7} ")
+    let listen = "  [Enter] " + listenOnMacPromptChoice
     guard prompt.canAdd else {
+        guard prompt.listenOnMac else {
+            return ["MusicTUI can't check whether '\(title)' is in your library." + tail,
+                    "  [Esc] Cancel",
+                    addItYourselfHint]
+        }
         return ["MusicTUI can't check whether '\(title)' is in your library." + tail,
-                "  [Esc] Cancel",
+                listen,
+                "  [Esc]   Cancel",
                 addItYourselfHint]
     }
     let songs = r.addCount == 1 ? "Add 1 song (it stays)" : "Add \(r.addCount) songs (they stay)"
     let play = prompt.lossless ? "play lossless on \(output)" : "play on \(output)"
+    guard prompt.listenOnMac else {
+        return ["'\(title)' isn't in your library.",
+                "  [A]   \(songs) and \(play)" + tail,
+                "  [Esc] Cancel"]
+    }
     return ["'\(title)' isn't in your library.",
-            "  [A]   \(songs) and \(play)" + tail,
-            "  [Esc] Cancel"]
+            listen,
+            "  [A]     \(songs) and \(play)" + tail,
+            "  [Esc]   Cancel"]
 }
 
 /// The partial-arrival choice (D-B1): some songs are in the library, the rest
@@ -114,6 +137,9 @@ func arrivalPromptLines(_ prompt: ArrivalPrompt) -> [String] {
 enum AddConsentChoice: Equatable {
     /// [A]: the consent, minted here for exactly the request.
     case add(LibraryAddConsent)
+    /// [Enter]: listen on this Mac without adding. No consent: nothing is
+    /// added.
+    case listen
     case cancel
 }
 
@@ -279,6 +305,10 @@ final class AddConsentPromptCenter {
                 // routing fence as it stands now.
                 let consent = LibraryAddConsent.fromConsentPrompt(prompt.request, fence: fence())
                 answer = { handler(.add(consent)) }
+            case .enter:
+                // Only when offered, and never on a frame that cut its line.
+                guard prompt.listenOnMac, paintedChoiceWhole else { break }
+                answer = { handler(.listen) }
             case .escape:
                 answer = { handler(.cancel) }
             default:

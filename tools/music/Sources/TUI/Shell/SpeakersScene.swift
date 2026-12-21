@@ -690,6 +690,10 @@ final class SpeakersScene: Scene {
     private var lastMutation = Date.distantPast       // handle()/tick() thread only
     private var everLoaded = false
 
+    /// Listening on this Mac without adding (Option B §2.3): the active line
+    /// under "Playing through". Set by the shell; nil draws nothing new.
+    var listenSession: ListenSessionController?
+
     init(backend: AppleScriptBackend, status: StatusStore, actions: ActionRunner,
          routing: RoutingCoordinator,
          confirmMusicAppPaused: @escaping () throws -> Bool,
@@ -1739,6 +1743,12 @@ final class SpeakersScene: Scene {
                 line += "   \(color)\(truncText(problem, to: left))\(ANSICode.reset)"
             }
             out += ANSICode.moveTo(row: y, col: 3) + line
+            y += 2
+        }
+        // Listening on this Mac (Option B §2.3): what is playing instead, and
+        // the way back ([o]).
+        if let listenLine = listenSession?.activeLine(width: max(0, frame.width - 4)) {
+            out += ANSICode.moveTo(row: y, col: 3) + "\(ANSICode.amber)\(listenLine)\(ANSICode.reset)"
             y += 2
         }
 

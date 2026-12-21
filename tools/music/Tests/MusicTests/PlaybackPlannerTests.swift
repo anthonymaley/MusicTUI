@@ -82,9 +82,12 @@ final class PlaybackPlannerTests: XCTestCase {
             (.cliPlayIndex, .song, .unreadable, .companionDevice, .paid, false, .playCompanion),
             (.searchRow, .song, .allAbsent, .companionDevice, .absent, false, .unavailable(companionNotConnected)),
             (.searchRow, .song, .allAbsent, .companionDevice, .outdated, false, .unavailable(companionNeedsUpdate)),
-            // Mac listening without adding is Phase 2: unavailable now, owned or not.
-            (.cliPlayIndex, .song, .allAbsent, .musicAppPlain, .paid, true, .unavailable(macListenArrivesLater)),
-            (.discoverRail, .album, .allOwned, .macDACRoute, .trial, true, .unavailable(macListenArrivesLater)),
+            // Mac listening without adding (Phase 2): the paid Companion or its
+            // trial, owned or not; never the free one (D-B2).
+            (.cliPlayIndex, .song, .allAbsent, .musicAppPlain, .paid, true, .listenOnMac),
+            (.discoverRail, .album, .allOwned, .macDACRoute, .trial, true, .listenOnMac),
+            (.searchRow, .song, .allAbsent, .musicAppAirPlay, .free, true, .unavailable(listenNeedsPaidCompanion)),
+            (.discoverRail, .album, .allAbsent, .musicAppAirPlay, .outdated, true, .unavailable(updateCompanionToListenOnMac)),
             // Nothing to play.
             (.discoverRail, .album, .empty, .musicAppAirPlay, .paid, false, .unavailable("There's nothing to play.")),
         ]
@@ -149,11 +152,18 @@ final class PlaybackPlannerTests: XCTestCase {
         }
     }
 
-    func testMacListeningIsNeverOfferedInPhaseOne() {
+    /// Phase 2: listening on this Mac is planned only when asked for, only on
+    /// a MusicTUI output, only with the paid Companion or its trial, never
+    /// for the catalogue DJ (D-B3) or a station, and it never asks to add.
+    func testMacListeningIsPlannedOnlyWhenAskedAndPaid() {
         everyCombination { surface, kind, shape, output, companion, listen, result in
-            guard output.isMusicApp else { return }
-            XCTAssertNotEqual(result, .playCompanion, "\(surface) \(kind) \(shape) \(output) \(companion) \(listen)")
-            if listen { XCTAssertEqual(result, .unavailable(macListenArrivesLater)) }
+            let label = "\(surface) \(kind) \(shape) \(output) \(companion) \(listen)"
+            guard output.isMusicApp else { XCTAssertNotEqual(result, .listenOnMac, label); return }
+            XCTAssertNotEqual(result, .playCompanion, label)
+            guard listen else { XCTAssertNotEqual(result, .listenOnMac, label); return }
+            if case .requiresConsent = result { XCTFail("listening asked to add: \(label)") }
+            let paid = companion == .paid || companion == .trial
+            XCTAssertEqual(result == .listenOnMac, paid && surface != .djCatalogue && kind != .station, label)
         }
     }
 }

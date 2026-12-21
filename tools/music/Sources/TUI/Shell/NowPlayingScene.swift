@@ -304,6 +304,11 @@ final class NowPlayingScene: Scene {
     /// Blocks until queued cover extractions finish. Tests only.
     func waitForBridgeCover() { bridgeCoverQueue.sync {} }
 
+    /// Listening on this Mac without adding (Option B §2.2, §2.3): the active
+    /// line under the album, and seek redirected to Companion's engine. Set by
+    /// the shell; nil (every test that predates it) draws and does nothing new.
+    var listenSession: ListenSessionController?
+
     init(backend: AppleScriptBackend, appQueue: AppQueueStore, status: StatusStore, actions: ActionRunner,
          routing: RoutingCoordinator,
          restArtworkAPI: RESTAPIBackend? = nil, kittyEnabled: Bool = false,
@@ -1038,7 +1043,12 @@ final class NowPlayingScene: Scene {
         out += ANSICode.moveTo(row: my, col: leftX) + "\(ANSICode.dim)\(truncText(np.album, to: metaW))\(ANSICode.reset)"
         // Mac DAC route (P6): what is actually playing and why, in the blank row
         // under the album (nothing moves; off the route nothing is drawn).
-        if let evidence = appQueue.macRoute?.evidenceLine {
+        // Listening on this Mac (Option B §2.3): the active line takes the
+        // same row, fitted to it, and wins over the route's evidence.
+        if let line = listenSession?.activeLine(width: metaW) {
+            out += ANSICode.moveTo(row: my + 1, col: leftX)
+                + "\(ANSICode.amber)\(line)\(ANSICode.reset)"
+        } else if let evidence = appQueue.macRoute?.evidenceLine {
             out += ANSICode.moveTo(row: my + 1, col: leftX)
                 + "\(ANSICode.dim)\(truncText(evidence, to: metaW))\(ANSICode.reset)"
         }
@@ -1585,7 +1595,13 @@ final class NowPlayingScene: Scene {
     /// past the end, or when the track's length is unknown, with its own reason
     /// — the TUI shows that rather than a generic failure.
     private func seek(by offset: Double) {
-        actions.run("Seek") { [routing, backend] in
+        actions.run("Seek") { [routing, backend, listenSession] in
+            // Listening on this Mac: Companion's engine seeks (Option B §2.2).
+            if let listen = listenSession, case .held = listen.refresh() {
+                let from = listen.lastStatus?.position ?? 0
+                _ = try listen.transport(.status, seekSeconds: max(0, from + offset))
+                return
+            }
             try routing.perform(.seek,
                 musicApp: {
                     _ = try backend.runMusicBlocking("set player position to (player position \(offset < 0 ? "-" : "+") \(abs(offset)))")
@@ -1610,7 +1626,11 @@ final class NowPlayingScene: Scene {
         let clamped = max(0.0, targetSeconds)
         let targetInt = Int(clamped.rounded())
         let stamp = hit.stamp
-        actions.run("Seek") { [routing, backend] in
+        actions.run("Seek") { [routing, backend, listenSession] in
+            if let listen = listenSession, case .held = listen.refresh() {
+                _ = try listen.transport(.status, seekSeconds: clamped)
+                return
+            }
             try routing.perform(.seek, expecting: stamp,
                 musicApp: {
                     guard !snapshotIsBridge else { return }

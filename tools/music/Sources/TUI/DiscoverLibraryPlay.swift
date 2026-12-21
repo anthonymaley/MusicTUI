@@ -116,6 +116,10 @@ func decideDiscoverMusicAppPlay(title: String, ids: [String], statuses: [String:
         return .unavailable(why)
     case .playCompanion:
         return .unavailable(pickASpanDACOutput)
+    case .listenOnMac:
+        // Never asked here (this plan does not request listening): [Enter]
+        // in the prompt starts the session itself.
+        return .unavailable(pickASpanDACOutput)
     case .playExisting:
         return owned.isEmpty ? .unavailable("There's nothing to play.") : .playOwned(addPlan)
     case .requiresConsent:

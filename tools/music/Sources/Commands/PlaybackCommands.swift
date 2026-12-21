@@ -38,7 +38,7 @@ struct Play: ParsableCommand {
           help: "If the song isn't in your library, add it so it can play. Without this flag such a play is refused (exit code 7) and nothing is added.")
     var addToLibrary = false
     @Flag(name: .customLong("listen-on-mac"),
-          help: "Reserved: listen on this Mac without adding to your library. Arrives with Companion's next update.")
+          help: "Listen on this Mac without adding to your library (MusicTUI Companion, AAC; pauses MusicTUI). Takes a song link or a search result number. music output return goes back.")
     var listenOnMac = false
 
     func run() throws {
@@ -90,25 +90,29 @@ func runPlay(args: [String], playlist: String?, album: String?, song: String?, a
              policy: CLILibraryAddPolicy = .none) throws {
     try cliDispatch(playAction(args: args, playlist: playlist, album: album, song: song, artist: artist),
                     json: json, env: env,
+                    // --listen-on-mac starts (or replaces) a listening session
+                    // instead of any play: nothing routes to MusicTUI.
+                    listenFirst: policy.listenOnMac ? {
+                        try runPlayListenOnMac(args: args, playlist: playlist, album: album, song: song,
+                                               artist: artist, json: json, addToLibrary: policy.addToLibrary,
+                                               env: env)
+                        return true
+                    } : nil,
                     origin: {
-                        try refuseListenOnMac(policy)
-                        return try cliPlayOrigin(PlayForm(args: args, playlist: playlist, album: album, song: song,
+                        try cliPlayOrigin(PlayForm(args: args, playlist: playlist, album: album, song: song,
                                                    artist: artist), env: env)
                     },
                     musicApp: {
-                        try refuseListenOnMac(policy)
                         try playViaMusicApp(args: args, playlist: playlist, album: album, song: song,
                                             artist: artist, json: json, verbose: verbose, deps: musicAppDeps,
                                             policy: policy)
                     },
                     musicTUI: { path in
-                        try refuseListenOnMac(policy)
                         try musicTUIPlayCommand(path, args: args, playlist: playlist, album: album, song: song,
                                                 artist: artist, json: json, env: env, policy: policy)
                     },
                     bridge: {
-                        try refuseListenOnMac(policy)
-                        return try bridgePlayCommand($0, args: args, playlist: playlist, album: album, song: song,
+                        try bridgePlayCommand($0, args: args, playlist: playlist, album: album, song: song,
                                               artist: artist, json: json, env: env)
                     })
 }
@@ -1297,7 +1301,10 @@ struct Seek: ParsableCommand {
 /// (a `ValidationError`), the Bridge body in D5's failure form.
 func runSeek(position: String, json: Bool, env: CLIBridgeEnv,
              musicApp: (String, Bool) throws -> Void = seekViaMusicApp) throws {
-    try cliDispatch(.seek, json: json, env: env, musicApp: { try musicApp(position, json) },
+    try cliDispatch(.seek, json: json, env: env,
+                    // Listening on this Mac: the engine seeks (Option B §2.2).
+                    listenFirst: { try cliListenSeek(position: position, json: json, env: env) },
+                    musicApp: { try musicApp(position, json) },
                     bridge: { try bridgeSeekCommand($0, position: position, json: json, env: env) })
 }
 

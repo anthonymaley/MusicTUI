@@ -15,7 +15,8 @@
 //     adds a song whose membership it could not prove;
 //   - `--add-to-library` on a confirmed-absent song: mints the consent, bound
 //     to that one song, and runs today's add-then-play;
-//   - `--listen-on-mac`: accepted, refused until Phase 2.
+//   - `--listen-on-mac` (Phase 2) does not come here: `runPlayListenOnMac`
+//     starts a listening session instead (ListenCommands.swift).
 import ArgumentParser
 import Foundation
 
@@ -30,16 +31,6 @@ struct CLILibraryAddPolicy: Equatable {
     var addToLibrary = false
     var listenOnMac = false
     static let none = CLILibraryAddPolicy()
-}
-
-/// `--listen-on-mac` is reserved for Phase 2: refused, before anything is
-/// read or played, on every output.
-func refuseListenOnMac(_ policy: CLILibraryAddPolicy) throws {
-    guard policy.listenOnMac else { return }
-    // An ActionError, not print + ExitCode: thrown from inside `cliDispatch`
-    // an ExitCode was reported a second time as "(ArgumentParser.ExitCode
-    // error 1.)" (seen live 2026-12-20).
-    throw ActionError(message: macListenArrivesLater)
 }
 
 /// The title a song link carries before its name is known. Never quoted in
@@ -184,6 +175,10 @@ func cliCatalogPlayDecision(song: CatalogSong, surface: PlaybackSurface, members
         return .addThenPlay(.fromAddToLibraryFlag(request))
     case .playCompanion:
         return .refuse(pickASpanDACOutput)
+    case .listenOnMac:
+        // Never reached from `music play`: --listen-on-mac starts a session
+        // before any catalogue play (`runPlayListenOnMac`).
+        return .refuse(listenOnMacUsage)
     case .unavailable(let why):
         return .refuse(why)
     }

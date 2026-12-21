@@ -263,6 +263,13 @@ final class DiscoverScene: Scene {
     /// on. Nil: read live (`livePromptOutputName`).
     var promptOutputName: ((Bool) -> String)?
 
+    /// Listening on this Mac without adding (Option B §2.2, §2.3). Set by the
+    /// shell. When Companion advertises `output.listen_mac`, the prompt gains
+    /// [Enter]; while a session holds, a Discover play replaces what it plays
+    /// (it adds nothing) instead of reaching MusicTUI's paused player. Nil:
+    /// Phase 1's prompt, and no redirect.
+    var listenSession: ListenSessionController?
+
     /// Where a list of rows came from: the data epoch it was read under, and
     /// whether SpanDAC on this Mac served it.
     struct RowsRead: Equatable {
@@ -887,6 +894,12 @@ final class DiscoverScene: Scene {
                        consent given: LibraryAddConsent? = nil) throws {
         let routing = self.routing
         let status = self.status
+        // Listening on this Mac: a play goes to Companion's engine, adding
+        // nothing, and MusicTUI's paused player is never reached (§2.2).
+        if let listen = listenSession, case .held = listen.refresh() {
+            try startListening(listen, ids: catalogIDs, title: musicAppTitle)
+            return
+        }
         let player = self.cataloguePlayer
         let injectedOps = self.libraryOps
         let askConsent = self.libraryAddConsent
@@ -1013,14 +1026,19 @@ final class DiscoverScene: Scene {
         // to the serial now (F1's caveat for review I1): a play admitted
         // since makes the yes stale rather than current.
         let fence = LibraryAddFence.routingForReplay(routing, reservation: phaseA.reservation)
+        // Phase 2's [Enter]: from the capabilities the reads above already
+        // fetched (no second status read).
+        let listenOffered = listenSession != nil && (ops.advertisedCapabilities?.contains(listenMacCapability) ?? false)
         switch decision {
         case .unavailable(let why):
             throw ActionError(message: why)
         case .cantCheck(let request):
-            askForConsent(request, routeOn: phaseA.routeOn, fence: fence, replay: replay)
+            askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
+                          title: musicAppTitle, replay: replay)
         case .needsConsent(let plan, let request):
             guard let consent = given ?? askConsent?(request) else {
-                askForConsent(request, routeOn: phaseA.routeOn, fence: fence, replay: replay)
+                askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
+                          title: musicAppTitle, replay: replay)
                 return
             }
             // An older Companion is never sent a write from a play surface.
@@ -1047,6 +1065,7 @@ final class DiscoverScene: Scene {
     /// The consent prompt, on the shell. [A] re-runs the play with the
     /// consent the prompt minted; [Esc] adds nothing and plays nothing.
     private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence,
+                               listenOffered: Bool = false, title: String = "",
                                replay: @escaping (LibraryAddConsent) throws -> Void) {
         guard let center = promptCenter else {
             // No prompt to ask with (a test that set no seam): refuse, as
@@ -1057,16 +1076,35 @@ final class DiscoverScene: Scene {
         let name = promptOutputName?(routeOn) ?? livePromptOutputName(routeOn: routeOn)
         let status = self.status
         let actions = self.actions
-        center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn),
+        let listen = listenOffered ? listenSession : nil
+        let ids = request.ids
+        let label = title.isEmpty ? request.title : title
+        center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn,
+                                        listenOnMac: listen != nil),
                        fence: { fence },
-                       onChoice: { choice in
+                       onChoice: { [weak self] choice in
                            switch choice {
                            case .cancel:
                                status.post(addConsentCancelledLine)
                            case .add(let consent):
                                actions.run("Play") { try replay(consent) }
+                           case .listen:
+                               guard let listen else { return }
+                               actions.run("Listen on this Mac") {
+                                   try self?.startListening(listen, ids: ids, title: label)
+                               }
                            }
                        })
+    }
+
+    /// [Enter], or a play while a session holds: Companion's engine plays
+    /// `ids` on this Mac, adding nothing. The line is the active one.
+    private func startListening(_ listen: ListenSessionController, ids: [String], title: String) throws {
+        let outcome = try listen.start(ids: ids, startIndex: 0, title: title)
+        let record: ListenSessionRecord
+        switch outcome { case .started(let r, _), .replaced(let r, _): record = r }
+        status.post(listenActiveLine(savedName: record.savedRoute.displayName, phase: record.phase, width: 200),
+                    ttl: 6)
     }
 
     /// The output's name as the Output tab shows it: the DAC Companion

@@ -5,11 +5,13 @@
 // nothing and writes nothing: callers hand it a membership summary they read
 // with `LibraryMembership`, and act on the plan.
 //
-// Phase 1:
+// Phase 1 and 2:
 //   - `playExisting`: everything is in the library (or a station, or the
 //     Local Library / Multi-Genre DJ): play natively, no temporary playlist.
-//   - `playCompanion`: the selected output is Companion on iPhone/iPad. (Mac
-//     listening through Companion is Phase 2; in Phase 1 it is `unavailable`.)
+//   - `playCompanion`: the selected output is Companion on iPhone/iPad.
+//   - `listenOnMac` (Phase 2): the person asked to listen on this Mac without
+//     adding, and Companion's paid version or trial can: its MusicKit engine
+//     plays it, nothing is added (`ListenSessionController`).
 //   - `requiresConsent`: playing it on a Music.app output would add songs (or
 //     their membership cannot be proven): the TUI prompt or `--add-to-library`.
 //   - `unavailable(reason)`.
@@ -76,11 +78,17 @@ enum PlaybackPlan: Equatable {
     /// `alreadyOwned`; `cantCheck`: owned-unresolved, ambiguous or unreadable,
     /// never added.
     case requiresConsent(addCount: Int, alreadyOwned: Int, cantCheck: Int)
+    /// Phase 2: listen on this Mac without adding, through Companion.
+    case listenOnMac
     case unavailable(String)
 }
 
-/// Said for `--listen-on-mac`, and for Mac listening generally, in Phase 1.
-let macListenArrivesLater = "Listening on this Mac without adding arrives with \(companionShortName)'s next update."
+/// Listening on this Mac needs Companion on this Mac.
+let listenNeedsCompanion = "Listening on this Mac needs \(companionName) running on this Mac."
+/// D-B2: Mac listening is the paid Companion's (purchased or in trial).
+let listenNeedsPaidCompanion = "Listening on this Mac comes with \(companionName)'s paid version or its trial."
+/// Listening plays songs, albums and playlists; a station plays on MusicTUI.
+let listenOnMacPlaysSongs = "Listening on this Mac plays songs, albums and playlists; stations play on MusicTUI."
 /// D-B3: the catalogue DJ plays on iPhone/iPad until Mac listening is proven.
 let catalogueDJOnIPhoneIPadOnly = "The DJ's catalogue mixes play on \(companionShortName) on iPhone or iPad for now."
 let companionNotConnected = "\(companionShortName) isn't connected. Open it on your iPhone or iPad."
@@ -96,8 +104,19 @@ enum PlaybackPlanner {
             case .free, .trial, .paid: return .playCompanion
             }
         }
-        // Music.app outputs from here on.
-        if input.listenOnMacRequested { return .unavailable(macListenArrivesLater) }
+        // Music.app outputs from here on. Listening on this Mac adds nothing,
+        // so membership does not matter; the catalogue DJ stays on iPhone/iPad
+        // (D-B3) and the paid Companion is needed (D-B2).
+        if input.listenOnMacRequested {
+            if input.surface == .djCatalogue { return .unavailable(catalogueDJOnIPhoneIPadOnly) }
+            if input.kind == .station { return .unavailable(listenOnMacPlaysSongs) }
+            switch input.companion {
+            case .absent: return .unavailable(listenNeedsCompanion)
+            case .outdated: return .unavailable(updateCompanionToListenOnMac)
+            case .free: return .unavailable(listenNeedsPaidCompanion)
+            case .trial, .paid: return .listenOnMac
+            }
+        }
         if input.kind == .station { return .playExisting }
         switch input.surface {
         case .djLocalLibrary, .djMultiGenre:

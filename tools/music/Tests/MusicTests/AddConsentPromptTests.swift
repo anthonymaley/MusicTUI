@@ -635,6 +635,118 @@ final class AddConsentPromptTests: XCTestCase {
     }
 }
 
+// MARK: - Phase 2: [Enter], listen on this Mac without adding (§2.3)
+
+extension AddConsentPromptTests {
+    /// The rig, with Companion advertising `output.listen_mac` (or not) and a
+    /// listening session over a fake Companion engine.
+    private func listenRig(offered: Bool) throws -> (Rig, ListenRig, ListenSessionController) {
+        let r = try rig()
+        if offered { r.mac.extraCapabilities = [listenMacCapability] }
+        let listenRig = ListenRig()
+        let listen = listenRig.controller()
+        r.scene.listenSession = listen
+        return (r, listenRig, listen)
+    }
+
+    func testEnterIsOfferedOnlyWhenCompanionAdvertisesListeningOnThisMac() throws {
+        let (without, _, _) = try listenRig(offered: false)
+        playAlbum(without)
+        XCTAssertEqual(without.center.lines, [
+            "'Kid A' isn't in your library.",
+            "  [A]   Add 4 songs (they stay) and play on Kitchen + Office",
+            "  [Esc] Cancel",
+        ], "Phase 1's dialog, unchanged")
+        without.center.paint().handle(.enter)
+        XCTAssertTrue(without.center.isShowing, "Enter answers nothing when it is not offered")
+
+        let (with, _, _) = try listenRig(offered: true)
+        playAlbum(with)
+        XCTAssertEqual(with.center.lines, [
+            "'Kid A' isn't in your library.",
+            "  [Enter] Listen on this Mac without adding   \u{00B7} AAC \u{00B7} pauses AirPlay / DAC rate-switch",
+            "  [A]     Add 4 songs (they stay) and play on Kitchen + Office",
+            "  [Esc]   Cancel",
+        ])
+    }
+
+    func testEnterListensWithoutAddingAndPlaysNothingOnMusicTUI() throws {
+        let (r, l, listen) = try listenRig(offered: true)
+        let ownedBefore = r.lib.owned
+        playAlbum(r)
+        r.center.paint().handle(.enter)
+        drain(r.actions)
+
+        XCTAssertFalse(r.center.isShowing)
+        XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "nothing was added")
+        XCTAssertEqual(r.lib.owned, ownedBefore, "library unchanged")
+        XCTAssertEqual(r.queue.plays.count, 0, "MusicTUI played nothing")
+        XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], rows.map(\.id))
+        XCTAssertEqual(l.record?.phase, .active)
+        XCTAssertEqual(l.record?.title, "Kid A")
+        XCTAssertEqual(r.status.current()?.text,
+                       "Listening on this Mac without adding · AAC 44.1 observed · Library unchanged · [o] Back to Kitchen + Office")
+
+        // While it holds, a Discover play replaces what Companion plays: no
+        // prompt, no add, no MusicTUI play.
+        playAlbum(r, from: 2)
+        XCTAssertFalse(r.center.isShowing)
+        XCTAssertEqual(l.companion.requests.last?["ids"] as? [String], ["803", "804"])
+        XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(r.queue.plays.count, 0)
+        _ = listen
+    }
+
+    func testThePromptWithEnterRendersWholeAtNarrowAndWideWidths() {
+        let request = LibraryAddConsentRequest.addSongs(title: "Kid A", ids: ["1", "2", "3"], addCount: 2, alreadyOwned: 1)
+        for listen in [false, true] {
+            for width in [60, 80, 100, 160] {
+                let center = AddConsentPromptCenter()
+                center.present(AddConsentPrompt(request: request, outputName: "Kitchen + Office", lossless: false,
+                                                listenOnMac: listen), fence: { nil }, onChoice: { _ in })
+                let paint = center.render(frame: frame(width: width))
+                XCTAssertTrue(paint.choiceWhole, "listen=\(listen) width \(width)")
+                let text = paint.ansi.replacingOccurrences(of: "\u{1B}\\[[0-9;]*[A-Za-z]", with: "\n",
+                                                           options: .regularExpression)
+                XCTAssertEqual(text.contains("[Enter]"), listen, "width \(width)")
+                XCTAssertTrue(text.contains("[A]") && text.contains("[Esc]"), "width \(width)")
+                if listen {
+                    // The words that say what it costs are never cut away.
+                    XCTAssertTrue(text.contains("AirPlay") && text.contains("rate-switch"), "width \(width): \(text)")
+                }
+            }
+        }
+    }
+
+    func testEnterAnswersOnlyAPaintedWholeChoiceAndEscStillCancels() {
+        let request = LibraryAddConsentRequest.addSongs(title: "Kid A", ids: ["1"], addCount: 1)
+        var answers: [AddConsentChoice] = []
+        let center = AddConsentPromptCenter()
+        center.present(AddConsentPrompt(request: request, outputName: "Kitchen", lossless: false, listenOnMac: true),
+                       fence: { nil }, onChoice: { answers.append($0) })
+        center.handle(.enter)
+        XCTAssertEqual(answers, [], "unpainted: no answer")
+        let small = center.render(frame: shellLayout(width: 100, height: 7, cellW: 8, cellH: 16))
+        center.markPainted(small.generation!, choiceWhole: small.choiceWhole)
+        XCTAssertFalse(small.choiceWhole)
+        center.handle(.enter)
+        XCTAssertEqual(answers, [], "a cut choice: Enter does nothing")
+        center.paint()
+        center.handle(.enter)
+        XCTAssertEqual(answers, [.listen])
+
+        // With nothing provably absent, [Enter] is still offered (listening adds nothing).
+        let cantCheck = LibraryAddConsentRequest.addSongs(title: "X", ids: ["1"], addCount: 0, cantCheck: 1)
+        XCTAssertEqual(addConsentPromptLines(AddConsentPrompt(request: cantCheck, outputName: "K", lossless: false,
+                                                              listenOnMac: true)), [
+            "MusicTUI can't check whether 'X' is in your library.   \u{00B7} 1 can't be checked",
+            "  [Enter] Listen on this Mac without adding   \u{00B7} AAC \u{00B7} pauses AirPlay / DAC rate-switch",
+            "  [Esc]   Cancel",
+            addItYourselfHint,
+        ])
+    }
+}
+
 extension AddConsentPromptCenter {
     /// The shell's paint: render, then report the generation on screen, as
     /// the shell does after it flushes the frame. Tests answer a prompt only

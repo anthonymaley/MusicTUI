@@ -21,6 +21,7 @@ struct Music: ParsableCommand {
             Unlove.self,
             SyncPlays.self,
             // Speakers & Volume
+            OutputCommand.self,
             Speaker.self,
             Vol.self,
             EQ.self,

@@ -287,6 +287,18 @@ func runShell(noMouse: Bool = false) {
 
     let poller = PlaybackPoller(store: store, backend: backend, appQueue: appQueue, queueStore: queueStore,
                                 routing: routing)
+    // Listening on this Mac without adding (Option B §2.2): one controller for
+    // this process. While its record holds, Now reads Companion's engine, the
+    // transport keys go to it, and `o` on Now and Output goes back. Quitting
+    // the TUI stops nothing: the next TUI and the CLI attach to the record.
+    let listen = ListenSessionController.live(routing: routing, surface: .tui, backend: backend)
+    let listenRecovery = ListenRecoveryScheduler()
+    poller.listen = listen
+    poller.onListenNeedsRecovery = {
+        listenRecovery.schedule(enqueue: { actions.enqueueQuiet($0) }, recover: {
+            if let line = listenRecoveryLine(try? listen.recover()) { status.post(line, untilStateChange: true) }
+        })
+    }
     // One owner for Discover containers: admission after the launch sweep,
     // protection at exit, confirmation of ownership in between
     // (docs/plans/2026-09-03-discover-lifecycle-design.md).
@@ -355,6 +367,7 @@ func runShell(noMouse: Bool = false) {
     // action queue (the DJ's play) must not start in the gap on another tab.
     // A refused switch never reaches the router, and landing on the scene already
     // active is not a departure.
+    (scenes[.nowPlaying] as? NowPlayingScene)?.listenSession = listen
     connectDepartures(of: router) { scenes[$0] }
     // Declaration order IS the tab strip order and the 1-6 digit shortcuts.
     // Ordered by how often the user reaches for them: Now, then the browse
@@ -413,6 +426,7 @@ func runShell(noMouse: Bool = false) {
                                       confirmMusicAppPaused: liveMusicAppPauseConfirmation,
                                       makeNetworkClient: { routing.client(for: .networkSource($0)) },
                                       spandac: spandac)
+            scene.listenSession = listen
             scene.onMacRateFollowWanted = {
                 macRouteState.set(true)
                 macRoute.routeChanged(on: true)
@@ -481,6 +495,7 @@ func runShell(noMouse: Bool = false) {
             // no temporary playlist, so Up Next jumps work at once.
             scene.queuePlayer = liveDiscoverQueuePlayer(backend: backend, appQueue: appQueue)
             scene.promptCenter = addConsentPrompt
+            scene.listenSession = listen
             scenes[id] = scene
             return scene
         case .radio:
@@ -536,7 +551,14 @@ func runShell(noMouse: Bool = false) {
     // A route restored from the last session is on at SpanDAC before the first
     // play too (S11), off the launch path: a SpanDAC that is not running yet is
     // asked again by the first play's own transition.
-    if macRouteState.chosen { macRoute.routeChanged(on: true) }
+    if macRouteState.chosen, !listen.current.holds { macRoute.routeChanged(on: true) }
+    // Attach to a listening record another process left (the CLI, or the TUI
+    // before this one): resumed, ended with a line, or kept as unreachable.
+    if listen.current.holds {
+        actions.enqueueQuiet {
+            if let line = listenRecoveryLine(try? listen.recover()) { status.post(line, untilStateChange: true) }
+        }
+    }
     // Queue resume: adopt the last session's app-owned queue if it still
     // matches what's actually playing.
     // Must run before poller.start() — after this line only the poller
@@ -930,6 +952,11 @@ func runShell(noMouse: Bool = false) {
         //    action queue so the input loop never blocks on osascript; failures
         //    surface as a footer toast instead of vanishing into `try?`.
         if let action = resolveGlobalKey(key) {
+            // Listening on this Mac: Space, < and > go to Companion's engine.
+            if let op = listenGlobalOp(action), listen.refresh().holds {
+                actions.run(listenGlobalLabel(op)) { try performListenGlobal(op, listen: listen) }
+                continue
+            }
             switch action {
             case .playPause:
                 actions.run("Play/pause") {
@@ -1003,6 +1030,19 @@ func runShell(noMouse: Bool = false) {
         if case .shiftTab = key {
             if let idx = tabs.firstIndex(where: { $0.id == router.active }) {
                 switchOrExplain(tabs[(idx + tabs.count - 1) % tabs.count].id)
+            }
+            continue
+        }
+
+        // The Return key (Option B §2.2): `o` on Now and Output goes back to
+        // the saved output; MusicTUI stays paused (D-B4).
+        if listenReturnKeyApplies(key, scene: router.active, capturing: scene.capturesAllInput) {
+            actions.run("Output") {
+                let outcome = try listen.returnToSavedOutput()
+                status.post(outcome.line, ttl: 6)
+                // Rate follow back on the Mac DAC route: Companion is told the
+                // route is on again (the choice itself was never changed).
+                if case .returned = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
             }
             continue
         }

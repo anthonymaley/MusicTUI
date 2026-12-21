@@ -3,7 +3,8 @@
 // R1 on the CLI (plan §1.2): `music play N` / a song link / the catalogue
 // fallback consult the planner. Owned: plays, no add. Not owned: exit 7 naming
 // --add-to-library, nothing added. --add-to-library: the add, under a consent
-// for exactly that song. --listen-on-mac: refused until Phase 2.
+// for exactly that song. --listen-on-mac (Phase 2) starts a listening session
+// instead (ListenIntegrationTests).
 import ArgumentParser
 import XCTest
 @testable import music
@@ -62,9 +63,11 @@ final class CLILibraryConsentTests: XCTestCase {
             }
         }
 
+        // The catalogue-play decision never listens: with no Companion state it
+        // is refused (`runPlayListenOnMac` starts a session before this).
         XCTAssertEqual(cliCatalogPlayDecision(song: song, surface: .cliPlayIndex, membership: summary(.absent),
                                               policy: CLILibraryAddPolicy(listenOnMac: true), storefront: nil),
-                       .refuse(macListenArrivesLater))
+                       .refuse(listenNeedsCompanion))
     }
 
     func testTheRefusalNamesTheFlagAndTheCounts() {
@@ -364,7 +367,10 @@ final class CLILibraryConsentTests: XCTestCase {
 
     // MARK: --listen-on-mac and the help
 
-    func testListenOnMacIsAcceptedButRefusedBeforeAnythingPlays() throws {
+    /// Phase 2: `--listen-on-mac` never reaches a MusicTUI play. With no
+    /// listening session composed (this env has none) it says Companion must
+    /// be updated, once, and plays nothing.
+    func testListenOnMacNeverPlaysOnMusicTUI() throws {
         _ = try Play.parse(["1", "--listen-on-mac"])
         _ = try Play.parse(["1", "--add-to-library"])
         let h = CLIDataRouteHarness(output: .musicApp, data: .accepted, recordSeams: false)
@@ -383,8 +389,7 @@ final class CLILibraryConsentTests: XCTestCase {
         // "(ArgumentParser.ExitCode error 1.)" line (seen live 2026-12-20).
         XCTAssertEqual(thrown as? ExitCode, .failure)
         XCTAssertFalse(captured.output.contains("ExitCode"), captured.output)
-        XCTAssertEqual(macListenArrivesLater,
-                       "Listening on this Mac without adding arrives with Companion's next update.")
+        XCTAssertEqual(h.io.out.filter { $0 == updateCompanionToListenOnMac }.count, 1, "\(h.io.out)")
     }
 
     func testTheHelpNamesTheFlags() {
