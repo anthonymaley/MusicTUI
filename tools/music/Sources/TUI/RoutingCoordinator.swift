@@ -1157,6 +1157,32 @@ final class RoutingCoordinator {
         }
     }
 
+    /// C-B3 / G-I4: an off-route sound mutation (a play into MusicTUI's own
+    /// player, off the Mac DAC route) runs under the shared output lock with
+    /// the listening session checked fresh, so a CLI listen start that began
+    /// during a long verification read wins and nothing plays. Only the output
+    /// lock: the caller may already hold `order` (inside a branch), which keeps
+    /// the order-then-lock convention; nothing here takes `order`. A thread
+    /// that already holds the output lock (a CLI body) checks and runs in it.
+    func underOutputLockWithNoListenSession(timeout: TimeInterval = 5, _ body: () throws -> Void) throws {
+        guard let outputLock, listenStore != nil else {
+            if let why = listenRefusal() { throw ActionError(message: why) }
+            try body()
+            return
+        }
+        do {
+            try outputLock.withLock(timeout: timeout) {
+                if let why = listenRefusal() { throw ActionError(message: why) }
+                try body()
+            }
+        } catch let error as ActionError where error.message == OutputLock.reentryMessage {
+            if let why = listenRefusal() { throw ActionError(message: why) }
+            try body()
+        } catch let error as OutputLockError {
+            throw ActionError(message: error.message(for: surface))
+        }
+    }
+
     // MARK: - private
 
     /// The switch transaction itself (rule 4, ruling 12.3), for a caller that

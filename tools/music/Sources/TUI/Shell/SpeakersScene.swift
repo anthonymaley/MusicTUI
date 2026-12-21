@@ -1306,7 +1306,7 @@ final class SpeakersScene: Scene {
                 lastDACAbsentReported = nil
             }
         } catch {
-            status.post(listenOutputTabRefusal, error: true)
+            status.post((error as? ActionError)?.message ?? listenOutputTabRefusal, error: true)   // Gemini O1
             return
         }
         onMacDACAbsent?(false)
@@ -1339,7 +1339,7 @@ final class SpeakersScene: Scene {
                 lastDACAbsentReported = nil
             }
         } catch {
-            status.post(listenOutputTabRefusal, error: true)
+            status.post((error as? ActionError)?.message ?? listenOutputTabRefusal, error: true)   // Gemini O1
             return
         }
         onMacDACAbsent?(false)
@@ -2646,7 +2646,10 @@ final class SpeakersScene: Scene {
         else { eqState?.enabled = on }
         lastMutation = fetchNow()
         actions.run("EQ") {
-            try Self.eqStep("Couldn't turn EQ \(on ? "on" : "off").") { try eqSetEnabled(self.backend, on) }
+            // C-I3: the session checked where the EQ change applies.
+            try self.routing.whileNoListenSession {
+                try Self.eqStep("Couldn't turn EQ \(on ? "on" : "off").") { try eqSetEnabled(self.backend, on) }
+            }
         }
     }
 
@@ -2678,12 +2681,15 @@ final class SpeakersScene: Scene {
             let target = self.eqTarget; self.eqTarget = nil
             self.eqTargetLock.unlock()
             guard let target else { return }
-            if let venue = VenuePack.preset(named: target) {
-                try require((try? eqEnsurePreset(self.backend, preset: venue)) != nil,
-                            "Couldn't create preset '\(target)'.")
+            // C-I3: the session checked where the EQ change applies.
+            try self.routing.whileNoListenSession {
+                if let venue = VenuePack.preset(named: target) {
+                    try require((try? eqEnsurePreset(self.backend, preset: venue)) != nil,
+                                "Couldn't create preset '\(target)'.")
+                }
+                try Self.eqStep("Couldn't select preset '\(target)'.") { try eqSetCurrent(self.backend, name: target) }
+                try Self.eqStep("Couldn't enable EQ.") { try eqSetEnabled(self.backend, true) }
             }
-            try Self.eqStep("Couldn't select preset '\(target)'.") { try eqSetCurrent(self.backend, name: target) }
-            try Self.eqStep("Couldn't enable EQ.") { try eqSetEnabled(self.backend, true) }
         }
     }
 }

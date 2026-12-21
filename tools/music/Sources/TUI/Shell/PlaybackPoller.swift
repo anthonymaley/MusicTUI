@@ -962,7 +962,8 @@ final class PlaybackPoller {
                let cur = surrounding.firstIndex(where: { $0.isCurrent }),
                cur + 1 < surrounding.count {
                 let entry = surrounding[cur + 1]
-                playLibraryTrack(backend: backend, title: entry.name, artist: entry.artist)
+                // The off-route advance is a sound mutation too (G-I4).
+                _ = appQueue.offRoutePlay { playLibraryTrack(backend: backend, title: entry.name, artist: entry.artist) }
                 stoppedPolls = 0
                 return // next tick will observe the new track
             }

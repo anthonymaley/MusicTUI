@@ -573,6 +573,71 @@ final class ListenSimplifiedScoreTests: XCTestCase {
         }
     }
 
+    // MARK: - Last pass: C-B3 / G-I4, the final off-route play under the lock
+
+    private func gatedQueue(_ rig: ListenRig) -> AppQueueStore {
+        let routing = RoutingCoordinator(store: rig.modes, surface: .tui,
+                                         makeSource: { SourceAppClient(path: "/nonexistent/x.sock", transport: { _, _ in "" }) },
+                                         outputLock: rig.lock)
+        routing.listenStore = rig.store
+        let store = AppQueueStore()
+        store.offRouteSoundGate = { play in try routing.underOutputLockWithNoListenSession(play) }
+        return store
+    }
+
+    /// A hand-off whose verification read is still running when a CLI start
+    /// begins listening plays nothing.
+    func testAHandOffWhoseVerificationOutlivesAListenStartPlaysNothing() throws {
+        let rig = ListenRig()
+        let store = gatedQueue(rig)
+        final class StartsListeningWhileReading: PersistentIDTrackReading {
+            let during: () -> Void
+            init(_ during: @escaping () -> Void) { self.during = during }
+            func tracks(persistentIDs: [String]) throws -> [String: [HandoffTrackHit]] {
+                during()   // a CLI process starts listening while this read runs
+                return Dictionary(uniqueKeysWithValues: persistentIDs.map {
+                    ($0, [HandoffTrackHit(persistentID: $0, inLibrary: true, databaseID: "1", libraryIndex: 1, name: "Song")])
+                })
+            }
+        }
+        let cli = rig.controller("cli 9")
+        let library = StartsListeningWhileReading { _ = try? cli.start(ids: ["999"], title: "Elsewhere") }
+        let player = AppQueueHandoffPlayer(store: store,
+                                           playFirst: requestedHandoffPlayFirst(
+                                               backend: AppleScriptBackend(executable: "/usr/bin/false"), appQueue: store))
+        let handoff = PersistentIDHandoff(library: library, player: player, selfCheck: LibraryAliasSelfCheck(),
+                                          currentStamp: { MusicTUIHandoffStamp(epoch: 1, dataEpoch: 1) })
+        let rows = [MusicRow(id: "l.1", title: "Song", artist: "A", album: "B", kind: .song, alias: "178")]
+        var thrown: Error?
+        let calls = withTripwire { () -> Void in
+            do { _ = try handoff.playLibrary(rows: rows, startAt: 1, shuffle: false, title: "B") } catch { thrown = error }
+        }.calls
+        XCTAssertNotNil(thrown, "nothing played")
+        XCTAssertTrue(rig.store.read().holds, "the CLI is listening")
+        XCTAssertEqual(calls, [], "no play reached Music.app")
+    }
+
+    /// The poller's off-route auto-advance (and any AppQueue play) goes
+    /// through the same gate.
+    func testTheOffRouteAdvanceIsRefusedWhileListening() throws {
+        let rig = ListenRig()
+        let store = gatedQueue(rig)
+        var played = 0
+        XCTAssertEqual(store.offRoutePlay { played += 1; return true }, .played)
+        try rig.controller("cli 1").start(ids: ["1"], title: "T")
+        guard case .notStarted(let why) = store.offRoutePlay({ played += 1; return true }) else { return XCTFail() }
+        XCTAssertTrue(why.contains("Listening on this Mac"), why)
+        XCTAssertEqual(played, 1)
+        // playQueueEntry off the route uses it.
+        let calls = withTripwire {
+            guard case .notStarted = playQueueEntry(backend: AppleScriptBackend(executable: "/usr/bin/false"),
+                                                    appQueue: store, playlist: "P", position: 1) else {
+                return XCTFail("played")
+            }
+        }.calls
+        XCTAssertEqual(calls, [])
+    }
+
     // MARK: - Last pass: C-I4 / G-I3, the start's own timeout
 
     func testListenStartHasItsOwnLongerTimeout() throws {

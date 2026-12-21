@@ -58,11 +58,35 @@ final class AppQueueStore {
     private var queue: AppQueue?
     private var _confirmer: PlayConfirmer?
     private var _macRoute: MacRoutePlayer?
+    private var _offRouteSoundGate: ((() throws -> Void) throws -> Void)?
     private var _generation = 0
     /// Monotonic identity bumped ONLY when a queue is set or cleared (not on
     /// `step`/`jump`), so conditional jumps can distinguish the same queue from
     /// a newly replaced queue that happens to share track metadata.
     private var _queueID = 0
+
+    /// C-B3 / G-I4: the final off-route sound mutation (an AppQueue or
+    /// hand-off play, the poller's auto-advance) runs through this: under the
+    /// shared output lock with the listening session checked fresh
+    /// (`RoutingCoordinator.underOutputLockWithNoListenSession`). It throws
+    /// (and nothing plays) while a session holds. Nil (every test that
+    /// predates it) runs the play as before. The Mac DAC route never uses it:
+    /// its transition takes the lock itself and checks the record there.
+    var offRouteSoundGate: ((() throws -> Void) throws -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _offRouteSoundGate }
+        set { lock.lock(); _offRouteSoundGate = newValue; lock.unlock() }
+    }
+
+    /// Runs `play` through the gate (or straight, without one); a refusal is
+    /// `.notStarted` with its reason.
+    func offRoutePlay(_ play: () -> Bool) -> QueuePlayOutcome {
+        guard let gate = offRouteSoundGate else { return play() ? .played : .failed }
+        var played = false
+        do { try gate { played = play() } } catch {
+            return .notStarted((error as? ActionError)?.message ?? error.localizedDescription)
+        }
+        return played ? .played : .failed
+    }
 
     /// The Mac route's player (`MacRoutePlayer.swift`), when the shell composed
     /// one: queue-entry plays ask it whether they are on the Mac DAC route and,
@@ -222,7 +246,7 @@ func playQueueEntry(backend: AppleScriptBackend, appQueue: AppQueueStore, playli
                           subject: RouteSubject(current: appQueue.read()),
                           isCurrent: { appQueue.generation == generation })
     }
-    return playQueueTrack(backend: backend, playlist: playlist, position: position) ? .played : .failed
+    return appQueue.offRoutePlay { playQueueTrack(backend: backend, playlist: playlist, position: position) }
 }
 
 /// `playQueueTrack` for a play the PERSON started (honest "Playing",

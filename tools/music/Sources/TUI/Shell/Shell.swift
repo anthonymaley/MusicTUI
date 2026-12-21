@@ -293,6 +293,7 @@ func runShell(noMouse: Bool = false) {
     // the TUI stops nothing: the next TUI and the CLI attach to the record.
     let listen = ListenSessionController.live(routing: routing, surface: .tui, backend: backend)
     let listenRecovery = ListenRecoveryScheduler()
+    appQueue.offRouteSoundGate = { play in try routing.underOutputLockWithNoListenSession(play) }
     poller.listen = listen
     poller.onListenNeedsRecovery = {
         listenRecovery.schedule(enqueue: { actions.enqueueQuiet($0) }, recover: {
