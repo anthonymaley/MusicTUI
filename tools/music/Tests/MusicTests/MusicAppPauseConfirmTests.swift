@@ -21,6 +21,8 @@ final class MusicAppPauseConfirmTests: XCTestCase {
         var calls: [String] = []
         var pauseResult: Result<Void, Error> = .success(())
         var stateResult: Result<MusicAppPlayerState, Error> = .success(.paused)
+        /// States read before `stateResult`, in order (the fade after a pause).
+        var fading: [MusicAppPlayerState] = []
         /// Runs after `pause`, before the state read: a process that quits here.
         var afterPause: () -> Void = {}
 
@@ -32,6 +34,7 @@ final class MusicAppPauseConfirmTests: XCTestCase {
 
         func playerState() throws -> MusicAppPlayerState {
             calls.append("playerState")
+            if !fading.isEmpty { return fading.removeFirst() }
             return try stateResult.get()
         }
     }
@@ -47,12 +50,20 @@ final class MusicAppPauseConfirmTests: XCTestCase {
         }
     }
 
+    /// Virtual time: only `sleep` moves it, so no test waits.
+    private final class FakeClock {
+        private(set) var time: TimeInterval = 0
+        func now() -> TimeInterval { time }
+        func sleep(_ seconds: TimeInterval) { time += seconds }
+    }
+
     private func confirm(_ session: FakeSession?, _ probe: FakeProbe,
-                         opened: UnsafeMutablePointer<Int>? = nil) throws -> Bool {
+                         opened: UnsafeMutablePointer<Int>? = nil,
+                         clock: FakeClock = FakeClock()) throws -> Bool {
         try confirmMusicAppNotPlaying(session: {
             opened?.pointee += 1
             return session
-        }, isRunning: probe.isRunning)
+        }, isRunning: probe.isRunning, now: clock.now, sleep: clock.sleep)
     }
 
     // MARK: - The decision
@@ -93,6 +104,38 @@ final class MusicAppPauseConfirmTests: XCTestCase {
             let session = FakeSession()
             session.stateResult = .success(state)
             XCTAssertFalse(try confirm(session, FakeProbe([true])), "\(state)")
+        }
+    }
+
+    /// Live, 2026-12-22: Music.app obeyed the pause and still read `playing`
+    /// for up to 525 ms, so one immediate read refused a pause that worked.
+    func testAPauseThatFadesOutConfirmsOnceItReadsPaused() throws {
+        let session = FakeSession()
+        session.fading = Array(repeating: .playing, count: 11)
+        let clock = FakeClock()
+        XCTAssertTrue(try confirm(session, FakeProbe([true]), clock: clock))
+        XCTAssertEqual(session.calls.filter { $0 == "pause" }.count, 1, "paused once, then only read")
+        XCTAssertEqual(clock.time, 0.55, accuracy: 0.001)
+    }
+
+    func testAPauseThatNeverTakesIsRefusedWithinItsBound() throws {
+        let session = FakeSession()
+        session.stateResult = .success(.playing)
+        let clock = FakeClock()
+        XCTAssertFalse(try confirm(session, FakeProbe([true]), clock: clock))
+        XCTAssertGreaterThanOrEqual(clock.time, musicAppPauseSettleSeconds)
+        XCTAssertLessThanOrEqual(clock.time, musicAppPauseSettleSeconds + 2 * musicAppPausePollSeconds)
+    }
+
+    /// Music.app quits during the fade: the read fails and absence is proven.
+    func testAnExitDuringTheFadeConfirmsOnlyOnAbsence() throws {
+        for (stillThere, label) in [(false, "gone"), (true, "still there")] {
+            let session = FakeSession()
+            session.fading = [.playing, .playing]
+            session.stateResult = .failure(FakeFailure())
+            let probe = FakeProbe([true, stillThere])
+            if stillThere { XCTAssertThrowsError(try confirm(session, probe), label) }
+            else { XCTAssertTrue(try confirm(session, probe), label) }
         }
     }
 
