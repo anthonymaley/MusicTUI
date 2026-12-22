@@ -47,7 +47,8 @@ import Foundation
 /// The start refusals that carry Companion's `listen` (as built, private
 /// 251e146): null ids with "stopped" mean no session exists; anything else is
 /// the kept session, which needs a `listen.stop`.
-let listenStartRefusalKinds: Set<String> = ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout"]
+let listenStartRefusalKinds: Set<String> = ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout",
+                                            "start_busy"]
 
 /// How long a listen op may take to answer. A stop answers only after 1.0-5 s
 /// of the player's silence, so this must be at least 6 s (as built).

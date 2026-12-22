@@ -463,6 +463,8 @@ final class ListenSessionController {
                 // C-B2: explicitly before anything was touched (null ids,
                 // stopped): no session at Companion.
                 try abandonStart(record)
+                // `start_busy`: Companion's own sentence is the whole line.
+                if case .startRefused("start_busy", _, _) = error { throw ActionError(message: detail) }
                 throw ActionError(message: "Listening on this Mac didn't start: \(detail) MusicTUI is paused.")
             }
             // Something else is there (or starting): kept, settled by recovery.

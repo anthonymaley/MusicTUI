@@ -486,7 +486,7 @@ final class ListenSimplifiedScoreTests: XCTestCase {
             XCTAssertEqual(rig.record?.phase, .recovering)
         }
         XCTAssertEqual(listenStartRefusalKinds,
-                       ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout"])
+                       ["bad_request", "unavailable", "rate_busy", "terminating", "start_timeout", "start_busy"])
     }
 
     func testTheStopReplyTimeoutCoversCompanionsSilenceWait() {
@@ -651,5 +651,37 @@ final class ListenSimplifiedScoreTests: XCTestCase {
         _ = try client.send(.status, sessionID: "s", queueToken: "q")
         XCTAssertEqual(viaStart, 1)
         XCTAssertEqual(viaOther, 1)
+    }
+
+    // MARK: - start_busy (as built)
+
+    private static let startBusy = #"{"ok":false,"op":"listen.start","error":{"kind":"start_busy","detail":"MusicTUI Companion is still finishing the last start; try again in a moment."},"listen":{"instance_id":"inst-1","session_id":null,"queue_token":null,"state":"stopped","index":null,"position":0,"duration":null,"now":null,"format":null}}"#
+    private static let startBusyLine = "MusicTUI Companion is still finishing the last start; try again in a moment."
+
+    func testStartBusyReleasesTheRecordAndSaysCompanionsSentenceInTheTUI() throws {
+        let rig = ListenRig()
+        rig.companion.faults["listen.start"] = .raw(Self.startBusy)
+        do {
+            try rig.controller("tui 1").start(ids: ["1"], title: "T")
+            XCTFail("started")
+        } catch let error as ActionError {
+            XCTAssertEqual(error.message, Self.startBusyLine, "the whole line is Companion's sentence")
+        }
+        XCTAssertNil(rig.record, "null ids and stopped: nothing was touched")
+        XCTAssertEqual(listenStartRefusalKinds.contains("start_busy"), true)
+    }
+
+    func testStartBusyReleasesTheRecordAndSaysCompanionsSentenceOnTheCLI() throws {
+        let io = CLIBridgeTestIO()
+        var env = CLIBridgeEnv.test(mode: .musicApp, io: io)
+        let rig = ListenRig()
+        env.routing.listenStore = rig.store
+        env.listen = rig.controller("cli 1")
+        rig.companion.faults["listen.start"] = .raw(Self.startBusy)
+        XCTAssertThrowsError(try runPlayListenOnMac(args: ["https://music.apple.com/us/song/1823019438"], playlist: nil,
+                                                    album: nil, song: nil, artist: nil, json: false,
+                                                    addToLibrary: false, env: env))
+        XCTAssertEqual(io.out.last, Self.startBusyLine)
+        XCTAssertNil(rig.record)
     }
 }
