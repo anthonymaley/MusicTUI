@@ -262,7 +262,7 @@ Library search (`--library`) and local playlist operations work with zero auth. 
 | `music playlist share "Mix" --imessage "+1234567890"` / `--email "a@b.com"` | Share a playlist | Free / REST API |
 | `music playlist create-from "Song" "Artist" ... --name "Mix"` | Build a playlist from title/artist pairs | Free (library) / REST API (catalog) |
 | `music playlist temp "Song" "Artist" ...` | Temporary playlist (hidden from Playlists rail; AppleScript) | Free *(refused when Companion data is active)* |
-| `music playlist cleanup` | Deletes `__temp__` and `__album__ ` playlists by prefix without asking, even yours (space required after `__album__`). Spares playing or paused playlists. Command-line song and album plays also delete unused `__album__ ` ones. Lists eligible `__discover__ ` leftovers. Only an interactive terminal offers to delete them after confirmation. | Free (zero auth) |
+| `music playlist cleanup` | Deletes `__temp__` and `__album__ ` playlists by prefix without asking, even yours (space required after `__album__`). Spares playing or paused playlists. `music play` can also delete unused `__album__ ` ones without asking. Lists eligible `__discover__ ` leftovers. Only an interactive terminal offers to delete them after confirmation. | Free (zero auth) |
 | `music add [3] --to "House"` / `music remove ["House"\|all]` | Add/remove current track or search result #N | Free (library) / REST API (catalog) |
 | `music discover [--all]` | For You rails, Recently Played, Recently Added, Recent Stations, charts | Companion or REST API |
 | `music discover --recent` | Recently Played rail only | REST API *(refused on Companion CLI)* |

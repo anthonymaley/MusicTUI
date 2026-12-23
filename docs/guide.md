@@ -147,7 +147,7 @@ Creating or updating a playlist with catalog songs adds them to your library too
 
 Discover no longer makes temporary playlists. Album playback can still create an internal playlist of library tracks.
 
-**Warning:** `music playlist cleanup` deletes playlists whose names start with `__temp__` or `__album__ ` (including the trailing space) without asking, even ones you made. It protects playing or paused playlists. Playing a song or album from the command line also deletes unused `__album__ ` playlists, so don't use that prefix for your own.
+**Warning:** `music playlist cleanup` deletes playlists whose names start with `__temp__` or `__album__ ` (including the trailing space) without asking, even ones you made. It protects playing or paused playlists. `music play` can also delete unused `__album__ ` playlists without asking, even when it then fails to find the album. Don't use that prefix for your own.
 
 For old `__discover__ ` playlists (also with a trailing space), the name alone never triggers deletion. Cleanup skips open recovery records and lists eligible playlists with track counts. Only an interactive terminal offers to delete the listed group. Press Enter to keep them. On approval, cleanup checks each persistent ID and exact name again. Library songs remain. See [platform notes](platform-notes.md#discover-playback-and-your-library).
 
