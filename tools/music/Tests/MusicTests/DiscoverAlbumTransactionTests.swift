@@ -119,7 +119,6 @@ final class A2Fixture {
 
         let clock = self.clock
         var seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in },
             create: { _, _ in },
             readCount: { _ in 1 },
             play: { _ in },
@@ -217,7 +216,7 @@ final class A2Fixture {
               line: UInt = #line) -> DiscoverPlayRequestOutcome {
         let request = request ?? self.request()
         if player.ids.isEmpty { stagePlayer(for: request) }
-        coordinator.startLaunchSweep()
+        coordinator.startLaunchReplay()
         guard case .reserved(let reservation) = coordinator.reserveCopyPlay(request) else {
             XCTFail("not reserved", file: file, line: line)
             return .refused(.busy)

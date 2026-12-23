@@ -71,7 +71,6 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
 
     private func lifecycle(playsRecorded: @escaping ([String]) -> Void) -> DiscoverLifecycleCoordinator {
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in },
             create: { _, ids in playsRecorded(ids); throw StopAfterCreate.stop },
             readCount: { _ in 0 },
             play: { _ in },
@@ -84,7 +83,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         // `admit` waits for the launch sweep to FINISH before it will mint a
         // transaction, so a coordinator that never ran one blocks every play
         // (measured: the 600s hang above). Production runs it at startup.
-        c.completeLaunchSweep(.swept)
+        c.completeLaunchReplay()
         return c
     }
 

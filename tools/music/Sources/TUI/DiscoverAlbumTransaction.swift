@@ -165,8 +165,7 @@ func discoverAlbumPreflightRefusal(relations: SpanDACLibraryRelationsReading, re
 // MARK: - S1-S14
 
 /// Steps 4 to 10 of the album's phase B, for a transaction the coordinator has
-/// already preflighted, admitted, minted (`name`, protected in the table from
-/// both sweeps) and reconciled. `transition` records a state in the
+/// already preflighted, admitted, minted (`name`, held in the table) and reconciled. `transition` records a state in the
 /// coordinator's table under `name`; `post` is its toast seam; `awaitIdentity`
 /// is the coordinator's read-only wait for the container's persistent ID by
 /// its exact name (review B3: the ensure is never re-sent).

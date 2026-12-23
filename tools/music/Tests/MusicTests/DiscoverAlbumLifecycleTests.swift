@@ -16,7 +16,7 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
 
     func testAnAlbumIsBusyWhileACopyPlayHoldsTheSlot() {
         let f = F()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         guard case .reserved(let copy) = f.coordinator.reserveCopyPlay(copyRequest()) else {
             return XCTFail("copy not reserved")
         }
@@ -29,7 +29,7 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
 
     func testACopyPlayIsBusyWhileAnAlbumHoldsTheSlot() {
         let f = F()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         guard case .reserved = f.coordinator.reserveCopyPlay(f.request()) else {
             return XCTFail("album not reserved")
         }
@@ -63,7 +63,7 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
 
     func testAnAlbumIsNotWiredWithoutAlbumSeamsAndACopyStillIs() {
         let f = F(albumWired: false)
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.coordinator.reserveCopyPlay(f.request()), .notWired)
         guard case .reserved = f.coordinator.reserveCopyPlay(copyRequest()) else {
             return XCTFail("copy not reserved")
@@ -72,14 +72,14 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
 
     func testAnAlbumIsRefusedWhileExiting() {
         let f = F()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         f.coordinator.closeAdmission()
         XCTAssertEqual(f.coordinator.reserveCopyPlay(f.request()), .exiting)
     }
 
     func testACopyRequestStillTakesTheCopyPathWithAlbumsWired() {
         let f = F()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         guard case .reserved(let reservation) = f.coordinator.reserveCopyPlay(copyRequest()) else {
             return XCTFail("copy not reserved")
         }
@@ -106,7 +106,7 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
     func testReconcileLeavesAlbumEntriesAloneWithoutAlbumSeams() {
         let open = albumTestEntry(state: .intent, songState: .pending)
         let f = F(albumWired: false, entries: [open])
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.replayCalls.count, 0)
         XCTAssertEqual(f.ops.calls, [])
         XCTAssertEqual(f.stored(), [open])
@@ -181,7 +181,7 @@ final class DiscoverAlbumLifecycleTests: XCTestCase {
         // The launch sweep body ran (reconcile at launch) before the mint;
         // the preflight's capability read happens before admission.
         XCTAssertFalse(f.states.isEmpty)
-        XCTAssertEqual(f.coordinator.launchSweep, .finished(.swept))
+        XCTAssertEqual(f.coordinator.launchReplay, .finished)
     }
 
     // MARK: The production toast poster

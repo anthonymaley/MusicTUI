@@ -50,11 +50,6 @@ final class PlaylistCleanupScriptTests: XCTestCase {
         XCTAssertFalse(s.contains("song"), "cleanup must never name a song")
     }
 
-    /// The Discover sweep keeps its own, different rule.
-    func testDiscoverSweepIsUnchangedAndStillCollectsPaused() {
-        XCTAssertFalse(shouldSpareCurrentPlaylist(playerState: "paused"))
-    }
-
     /// If `player state` throws, the script defaults to `unreadablePlayerStateFallback`,
     /// which must be an in-use state so the container is spared when a read fails.
     func testUnreadablePlayerStateSpares() {

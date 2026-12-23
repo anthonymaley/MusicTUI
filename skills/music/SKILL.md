@@ -341,7 +341,7 @@ music play "Teardrop" "Massive Attack"       # same, title + artist
 
 music playlist temp "Song1" "Artist1" "Song2" "Artist2"   # temp playlist, play; hidden from the rail, cleanup is manual
 music playlist create-from "Song1" "Artist1" "Song2" "Artist2" --name "My Mix"  # create + populate
-music playlist cleanup                        # delete unused __temp__ and __album__ playlists; spares one in active playback
+music playlist cleanup                        # delete unused __temp__ and __album__ playlists; spares one in active playback. Lists old __discover__ ones; deletes those only when the user answers y in a terminal
 ```
 
 ## Discovery (requires user token)

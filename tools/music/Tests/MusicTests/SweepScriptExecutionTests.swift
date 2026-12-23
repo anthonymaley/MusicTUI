@@ -118,7 +118,7 @@ final class SweepScriptExecutionTests: XCTestCase {
             "eligibleNames", "error", "on",
             "else", "end", "false", "if", "in", "is", "keepName", "libNames",
             "my", "nm", "not", "of", "or", "playerStateText", "pp",
-            "protectedMatch", "protectedNames", "recognised", "removedCount", "repeat", "return",
+            "protectedMatch", "recognised", "removedCount", "repeat", "return",
             "set", "starts", "stateRead", "text", "then", "to", "true", "try", "with",
         ]
         // `"[^"]*"` pairs quotes POSITIONALLY, so a single escaped quote inside
@@ -493,88 +493,9 @@ final class SweepScriptExecutionTests: XCTestCase {
         XCTAssertTrue(r.surviving.contains(unrelated), "unrelated playlists are never touched")
     }
 
-    // MARK: - §20.11: the Discover sweep, the last carrier of the §20 defect
-
-    private var discover: String { discoverSweepScript() }
     /// The queue sweep's script is inline in `sweepQueuePlaylists`, so the
-    /// harness needs the same text. Pinned identical by a test below.
+    /// harness needs the same text.
     private var queueSweepScriptForTest: String { legacyQueueSweepScript() }
-    private var discoverA: String { "\(discoverPlaylistPrefix)ONE" }
-    private var discoverB: String { "\(discoverPlaylistPrefix)TWO" }
-
-    /// The defect this closes: `delete pp` while enumerating the collection it
-    /// mutated collected roughly HALF the matches per run (measured live:
-    /// four containers, one run, two removed). All four must go in ONE pass.
-    func testDiscoverSweepCollectsEveryMatchInOnePass() {
-        let four = (1...4).map { "\(discoverPlaylistPrefix)STALE-\($0)" }
-        guard let r = run(discover, library: four + [unrelated], context: nil,
-                          state: "stopped") else { return }
-        XCTAssertEqual(r.surviving, [unrelated],
-                       "one pass must collect all four, not roughly half")
-    }
-
-    /// The sparing rule is preserved: active playback keeps its container.
-    func testDiscoverSweepSparesTheActiveContainer() {
-        guard let r = run(discover, library: [discoverA, discoverB, unrelated],
-                          context: discoverA, state: "playing") else { return }
-        XCTAssertTrue(r.surviving.contains(discoverA), "the playing container is spared")
-        XCTAssertFalse(r.surviving.contains(discoverB), "the stale one is collected")
-        XCTAssertTrue(r.surviving.contains(unrelated))
-    }
-
-    /// The DELIBERATE difference from the album cleanup: a PAUSED Discover
-    /// container IS collected, because `current playlist` outlives a pause and
-    /// sparing on it leaked one row per paused play.
-    func testDiscoverSweepCollectsAPausedContainerUnlikeAlbumCleanup() {
-        guard let r = run(discover, library: [discoverA, unrelated],
-                          context: discoverA, state: "paused") else { return }
-        XCTAssertFalse(r.surviving.contains(discoverA),
-                       "paused releases the container in the Discover lifecycle")
-
-        // Same inputs through the album cleanup, which spares paused. The two
-        // rules are genuinely different and both are now executed.
-        guard let a = run(cleanup, library: [playing, unrelated],
-                          context: playing, state: "paused") else { return }
-        XCTAssertTrue(a.surviving.contains(playing),
-                      "the album cleanup spares a paused container")
-    }
-
-    /// It sweeps its own prefix only — never album containers, never user rows.
-    func testDiscoverSweepTouchesOnlyItsOwnPrefix() {
-        guard let r = run(discover, library: [discoverA, orphan, "__temp__X", unrelated],
-                          context: nil, state: "stopped") else { return }
-        XCTAssertFalse(r.surviving.contains(discoverA))
-        XCTAssertTrue(r.surviving.contains(orphan), "album containers are not its business")
-        XCTAssertTrue(r.surviving.contains("__temp__X"), "nor are manual temp containers")
-        XCTAssertTrue(r.surviving.contains(unrelated))
-    }
-
-    /// §20.12: an ACTIVE state whose context cannot be read must DELETE NOTHING.
-    ///
-    /// The reviewer supplied this case and it failed before the fix: state
-    /// `playing`, unreadable context, and BOTH Discover containers were
-    /// deleted — including the one being listened to. The state read falls back
-    /// to `playing` and so fails toward sparing, but the identity to spare WITH
-    /// was read in a bare `try`; when it threw, `keepName` stayed empty and
-    /// every container looked stale. §20.11's commit claimed the active
-    /// container invariant while the harness could demonstrate its negation.
-    func testDiscoverSweepDefersWhenActiveButContextUnreadable() {
-        guard let r = run(discover, library: [discoverA, discoverB, unrelated],
-                          context: nil, state: "playing") else { return }
-        XCTAssertTrue(r.surviving.contains(discoverA),
-                      "an unreadable context while active must spare, not sweep")
-        XCTAssertTrue(r.surviving.contains(discoverB))
-        XCTAssertEqual(r.surviving.count, 3, "nothing at all is deleted")
-    }
-
-    /// The deliberate paused rule is NOT affected by that deferral: paused is
-    /// sweepable, so it never needs a readable context and still collects.
-    func testDiscoverSweepStillCollectsWhenPausedWithUnreadableContext() {
-        guard let r = run(discover, library: [discoverA, unrelated],
-                          context: nil, state: "paused") else { return }
-        XCTAssertFalse(r.surviving.contains(discoverA),
-                       "paused releases the container regardless of context readability")
-    }
 
     /// §20.12: the legacy `__queue__` sweep was the OTHER surviving carrier of
     /// the §20 defect — §20.11 called Discover "the last carrier" and was wrong.
@@ -587,62 +508,99 @@ final class SweepScriptExecutionTests: XCTestCase {
         XCTAssertEqual(r.surviving, [unrelated],
                        "all four legacy orphans go in one pass, not roughly half")
     }
-    // MARK: - Protected names (Discover lifecycle design §6.3)
 
-    /// The exit sweep carries the names of this session's unconfirmed
-    /// transactions as protected. A protected name survives even in a state
-    /// that would otherwise release it, with no current playlist at all.
-    func testProtectedNameSurvivesWhenStoppedWithNoContext() {
-        guard let r = run(discoverSweepScript(protectedNames: [discoverA]),
-                          library: [discoverA, discoverB, unrelated],
-                          context: nil, state: "stopped") else { return }
-        XCTAssertTrue(r.surviving.contains(discoverA), "protected survives")
-        XCTAssertFalse(r.surviving.contains(discoverB), "an unprotected sibling is still collected")
-        XCTAssertTrue(r.surviving.contains(unrelated))
+    // MARK: - Old Discover playlists, deleted by identity on his yes
+
+    private var a: DiscoverLeftover {
+        DiscoverLeftover(persistentID: "00000000000000A1", songs: 12, isCurrent: false,
+                         name: "__discover__ 6F9619FF-8B86-D011-B42D-00C04FC964FF — Kid A")
+    }
+    private var b: DiscoverLeftover {
+        DiscoverLeftover(persistentID: "00000000000000B2", songs: 1, isCurrent: false, name: "__discover__ my \"own\" \\ list")
+    }
+    private var his: DiscoverLeftover {
+        DiscoverLeftover(persistentID: "00000000000000C3", songs: 5, isCurrent: false, name: "Road Trip")
     }
 
-    /// Paused releases the current playlist in this lifecycle (the deliberate
-    /// rule), but protection is orthogonal to that rule: a protected name
-    /// survives while its unprotected sibling with the same prefix goes, in
-    /// the same run.
-    func testProtectedNameSurvivesWhenPausedWhileSiblingIsCollected() {
-        guard let r = run(discoverSweepScript(protectedNames: [discoverA]),
-                          library: [discoverA, discoverB, unrelated],
-                          context: unrelated, state: "paused") else { return }
-        XCTAssertTrue(r.surviving.contains(discoverA))
-        XCTAssertFalse(r.surviving.contains(discoverB))
-        XCTAssertEqual(r.surviving.count, 2)
+    /// The delete script itself, run over a made-up library: only the
+    /// application terms are replaced.
+    func testTheDeleteScriptRunAgainstALibrary() throws {
+        let sameName = DiscoverLeftover(persistentID: "00000000000000D4", songs: 1, isCurrent: false, name: a.name)
+        let library = [a, b, his, sameName]
+        XCTAssertEqual(try runDelete([a, b], library: library, current: nil), "2:0##\(his.persistentID),\(sameName.persistentID),")
+        // It began playing after he was asked.
+        XCTAssertEqual(try runDelete([a, b], library: library, current: a.persistentID, state: "paused"),
+                       "1:1##\(a.persistentID),\(his.persistentID),\(sameName.persistentID),")
+        // Renamed since the list: not the playlist he said yes to.
+        let renamed = DiscoverLeftover(persistentID: a.persistentID, songs: 12, isCurrent: false, name: "Mine now")
+        XCTAssertEqual(try runDelete([a], library: [renamed], current: nil), "0:0##\(a.persistentID),")
+        // Playing, and what is playing cannot be read.
+        XCTAssertEqual(try runDelete([a], library: [a], current: nil, state: "playing"), "deferred##\(a.persistentID),")
+        XCTAssertEqual(try runDelete([a], library: [a], current: nil, state: "something new"), "deferred##\(a.persistentID),")
     }
 
-    /// Names carry user-controlled titles. A quote and a backslash must round
-    /// trip through the preamble literal and still match the library entry.
-    func testProtectedNameWithQuoteAndBackslashSurvives() {
-        let awkward = "\(discoverPlaylistPrefix)He said \"hi\" \\ twice"
-        guard let r = run(discoverSweepScript(protectedNames: [awkward]),
-                          library: [awkward, discoverB, unrelated],
-                          context: nil, state: "stopped") else { return }
-        XCTAssertTrue(r.surviving.contains(awkward), "escaped name must still match: \(r.surviving)")
-        XCTAssertFalse(r.surviving.contains(discoverB))
-    }
-
-    /// The clause is load-bearing: strip it from the emitted text and the
-    /// protected name is deleted. A pin that cannot fail proves nothing.
-    func testHarnessCatchesRemovalOfTheProtectedClause() {
-        guard let r = run(discoverSweepScript(protectedNames: [discoverA]),
-                          library: [discoverA, discoverB, unrelated],
-                          context: nil, state: "stopped",
-                          mutate: { $0.replacingOccurrences(of: " and (protectedNames does not contain nm)", with: "") })
-        else { return }
-        XCTAssertFalse(r.surviving.contains(discoverA),
-                       "with the clause removed the protected name must be deleted, or the clause was never what protected it")
-    }
-
-    /// The empty list is TODAY'S script through the harness: same outcome,
-    /// same survivors, for the case the existing tests already pin.
-    func testEmptyProtectedListBehavesExactlyAsBefore() {
-        guard let r = run(discoverSweepScript(protectedNames: []),
-                          library: [discoverA, discoverB, unrelated],
-                          context: discoverA, state: "playing") else { return }
-        XCTAssertEqual(Set(r.surviving), [discoverA, unrelated])
+    private func runDelete(_ items: [DiscoverLeftover], library: [DiscoverLeftover], current: String?,
+                           state: String = "stopped") throws -> String {
+        var script = discoverLeftoverDeleteScript(items)
+        let which = #"\(every user playlist whose persistent ID is ("[0-9A-F]{16}") and name is ("(?:\\.|[^"\\])*")\)"#
+        script = script.replacingOccurrences(of: "count of " + which, with: "my countOf($1, $2)", options: .regularExpression)
+        script = script.replacingOccurrences(of: "delete " + which, with: "my deleteIt($1, $2)", options: .regularExpression)
+        script = script.replacingOccurrences(of: "player state as text", with: "my stateRead()")
+        script = script.replacingOccurrences(of: "persistent ID of current playlist", with: "my currentRead()")
+        XCTAssertFalse(script.contains("user playlist") || script.contains("persistent ID"), "a Music term is left")
+        let rows = library.map { "{\"\($0.persistentID)\", \"\(escapeAppleScriptString($0.name))\"}" }.joined(separator: ", ")
+        let harness = """
+        global lib
+        on stateRead()
+            return "\(state)"
+        end stateRead
+        on currentRead()
+            \(current.map { "return \"\($0)\"" } ?? "error \"unreadable\" number -1728")
+        end currentRead
+        on countOf(i, n)
+            global lib
+            set c to 0
+            repeat with x in lib
+                if (item 1 of x) is i and (item 2 of x) is n then set c to c + 1
+            end repeat
+            return c
+        end countOf
+        on deleteIt(i, n)
+            global lib
+            set out to {}
+            repeat with x in lib
+                if not ((item 1 of x) is i and (item 2 of x) is n) then set end of out to (contents of x)
+            end repeat
+            set lib to out
+        end deleteIt
+        on runScript()
+        \(script)
+        end runScript
+        set lib to {\(rows)}
+        set answer to my runScript()
+        set ids to ""
+        repeat with x in lib
+            set ids to ids & (item 1 of x) & ","
+        end repeat
+        return answer & "##" & ids
+        """
+        // Nothing that could reach an application may be left outside a literal.
+        let bare = harness.replacingOccurrences(of: #""(\\.|[^"\\])*""#, with: " ", options: .regularExpression)
+        for word in ["\"", "tell", "application", "playlist", "shell", "«"] where bare.contains(word) {
+            XCTFail("`\(word)` reached the harness; not run")
+            return ""
+        }
+        let p = Process(), pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        p.arguments = ["-e", harness]
+        p.standardOutput = pipe; p.standardError = pipe
+        try p.run()
+        let watchdog = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 20, execute: watchdog)
+        let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        watchdog.cancel()
+        XCTAssertEqual(p.terminationStatus, 0, out)
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

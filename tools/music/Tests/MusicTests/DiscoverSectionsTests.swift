@@ -454,11 +454,11 @@ final class DiscoverSectionsTests: XCTestCase {
     private func lifecycle(_ created: Created) -> DiscoverLifecycleCoordinator {
         enum Stop: Error { case stop }
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in created.add(ids); throw Stop.stop }, readCount: { _ in 0 },
+            create: { _, ids in created.add(ids); throw Stop.stop }, readCount: { _ in 0 },
             play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
         let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
+        c.completeLaunchReplay()
         return c
     }
 

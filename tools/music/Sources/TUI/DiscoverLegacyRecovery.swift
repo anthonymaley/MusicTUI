@@ -48,7 +48,7 @@ struct DiscoverRecoverySeams {
 
 // MARK: - The replay
 
-/// Replays the journal: after the launch sweep (`atLaunch` true) and before
+/// Replays the journal: at launch (`atLaunch` true) and before
 /// every Discover play (false). It uses no gate: it deletes only what the
 /// deletion guard allows, and restores.
 ///
@@ -257,7 +257,7 @@ struct DiscoverLegacyRecovery {
     /// What the watcher's end runs, dispatched by entry kind.
     func handleEnd(_ txn: String) { core.router.handleEnd?(txn) }
 
-    /// Replays the journal. `atLaunch`: after the launch sweep.
+    /// Replays the journal.
     func run(atLaunch: Bool) {
         DiscoverCopyReconciler(copy: seams, post: post, albumReplay: replayAlbum).run(atLaunch: atLaunch)
     }

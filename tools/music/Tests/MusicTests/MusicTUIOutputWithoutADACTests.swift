@@ -41,7 +41,7 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         log.mac = mac
         enum Stop: Error { case stop }
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
+            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
             play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
             readCountByPersistentID: { _ in 100 },
@@ -52,7 +52,7 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
                 return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
             })
         let lifecycle = DiscoverLifecycleCoordinator(seams: seams)
-        lifecycle.completeLaunchSweep(.swept)
+        lifecycle.completeLaunchReplay()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle, routing: rig.coordinator(), opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA

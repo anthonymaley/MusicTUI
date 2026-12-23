@@ -62,9 +62,8 @@ let albumWatcherInlineIDLimit = 200
 
 /// Player states in which an album container is considered in use.
 ///
-/// NOT the same as `sweepablePlayerStates`, and deliberately so: an album
-/// container is resumable while paused, a Discover container is not. Do not
-/// merge these two sets. See the design doc section 6.
+/// Paused counts: an album container is resumable. See the design doc
+/// section 6.
 let albumInUsePlayerStates = ["playing", "paused", "fast forwarding", "rewinding"]
 
 // MARK: - Watcher decision

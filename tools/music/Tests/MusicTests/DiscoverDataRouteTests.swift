@@ -136,7 +136,7 @@ final class DiscoverDataRouteTests: XCTestCase {
     private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
         enum Stop: Error { case stop }
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
+            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
             play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
             // SpanDAC data: the container SpanDAC made is ready and confirmed.
@@ -148,7 +148,7 @@ final class DiscoverDataRouteTests: XCTestCase {
                 return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
             })
         let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
+        c.completeLaunchReplay()
         return c
     }
 

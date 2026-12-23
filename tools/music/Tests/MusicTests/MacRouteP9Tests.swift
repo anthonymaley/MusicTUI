@@ -50,11 +50,11 @@ final class MacRouteP9Tests: XCTestCase {
         for n in 1...3 { lib.catalogue["90\(n)"] = ("T\(n)", "A", "Boom Bap") }
         let mac = FakeSpanDACMac(library: lib)
         let seamsLifecycle = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
+            create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
             play: { _ in XCTFail("played") }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
         let lifecycle = DiscoverLifecycleCoordinator(seams: seamsLifecycle)
-        lifecycle.completeLaunchSweep(.swept)
+        lifecycle.completeLaunchReplay()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
                                   lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA

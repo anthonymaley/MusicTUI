@@ -83,7 +83,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
                                     status: StatusStore) -> DiscoverLifecycleCoordinator {
         enum Stop: Error { case stop }
         var seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
+            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
             play: { log.play($0) }, confirmRead: { _ in "" },
             post: { toast in
                 switch toast {
@@ -104,7 +104,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
             })
         seams.copy = world.runtime.seams
         let coordinator = DiscoverLifecycleCoordinator(seams: seams)
-        coordinator.completeLaunchSweep(.swept)
+        coordinator.completeLaunchReplay()
         return coordinator
     }
 
@@ -345,10 +345,10 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         let log = SceneLifecycleLog()
         enum Stop: Error { case stop }
         let unwired = DiscoverLifecycleCoordinator(seams: DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
+            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
             play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in })))
-        unwired.completeLaunchSweep(.swept)
+        unwired.completeLaunchReplay()
         let lib = FakeAppleLibrary()
         for row in rows { lib.catalogue[row.id] = (row.name, "Artist", title) }
         let mac = FakeSpanDACMac(library: lib)

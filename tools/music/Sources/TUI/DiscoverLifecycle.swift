@@ -1,33 +1,29 @@
 // The one owner of a Discover container's lifecycle: create, readiness, play,
-// confirmation, and both sweeps.
+// confirmation, and the journal replay at launch.
 //
-// Design: docs/plans/2026-09-03-discover-lifecycle-design.md (§3). Before
-// this file, three actors touched a `__discover__` container on three threads
-// with nothing coordinating them: the launch sweep (off-main, fire and
-// forget), the play transaction (the shell's serial action queue), and the
-// exit sweep (main thread, in `runShell`'s `defer`). The launch sweep read
-// the current playlist's name once, before a container existed, so a play
-// landing during a slow sweep could have its container captured and deleted
-// as it started; an exit sweep landing between `play playlist` returning and
-// Music reporting `playing` read a sweepable state and deleted the container
-// whose first track was about to sound.
+// Design: docs/plans/2026-09-03-discover-lifecycle-design.md (§3).
+//
+// IT DELETES NOTHING BY NAME. Until 2026-12-23 a sweep at launch and at exit
+// deleted every playlist named `__discover__ …`, whoever made it, and ran
+// before the replay that needed those playlists. Only the journal's proof
+// deletes now (`DiscoverLegacyRecovery`); any other playlist with that name is
+// the person's to delete, through `music playlist cleanup`.
 //
 // Three rules, one `NSCondition`:
 //
-//   Rule 1  admission requires the launch sweep to have FINISHED. A play
+//   Rule 1  admission requires the launch replay to have FINISHED. A play
 //           request waits (timed, then untimed) before it mints a name, so
 //           the set of registered transactions is empty for the whole
-//           duration of the launch sweep. That is the lemma B1 pins.
-//   Rule 2  exit closes admission FIRST (before `poller.stop()`), then, at
-//           the old sweep line, waits briefly for a still-running launch
-//           sweep, snapshots the protected names, and bakes them into the
-//           exit sweep script. Exit never waits on a play transaction.
+//           duration of the replay. That is the lemma B1 pins.
+//   Rule 2  exit closes admission FIRST (before `poller.stop()`), then waits
+//           briefly for a still-running launch replay. Exit never waits on a
+//           play transaction.
 //   Rule 3  confirmation is positive ownership evidence: `player state` is
 //           `nowPlayingReadyState` AND `name of current playlist` is this
 //           transaction's name, compared inside AppleScript. Anything short
 //           of that within the bound leaves the container PROTECTED for the
-//           rest of the process. The fail direction is a leak a later sweep
-//           collects, never a deletion.
+//           rest of the process. The fail direction is a leak, never a
+//           deletion.
 //
 // Every wait here uses the production condition variable; tests supply only
 // the deadline instants through the scheduler seam, so B16 exercises the real
@@ -38,18 +34,16 @@ import Foundation
 
 enum DiscoverAdmission: Equatable { case open, closed }
 
-enum DiscoverSweepOutcome: Equatable { case swept, failed(String) }
-
-enum DiscoverLaunchSweep: Equatable {
-    case notStarted, running, finished(DiscoverSweepOutcome)
-    var isFinished: Bool { if case .finished = self { return true } else { return false } }
+enum DiscoverLaunchReplay: Equatable {
+    case notStarted, running, finished
+    var isFinished: Bool { self == .finished }
     var isRunning: Bool { self == .running }
 }
 
 /// `identity` is SpanDAC data only: the container was made, but no persistent
 /// ID to play it by arrived in time, or its tracks were not exactly the
 /// expected ones in the expected order, so nothing plays and the container is
-/// left for the sweep. `selectionChanged`, SpanDAC data only too: the output
+/// left behind. `selectionChanged`, SpanDAC data only too: the output
 /// or the data source moved before the play, so nothing plays. `modes`,
 /// `positioning` and `superseded` belong to a play on Apple's own copy of a
 /// playlist: shuffle and repeat could not be switched off; the chosen row was
@@ -72,15 +66,13 @@ enum DiscoverTransactionState: Equatable {
     /// `play playlist` threw. A thrown or timed-out Apple Event does not prove
     /// Music refused it, so this is protected for the rest of the process.
     case playAmbiguous(String)
-    /// State AND current playlist matched. From here the sweep's ordinary
-    /// state rule governs (I5).
+    /// State AND current playlist matched.
     case confirmedPlaying(String)
     /// The create threw, or readiness timed out. Unprotected because no play
     /// command follows, so no deletion can interrupt playback; NOT because
     /// nothing exists. A create can throw after a 2xx (`createPlaylist`
     /// throws `noData` on an id-less body) and a transport failure is
-    /// ambiguous about server acceptance, so a container may exist and a
-    /// later sweep collects it.
+    /// ambiguous about server acceptance, so a container may exist.
     case failedBeforePlay(String, DiscoverFailureStage)
     /// SpanDAC data only (score C-ADD): the request that makes the container
     /// was sent and no classifiable answer came back (a timeout, a closed
@@ -177,8 +169,8 @@ func discoverTransitionIsLegal(from: DiscoverTransactionState, to: DiscoverTrans
 enum DiscoverWait: Equatable {
     /// Rule 1's timed first wait, after which the startup toast is posted.
     case admissionToast
-    /// Rule 2's wait for a still-running launch sweep.
-    case exitLaunchSweep
+    /// Rule 2's wait for a still-running launch replay.
+    case exitLaunchReplay
     /// Readiness polling after the create.
     case readiness
     /// Confirmation polling after the play.
@@ -195,7 +187,7 @@ struct DiscoverScheduler {
     var delay: (Date) -> Void
 
     static let admissionToastDelay: TimeInterval = 1
-    static let exitLaunchSweepWait: TimeInterval = 2
+    static let exitLaunchReplayWait: TimeInterval = 2
     static let readinessTimeout: TimeInterval = 20
     static let readinessCadence: TimeInterval = 0.5
     static let confirmationBound: TimeInterval = 3
@@ -211,7 +203,7 @@ struct DiscoverScheduler {
     static func interval(for wait: DiscoverWait) -> TimeInterval {
         switch wait {
         case .admissionToast: return admissionToastDelay
-        case .exitLaunchSweep: return exitLaunchSweepWait
+        case .exitLaunchReplay: return exitLaunchReplayWait
         case .readiness: return readinessTimeout
         case .confirmation: return confirmationBound
         }
@@ -332,20 +324,17 @@ enum DiscoverCopyReserveOutcome: Equatable {
 }
 
 enum DiscoverExitOutcome: Equatable {
-    /// The exit sweep ran with these names protected (sorted).
-    case swept(protected: [String])
-    /// The launch sweep was still running at the deadline. By the lemma there
-    /// were no transactions of ours to protect, so nothing is lost; the
-    /// prior-session residue the launch sweep was collecting stays eligible
-    /// for a later sweep.
-    case skippedLaunchSweepStillRunning
+    /// The launch replay had finished, or never ran.
+    case done
+    /// The launch replay was still running at the deadline. The journal keeps
+    /// what it had not finished, so the next launch takes it up.
+    case launchReplayStillRunning
 }
 
 // MARK: - Coordinator
 
 final class DiscoverLifecycleCoordinator {
     struct Seams {
-        var runSweep: (String) throws -> Void
         var create: (_ name: String, _ catalogIDs: [String]) throws -> Void
         var readCount: (_ name: String) -> Int
         var play: (_ scripts: [String]) throws -> Void
@@ -364,10 +353,10 @@ final class DiscoverLifecycleCoordinator {
         /// rather than assumed. Production leaves it nil.
         var onAdmissionWait: (() -> Void)? = nil
         /// The same ordering hook for Rule 2: called under the lock immediately
-        /// before `finishExit()` waits on a running launch sweep. Production
+        /// before `finishExit()` waits on a running launch replay. Production
         /// leaves it nil.
         var onExitWait: (() -> Void)? = nil
-        /// Where the launch sweep body runs. Production: a global queue.
+        /// Where the launch replay runs. Production: a global queue.
         var launchExecutor: (@escaping () -> Void) -> Void = { DispatchQueue.global().async(execute: $0) }
         /// SpanDAC data only: the track count of the container with this
         /// persistent ID (hex), read through AppleScript; 0 when unreadable.
@@ -420,7 +409,7 @@ final class DiscoverLifecycleCoordinator {
     private let seams: Seams
     // All three guarded by `condition`.
     private var admissionState: DiscoverAdmission = .open
-    private var launchSweepState: DiscoverLaunchSweep = .notStarted
+    private var launchReplayState: DiscoverLaunchReplay = .notStarted
     private var transactionTable: [UUID: DiscoverTransactionState] = [:]
     private var spandacAttempt: SpanDACAttempt?
     /// The one copy-play slot, guarded by `condition` too. Taken in phase A,
@@ -432,7 +421,7 @@ final class DiscoverLifecycleCoordinator {
 
     // Read-only views for tests and diagnostics, taken under the lock.
     var admission: DiscoverAdmission { condition.lock(); defer { condition.unlock() }; return admissionState }
-    var launchSweep: DiscoverLaunchSweep { condition.lock(); defer { condition.unlock() }; return launchSweepState }
+    var launchReplay: DiscoverLaunchReplay { condition.lock(); defer { condition.unlock() }; return launchReplayState }
     var transactions: [UUID: DiscoverTransactionState] { condition.lock(); defer { condition.unlock() }; return transactionTable }
 
     /// Design §3.1: derived, never stored. Caller holds the lock.
@@ -445,40 +434,31 @@ final class DiscoverLifecycleCoordinator {
     /// The token of the SpanDAC attempt still in use, if any. For tests.
     var spandacAttemptName: String? { condition.lock(); defer { condition.unlock() }; return spandacAttempt?.name }
 
-    // MARK: Launch sweep
+    // MARK: Launch replay
 
-    /// Marks the launch sweep running BEFORE returning, then hands the body to
+    /// Marks the launch replay running BEFORE returning, then hands the body to
     /// the executor. The mark is synchronous so a request arriving on the next
     /// line already waits on it; the body is off the caller so a slow Music
     /// does not delay first paint.
-    func startLaunchSweep() {
+    func startLaunchReplay() {
         condition.lock()
-        guard launchSweepState == .notStarted else { condition.unlock(); return }
-        launchSweepState = .running
+        guard launchReplayState == .notStarted else { condition.unlock(); return }
+        launchReplayState = .running
         condition.unlock()
         seams.launchExecutor { [self] in
-            let outcome: DiscoverSweepOutcome
-            do {
-                try seams.runSweep(discoverSweepScript())
-                outcome = .swept
-            } catch {
-                outcome = .failed(error.localizedDescription)
-            }
-            // Before the sweep is marked finished, so admission (Rule 1)
-            // waits for the journal replay too.
             reconcileCopies(atLaunch: true)
-            completeLaunchSweep(outcome)
+            completeLaunchReplay()
         }
     }
 
-    /// `finished` is entered exactly once, whatever the outcome, and the
+    /// `finished` is entered exactly once, and the
     /// condition is broadcast so both a waiting request (Rule 1) and a
     /// waiting exit (Rule 2) wake.
-    func completeLaunchSweep(_ outcome: DiscoverSweepOutcome) {
+    func completeLaunchReplay() {
         condition.lock()
         defer { condition.unlock() }
-        guard !launchSweepState.isFinished else { return }
-        launchSweepState = .finished(outcome)
+        guard !launchReplayState.isFinished else { return }
+        launchReplayState = .finished
         condition.broadcast()
     }
 
@@ -510,7 +490,7 @@ final class DiscoverLifecycleCoordinator {
         var toasted = false
         while true {
             if admissionState == .closed { return false }
-            if launchSweepState.isFinished { return true }
+            if launchReplayState.isFinished { return true }
             seams.onAdmissionWait?()
             if toasted {
                 // Untimed: only the broadcast (completion or closure) ends it.
@@ -518,8 +498,8 @@ final class DiscoverLifecycleCoordinator {
                 continue
             }
             let woke = condition.wait(until: seams.scheduler.deadline(.admissionToast))
-            if !woke && !launchSweepState.isFinished && admissionState == .open {
-                // Timed out with the sweep still running: explain the delay
+            if !woke && !launchReplayState.isFinished && admissionState == .open {
+                // Timed out with the replay still running: explain the delay
                 // once, then wait untimed for the broadcast.
                 condition.unlock()
                 seams.post(.startupCleanup)
@@ -540,8 +520,8 @@ final class DiscoverLifecycleCoordinator {
     // MARK: SpanDAC data: the container made by SpanDAC on this Mac
 
     /// A Discover play on the MusicTUI output with SpanDAC as MusicTUI's data
-    /// source (score C-ADD). Admission, the readiness and confirmation cadence
-    /// and the sweeps are the shipped ones; three things differ:
+    /// source (score C-ADD). Admission and the readiness and confirmation cadence
+    /// are the shipped ones; three things differ:
     ///
     /// 1. The container is ensured by SpanDAC (`library.ensurePlaylist`) under
     ///    a client-generated name, minted once per attempt and recorded before
@@ -660,7 +640,7 @@ final class DiscoverLifecycleCoordinator {
         // persistent ID for a few seconds: it is looked up READ-ONLY by its
         // exact minted name until it shows (the ensure is never re-sent,
         // review B3). None in time: nothing plays, and the container, now
-        // unprotected, is left for the sweep.
+        // unprotected, is left behind.
         let found: String? = ensured.alias.map { persistentIDHex(fromAlias: $0) } ?? awaitIdentity(name: name)
         guard let hex = found else {
             let state = finish(id, .failedBeforePlay(name, .identity))
@@ -906,8 +886,8 @@ final class DiscoverLifecycleCoordinator {
 
     /// Phase B for an album (album-cleanup A2, design 4.3), holding the same
     /// slot as a copy play, so the two are mutually busy. S0a, Rule 1, the
-    /// mint (so the table protects the container's name from both sweeps from
-    /// the first moment), reconcile, then the album transaction. One relations
+    /// mint (so the table holds the container's name from the first
+    /// moment), reconcile, then the album transaction. One relations
     /// reader and one library per play: the capability read and S1-S2 ask the
     /// same one; the identity wait looks the container up by name, read-only.
     private func runAlbumPlay(_ request: DiscoverCopyRequest, copy: DiscoverCopySeams,
@@ -956,10 +936,9 @@ final class DiscoverLifecycleCoordinator {
         condition.unlock()
     }
 
-    /// Phase 2, at the old sweep line, after the poller is confirmed stopped.
-    /// Waits briefly for a still-running launch sweep (releasing the lock so
-    /// its completion can wake us), snapshots the protected names, and runs
-    /// the exit sweep with them baked in. Never waits on a play transaction.
+    /// Phase 2, after the poller is confirmed stopped: waits briefly for a
+    /// still-running launch replay (releasing the lock so its completion can
+    /// wake us). Deletes nothing and never waits on a play transaction.
     @discardableResult
     func finishExit() -> DiscoverExitOutcome {
         condition.lock()
@@ -968,22 +947,17 @@ final class DiscoverLifecycleCoordinator {
         // a caller skipped `closeAdmission()` (Codex M1).
         admissionState = .closed
         condition.broadcast()
-        let deadline = seams.scheduler.deadline(.exitLaunchSweep)
-        while launchSweepState.isRunning {
+        let deadline = seams.scheduler.deadline(.exitLaunchReplay)
+        while launchReplayState.isRunning {
             seams.onExitWait?()
             let woke = condition.wait(until: deadline)
-            if !woke && launchSweepState.isRunning {
+            if !woke && launchReplayState.isRunning {
                 condition.unlock()
-                return .skippedLaunchSweepStillRunning
+                return .launchReplayStillRunning
             }
         }
-        let protected = protectedNamesLocked()
         condition.unlock()
-        // Transactions still in flight are NOT marked here: the action thread
-        // may be transitioning concurrently and a state written here would be
-        // schedule-sensitive. The snapshot is exact; that is what tests assert.
-        try? seams.runSweep(discoverSweepScript(protectedNames: protected))
-        return .swept(protected: protected)
+        return .done
     }
 }
 
@@ -1013,7 +987,7 @@ func discoverReadPlaylistTrackCount(name: String, backend: AppleScriptBackend) -
 
 /// The coordinator with its live seams. Every seam runs on whichever thread
 /// calls it (the action queue for a play, a global queue for the launch
-/// sweep, the main thread for the exit sweep) and blocks it with `syncRun`,
+/// replay) and blocks it with `syncRun`,
 /// exactly as the code it replaces did. The REST backend is resolved per
 /// create rather than held, because it is per-token and the tokens can
 /// change under a running TUI; without both tokens the create refuses with
@@ -1040,9 +1014,6 @@ func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: Statu
                                       copy: DiscoverCopySeams? = nil,
                                       album: DiscoverAlbumSeams? = nil) -> DiscoverLifecycleCoordinator {
     var seams = DiscoverLifecycleCoordinator.Seams(
-        runSweep: { script in
-            _ = try backend.runMusicBlocking(script)
-        },
         create: { name, ids in
             // The web-data container (class d, legacy): `requestPlay` has no
             // production caller (Discover's `.shipped` path refuses, N3), and

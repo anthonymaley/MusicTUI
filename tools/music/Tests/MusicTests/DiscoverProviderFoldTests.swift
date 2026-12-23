@@ -97,12 +97,11 @@ final class DiscoverProviderFoldTests: XCTestCase {
     /// stops (see `DiscoverBridgeCollectionTests.lifecycle` for why it throws).
     private func lifecycle(_ recorder: Recorder) -> DiscoverLifecycleCoordinator {
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in },
             create: { _, ids in recorder.add(ids); throw StopAfterCreate.stop },
             readCount: { _ in 0 }, play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
         let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
+        c.completeLaunchReplay()
         return c
     }
 

@@ -44,7 +44,7 @@ final class DiscoverLifecycleTests: XCTestCase {
         private let lock = NSLock()
         private var current = Date(timeIntervalSince1970: 1_000_000)
         var admissionToastDeadline: () -> Date = { Date().addingTimeInterval(10) }
-        var exitLaunchSweepDeadline: () -> Date = { Date().addingTimeInterval(10) }
+        var exitLaunchReplayDeadline: () -> Date = { Date().addingTimeInterval(10) }
         var now: Date { lock.lock(); defer { lock.unlock() }; return current }
         func advance(to d: Date) { lock.lock(); if d > current { current = d }; lock.unlock() }
         var scheduler: DiscoverScheduler {
@@ -53,7 +53,7 @@ final class DiscoverLifecycleTests: XCTestCase {
                 deadline: { wait in
                     switch wait {
                     case .admissionToast: return self.admissionToastDeadline()
-                    case .exitLaunchSweep: return self.exitLaunchSweepDeadline()
+                    case .exitLaunchReplay: return self.exitLaunchReplayDeadline()
                     case .readiness, .confirmation:
                         return self.now.addingTimeInterval(DiscoverScheduler.interval(for: wait))
                     }
@@ -75,7 +75,6 @@ final class DiscoverLifecycleTests: XCTestCase {
         var readCountGate: Gate?
         var playGate: Gate?
         var confirmGate: Gate?
-        var launchSweepThrows: Error?
         var createThrows: Error?
         var playThrows: Error?
         var readCountValue = 1
@@ -91,7 +90,6 @@ final class DiscoverLifecycleTests: XCTestCase {
         var findByName: ((String) -> [String]?)?
 
         private let lock = NSLock()
-        private(set) var exitScripts: [String] = []
         private(set) var toasts: [DiscoverToast] = []
         private(set) var mintedNames: [String] = []
 
@@ -99,16 +97,6 @@ final class DiscoverLifecycleTests: XCTestCase {
 
         init() {
             let seams = DiscoverLifecycleCoordinator.Seams(
-                runSweep: { [self] script in
-                    if self.coordinator.launchSweep.isRunning {
-                        self.rec.add("launchSweep")
-                        self.launchGate?.pass()
-                        if let e = self.launchSweepThrows { throw e }
-                    } else {
-                        self.rec.add("exitSweep")
-                        self.lock.lock(); self.exitScripts.append(script); self.lock.unlock()
-                    }
-                },
                 create: { [self] _, _ in
                     self.rec.add("create")
                     self.createGate?.pass()
@@ -164,6 +152,11 @@ final class DiscoverLifecycleTests: XCTestCase {
                 findPlaylistsByName: { [self] name in
                     self.rec.add("findByName")
                     return self.findByName?(name) ?? nil
+                },
+                recovery: { [self] atLaunch in
+                    guard atLaunch else { return }
+                    self.rec.add("launchReplay")
+                    self.launchGate?.pass()
                 })
             coordinator = DiscoverLifecycleCoordinator(seams: seams)
         }
@@ -205,8 +198,6 @@ final class DiscoverLifecycleTests: XCTestCase {
         var allMintedNames: [String] { lock.lock(); defer { lock.unlock() }; return mintedNames }
 
         var singleMintedName: String? { lock.lock(); defer { lock.unlock() }; return mintedNames.count == 1 ? mintedNames[0] : nil }
-        var exitSweepCount: Int { lock.lock(); defer { lock.unlock() }; return exitScripts.count }
-        var lastExitScript: String? { lock.lock(); defer { lock.unlock() }; return exitScripts.last }
         var startupToastCount: Int { lock.lock(); defer { lock.unlock() }; return toasts.filter { $0 == .startupCleanup }.count }
 
         /// The production exit sequence, both phases, nothing between.
@@ -237,10 +228,6 @@ final class DiscoverLifecycleTests: XCTestCase {
             }.start()
         }
         var result: T? { lock.lock(); defer { lock.unlock() }; return value }
-    }
-
-    private func protectedClause(_ name: String) -> String {
-        "set protectedNames to {\"\(escapeAppleScriptString(name))\"}"
     }
 
     // MARK: - §6.1 pure and structural
@@ -281,23 +268,23 @@ final class DiscoverLifecycleTests: XCTestCase {
 
     func testLaunchSweepFinishesExactlyOnce() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
-        f.coordinator.completeLaunchSweep(.failed("later"))
-        XCTAssertEqual(f.coordinator.launchSweep, .finished(.swept), "the first completion wins; finished is entered once")
+        f.coordinator.completeLaunchReplay()
+        f.coordinator.completeLaunchReplay()
+        XCTAssertEqual(f.coordinator.launchReplay, .finished, "the first completion wins; finished is entered once")
     }
 
     func testStartLaunchSweepRunsTheSweepOnceHoweverOftenItIsCalled() {
         let f = Fixture()
         f.launchGate = Gate()
-        f.coordinator.startLaunchSweep()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
-        XCTAssertEqual(f.coordinator.launchSweep, .running)
+        XCTAssertEqual(f.coordinator.launchReplay, .running)
         f.launchGate!.open()
         let finished = expectation(description: "finished")
-        Thread { while !f.coordinator.launchSweep.isFinished { Thread.sleep(forTimeInterval: 0.01) }; finished.fulfill() }.start()
+        Thread { while !f.coordinator.launchReplay.isFinished { Thread.sleep(forTimeInterval: 0.01) }; finished.fulfill() }.start()
         wait(for: [finished], timeout: 2)
-        XCTAssertEqual(f.rec.all.filter { $0 == "launchSweep" }.count, 1)
+        XCTAssertEqual(f.rec.all.filter { $0 == "launchReplay" }.count, 1)
     }
 
     // MARK: - §6.2 barrier tests
@@ -316,7 +303,7 @@ final class DiscoverLifecycleTests: XCTestCase {
         let waiting = expectation(description: "T1 saw the running sweep and is about to wait")
         waiting.assertForOverFulfill = false
         f.onAdmissionWait = { waiting.fulfill() }
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         wait(for: [waiting], timeout: 2)
@@ -324,11 +311,11 @@ final class DiscoverLifecycleTests: XCTestCase {
         XCTAssertTrue(f.coordinator.transactions.isEmpty)
         XCTAssertFalse(f.rec.all.contains("create"))
         XCTAssertFalse(f.rec.all.contains("minted"))
-        XCTAssertEqual(f.coordinator.launchSweep, .running)
+        XCTAssertEqual(f.coordinator.launchReplay, .running)
         f.launchGate!.open()
         wait(for: [t1.done], timeout: 2)
         let events = f.rec.all
-        let mintedAt = events.firstIndex(of: "minted"), createAt = events.firstIndex(of: "create"), sweepAt = events.firstIndex(of: "launchSweep")
+        let mintedAt = events.firstIndex(of: "minted"), createAt = events.firstIndex(of: "create"), sweepAt = events.firstIndex(of: "launchReplay")
         XCTAssertNotNil(mintedAt); XCTAssertNotNil(createAt)
         XCTAssertLessThan(sweepAt!, mintedAt!, "the sweep was entered before anything was minted")
         XCTAssertLessThan(mintedAt!, createAt!, "minted, then create, same name")
@@ -341,12 +328,11 @@ final class DiscoverLifecycleTests: XCTestCase {
     func testB2_FastQuitSkipsTheExitSweepWhenTheLaunchSweepOutlivesTheDeadline() {
         let f = Fixture()
         f.launchGate = Gate()
-        f.clock.exitLaunchSweepDeadline = { .distantPast }
-        f.coordinator.startLaunchSweep()
+        f.clock.exitLaunchReplayDeadline = { .distantPast }
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
-        XCTAssertEqual(f.beginExit(), .skippedLaunchSweepStillRunning)
+        XCTAssertEqual(f.beginExit(), .launchReplayStillRunning)
         XCTAssertEqual(f.coordinator.admission, .closed)
-        XCTAssertEqual(f.exitSweepCount, 0)
         XCTAssertTrue(f.coordinator.transactions.isEmpty)
         f.launchGate!.open()
     }
@@ -369,31 +355,28 @@ final class DiscoverLifecycleTests: XCTestCase {
         let waiting = expectation(description: "exit is about to wait on the running sweep")
         waiting.assertForOverFulfill = false
         f.onExitWait = { waiting.fulfill() }
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         f.coordinator.closeAdmission()
         let t1 = Async("exit") { f.coordinator.finishExit() }
         wait(for: [waiting], timeout: 2)
         f.launchGate!.open()
         wait(for: [t1.done], timeout: 2)
-        XCTAssertEqual(t1.result, .swept(protected: []))
-        XCTAssertEqual(f.exitSweepCount, 1)
-        XCTAssertEqual(f.lastExitScript, discoverSweepScript(protectedNames: []))
+        XCTAssertEqual(t1.result, .done)
     }
 
     /// B3, exit during create: the minted name is protected and travels in
     /// the exit script.
     func testB3_ExitDuringCreateProtectsTheMintedName() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.createGate = Gate()
         let t1 = Async("play") { f.requestPlay() }
         XCTAssertTrue(f.createGate!.awaitArrival())
         let name = f.singleMintedName!
         XCTAssertEqual(f.coordinator.protectedNames, [name])
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertEqual(f.exitSweepCount, 1)
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
         f.createGate!.open()
         wait(for: [t1.done], timeout: 2)
     }
@@ -401,14 +384,14 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// B10, exit at `created` (readiness held).
     func testB10_ExitAtCreatedProtectsTheName() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.readCountGate = Gate()
         let t1 = Async("play") { f.requestPlay() }
         XCTAssertTrue(f.readCountGate!.awaitArrival())
         let name = f.singleMintedName!
         XCTAssertEqual(f.coordinator.transactions.values.first, .created(name))
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
         f.readCountGate!.open()
         wait(for: [t1.done], timeout: 2)
     }
@@ -416,14 +399,14 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// B11, exit at `ready` (play held).
     func testB11_ExitAtReadyProtectsTheName() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.playGate = Gate()
         let t1 = Async("play") { f.requestPlay() }
         XCTAssertTrue(f.playGate!.awaitArrival())
         let name = f.singleMintedName!
         XCTAssertEqual(f.coordinator.transactions.values.first, .ready(name))
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
         f.playGate!.open()
         wait(for: [t1.done], timeout: 2)
     }
@@ -433,7 +416,7 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// toast has already been posted, before the first confirmation read.
     func testB4_ExitDuringConfirmationProtectsThePlayIssuedName() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.confirmGate = Gate()
         let t1 = Async("play") { f.requestPlay() }
         XCTAssertTrue(f.confirmGate!.awaitArrival())
@@ -442,8 +425,8 @@ final class DiscoverLifecycleTests: XCTestCase {
         let events = f.rec.all
         XCTAssertLessThan(events.firstIndex(of: "toast:playing")!, events.firstIndex(of: "confirmRead")!,
                           "the toast is posted as soon as the play returns, before confirmation")
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
         f.confirmGate!.open()
         wait(for: [t1.done], timeout: 2)
         XCTAssertEqual(t1.result, .completed(.confirmedPlaying(name)))
@@ -452,15 +435,14 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// B5, exit after confirmation: nothing protected, today's script.
     func testB5_ExitAfterConfirmationEmitsTheOrdinaryScript() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         let r = f.requestPlay()
         guard case .completed(.confirmedPlaying(let name)) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(f.coordinator.protectedNames, [])
-        XCTAssertEqual(f.beginExit(), .swept(protected: []))
-        XCTAssertEqual(f.lastExitScript, discoverSweepScript(protectedNames: []))
-        XCTAssertFalse(f.lastExitScript!.contains(name))
+        XCTAssertEqual(f.coordinator.protectedNames, [])
+        XCTAssertEqual(f.beginExit(), .done)
         XCTAssertEqual(f.rec.all, ["minted", "create", "created", "readCount", "ready", "play", "playIssued",
-                                   "toast:playing", "confirmRead", "confirmedPlaying", "exitSweep"])
+                                   "toast:playing", "confirmRead", "confirmedPlaying"])
     }
 
     /// B5a, the first-round Blocking as a test: `playing` for the OLD context
@@ -470,23 +452,23 @@ final class DiscoverLifecycleTests: XCTestCase {
     func testB5a_PlayingForTheOldContextNeverConfirms() {
         for label in ["old-context", "unreadable-context"] {
             let f = Fixture()
-            f.coordinator.completeLaunchSweep(.swept)
+            f.coordinator.completeLaunchReplay()
             f.confirmResponder = { _ in discoverNotYetToken }
             let r = f.requestPlay()
             guard case .completed(.unconfirmed(let name)) = r else { return XCTFail("\(label): \(r)") }
             XCTAssertEqual(f.coordinator.protectedNames, [name], label)
-            XCTAssertEqual(f.beginExit(), .swept(protected: [name]), label)
-            XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)), label)
+            XCTAssertEqual(f.coordinator.protectedNames, [name], label)
+            XCTAssertEqual(f.beginExit(), .done, label)
         }
     }
 
     /// B6, late request: refused at its first check, no seam touched.
     func testB6_RequestAfterExitIsRefusedWithoutTouchingAnySeam() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.beginExit()
         XCTAssertEqual(f.requestPlay(), .refused(.exiting))
-        XCTAssertEqual(f.rec.all, ["exitSweep"])
+        XCTAssertEqual(f.rec.all, [])
         XCTAssertTrue(f.coordinator.transactions.isEmpty)
     }
 
@@ -502,7 +484,7 @@ final class DiscoverLifecycleTests: XCTestCase {
     func testB7_QueuedRequestIsRefusedWhenExitClosesAdmission() {
         let f = Fixture()
         f.launchGate = Gate()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         f.coordinator.closeAdmission()
@@ -512,8 +494,7 @@ final class DiscoverLifecycleTests: XCTestCase {
         XCTAssertEqual(t1.result, .refused(.exiting))
         XCTAssertNil(f.singleMintedName)
         XCTAssertFalse(f.rec.all.contains("create"))
-        XCTAssertEqual(t2.result, .swept(protected: []))
-        XCTAssertEqual(f.exitSweepCount, 1)
+        XCTAssertEqual(t2.result, .done)
     }
 
     /// B7a: the admission-closure broadcast is load-bearing on its own. The
@@ -535,24 +516,24 @@ final class DiscoverLifecycleTests: XCTestCase {
         let waiting = expectation(description: "T1 is about to wait, holding the lock")
         waiting.assertForOverFulfill = false
         f.onAdmissionWait = { waiting.fulfill() }
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         wait(for: [waiting], timeout: 2)
         f.coordinator.closeAdmission()   // blocks until T1 has released the lock into its wait
         wait(for: [t1.done], timeout: 2)
         XCTAssertEqual(t1.result, .refused(.exiting))
-        XCTAssertEqual(f.coordinator.launchSweep, .running, "the sweep was never released before the refusal was observed")
+        XCTAssertEqual(f.coordinator.launchReplay, .running, "the sweep was never released before the refusal was observed")
         XCTAssertNil(f.singleMintedName)
         f.launchGate!.open()
-        XCTAssertEqual(f.coordinator.finishExit(), .swept(protected: []))
+        XCTAssertEqual(f.coordinator.finishExit(), .done)
     }
 
     /// B8, confirmation bound: `notyet` until the virtual clock passes the
     /// deadline. `unconfirmed`, protected, and the exit script carries it.
     func testB8_ConfirmationBoundLeavesTheNameProtected() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.confirmResponder = { _ in discoverNotYetToken }
         let r = f.requestPlay()
         guard case .completed(.unconfirmed(let name)) = r else { return XCTFail("\(r)") }
@@ -563,22 +544,22 @@ final class DiscoverLifecycleTests: XCTestCase {
         // it checked the deadline AFTER each read and floating-point drift on
         // the cadence put the eleventh read just under 3.0.
         XCTAssertEqual(reads, 11)
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
     }
 
     /// B12, play throws: ambiguous, protected, the existing "Couldn't play"
     /// outcome, and the exit script carries the name.
     func testB12_ThrownPlayIsAmbiguousAndProtected() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.playThrows = SeamError(text: "AppleEvent timed out")
         let r = f.requestPlay(title: "Kid A")
         guard case .completed(.playAmbiguous(let name)) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(f.toasts, [.outcome(.playFailed("AppleEvent timed out"), title: "Kid A")])
         XCTAssertEqual(f.coordinator.protectedNames, [name])
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript!.contains(protectedClause(name)))
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
         XCTAssertFalse(f.rec.all.contains("confirmRead"), "no confirmation after a thrown play")
     }
 
@@ -587,20 +568,20 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// cannot know that, and a create can throw after a 2xx.
     func testB13_ThrownCreateIsUnprotectedAndTheOrdinarySweepRuns() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.createThrows = SeamError(text: "503")
         let r = f.requestPlay(title: "Kid A")
         guard case .completed(.failedBeforePlay(_, .create)) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(f.toasts, [.outcome(.createFailed("503"), title: "Kid A")])
         XCTAssertEqual(f.coordinator.protectedNames, [])
-        XCTAssertEqual(f.beginExit(), .swept(protected: []))
-        XCTAssertEqual(f.lastExitScript, discoverSweepScript(protectedNames: []))
+        XCTAssertEqual(f.coordinator.protectedNames, [])
+        XCTAssertEqual(f.beginExit(), .done)
     }
 
     /// An expired user token on the create is the sign-in toast, as before.
     func testB13a_ExpiredTokenOnCreateAsksForSignIn() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.createThrows = AuthError.userTokenExpired(401)
         _ = f.requestPlay(title: "Kid A")
         XCTAssertEqual(f.toasts, [.outcome(.needsSignIn, title: "Kid A")])
@@ -610,32 +591,15 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// ordinary script.
     func testB14_ReadinessTimeoutIsUnprotectedAndTheOrdinarySweepRuns() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         f.readCountValue = 0
         let r = f.requestPlay(title: "Kid A")
         guard case .completed(.failedBeforePlay(_, .readiness)) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(f.toasts, [.outcome(.notReady, title: "Kid A")])
         XCTAssertEqual(f.coordinator.protectedNames, [])
         XCTAssertFalse(f.rec.all.contains("play"))
-        XCTAssertEqual(f.beginExit(), .swept(protected: []))
-        XCTAssertEqual(f.lastExitScript, discoverSweepScript(protectedNames: []))
-    }
-
-    /// B15, launch sweep fails: `finished(failed)`, a waiting request proceeds
-    /// to mint, and exit does not wait.
-    func testB15_FailedLaunchSweepStillReleasesRequestsAndExit() {
-        let f = Fixture()
-        f.launchGate = Gate()
-        f.launchSweepThrows = SeamError(text: "osascript timed out")
-        f.coordinator.startLaunchSweep()
-        XCTAssertTrue(f.launchGate!.awaitArrival())
-        let t1 = Async("play") { f.requestPlay() }
-        f.launchGate!.open()
-        wait(for: [t1.done], timeout: 2)
-        XCTAssertEqual(f.coordinator.launchSweep, .finished(.failed("osascript timed out")))
-        guard case .completed(.confirmedPlaying)? = t1.result else { return XCTFail("\(String(describing: t1.result))") }
-        f.clock.exitLaunchSweepDeadline = { .distantPast }
-        XCTAssertEqual(f.beginExit(), .swept(protected: []), "a finished sweep never makes exit wait, whatever its outcome")
+        XCTAssertEqual(f.coordinator.protectedNames, [])
+        XCTAssertEqual(f.beginExit(), .done)
     }
 
     /// B17, exit across every terminal state, one parameterised drive. The
@@ -653,20 +617,14 @@ final class DiscoverLifecycleTests: XCTestCase {
         ]
         for arm in arms {
             let f = Fixture()
-            f.coordinator.completeLaunchSweep(.swept)
+            f.coordinator.completeLaunchReplay()
             arm.configure(f)
             guard case .completed(let state) = f.requestPlay() else { return XCTFail(arm.label) }
             XCTAssertEqual(Fixture.label(state), arm.label)
             XCTAssertTrue(state.isTerminal, arm.label)
             let expected: [String] = arm.protects ? [state.name] : []
-            XCTAssertEqual(f.beginExit(), .swept(protected: expected), arm.label)
-            let script = f.lastExitScript!
-            if arm.protects {
-                XCTAssertTrue(script.contains(protectedClause(state.name)), arm.label)
-                XCTAssertTrue(script.contains(" and (protectedNames does not contain nm)"), arm.label)
-            } else {
-                XCTAssertEqual(script, discoverSweepScript(protectedNames: []), arm.label)
-            }
+            XCTAssertEqual(f.coordinator.protectedNames, expected, arm.label)
+            XCTAssertEqual(f.beginExit(), .done, arm.label)
         }
     }
 
@@ -677,7 +635,7 @@ final class DiscoverLifecycleTests: XCTestCase {
     func testB18_LaunchSweepFinishingBetweenTheTwoExitPhasesAdmitsNothing() {
         let f = Fixture()
         f.launchGate = Gate()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         f.coordinator.closeAdmission()                       // phase 1 (T2)
@@ -686,7 +644,7 @@ final class DiscoverLifecycleTests: XCTestCase {
         XCTAssertEqual(t1.result, .refused(.exiting))
         XCTAssertNil(f.singleMintedName)
         XCTAssertFalse(f.rec.all.contains("create"))
-        XCTAssertEqual(f.coordinator.finishExit(), .swept(protected: []))   // phase 2 (T2)
+        XCTAssertEqual(f.coordinator.finishExit(), .done)   // phase 2 (T2)
         XCTAssertTrue(f.coordinator.transactions.isEmpty)
     }
 
@@ -695,7 +653,7 @@ final class DiscoverLifecycleTests: XCTestCase {
     /// held action releases, the request is refused at its first check.
     func testB18_RequestQueuedBehindAHeldActionIsRefusedAfterClose() {
         let f = Fixture()
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         let queue = DispatchQueue(label: "test.actions")
         let held = Gate()
         queue.async { held.pass() }
@@ -708,7 +666,7 @@ final class DiscoverLifecycleTests: XCTestCase {
         wait(for: [done], timeout: 2)
         XCTAssertEqual(result, .refused(.exiting))
         XCTAssertNil(f.singleMintedName)
-        XCTAssertEqual(f.coordinator.finishExit(), .swept(protected: []))
+        XCTAssertEqual(f.coordinator.finishExit(), .done)
     }
 
     /// B9, toast threshold: the first timed wait expires with the sweep still
@@ -720,11 +678,11 @@ final class DiscoverLifecycleTests: XCTestCase {
         f.clock.admissionToastDeadline = { .distantPast }
         let toasted = expectation(description: "toast")
         f.onToast = { if $0 == .startupCleanup { toasted.fulfill() } }
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         wait(for: [toasted], timeout: 2)
-        XCTAssertEqual(f.coordinator.launchSweep, .running, "the toast was posted while the sweep was still running")
+        XCTAssertEqual(f.coordinator.launchReplay, .running, "the toast was posted while the sweep was still running")
         f.launchGate!.open()
         wait(for: [t1.done], timeout: 2)
         XCTAssertEqual(f.startupToastCount, 1, "exactly one, however long the untimed wait")
@@ -735,7 +693,7 @@ final class DiscoverLifecycleTests: XCTestCase {
     func testB9_NoStartupToastWhenTheSweepFinishesBeforeTheThreshold() {
         let f = Fixture()
         f.launchGate = Gate()
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertTrue(f.launchGate!.awaitArrival())
         let t1 = Async("play") { f.requestPlay() }
         f.launchGate!.open()
@@ -799,7 +757,7 @@ final class DiscoverLifecycleTests: XCTestCase {
 extension DiscoverLifecycleTests {
 
     private func spandac(_ f: Fixture) -> FakeSpanDACMac {
-        f.coordinator.completeLaunchSweep(.swept)
+        f.coordinator.completeLaunchReplay()
         let mac = FakeSpanDACMac(library: FakeAppleLibrary())
         f.containerTrackIDs = { [unowned mac] in mac.containerTrackIDs($0) }
         f.trackReader = mac.library.persistentIDReader
@@ -1087,8 +1045,8 @@ extension DiscoverLifecycleTests {
         guard case .completed(.unknownOutcome(let name)) = request(f, mac) else { return XCTFail("unknown") }
 
         XCTAssertTrue(DiscoverTransactionState.unknownOutcome(name).isProtected)
-        XCTAssertEqual(f.beginExit(), .swept(protected: [name]))
-        XCTAssertTrue(f.lastExitScript?.contains(protectedClause(name)) ?? false)
+        XCTAssertEqual(f.coordinator.protectedNames, [name])
+        XCTAssertEqual(f.beginExit(), .done)
     }
 
     func testASpanDACWithoutTheLibraryOpsIsRefusedBeforeMinting() {

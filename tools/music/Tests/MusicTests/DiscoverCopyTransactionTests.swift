@@ -56,7 +56,6 @@ final class DFHC2Fixture {
         paths = DiscoverCopyPaths(directory: root.appendingPathComponent("discover-copies"))
         journal = injected ?? FileDiscoverCopyJournalStore(paths: paths)
         var seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { [self] _ in record("sweep") },
             create: { _, _ in },
             readCount: { _ in 1 },
             play: { _ in },
@@ -128,7 +127,7 @@ final class DFHC2Fixture {
     @discardableResult
     func play(_ request: DiscoverCopyRequest? = nil, file: StaticString = #filePath,
               line: UInt = #line) -> DiscoverPlayRequestOutcome {
-        coordinator.startLaunchSweep()
+        coordinator.startLaunchReplay()
         guard case .reserved(let reservation) = coordinator.reserveCopyPlay(request ?? self.request()) else {
             XCTFail("not reserved", file: file, line: line)
             return .refused(.busy)
@@ -649,8 +648,8 @@ final class DiscoverCopyTransactionTests: XCTestCase {
         try f.journal.insert(F.entry("U", .uncertain, copySeen: true))
         f.ops.copiesResults = [.success([F.copyA])]
         f.holdLaunch = true
-        f.coordinator.startLaunchSweep()
-        XCTAssertTrue(f.coordinator.launchSweep.isRunning)
+        f.coordinator.startLaunchReplay()
+        XCTAssertTrue(f.coordinator.launchReplay.isRunning)
 
         // Phase A: at once, and nothing in the transaction table (Rule 1's lemma).
         guard case .reserved(let reservation) = f.coordinator.reserveCopyPlay(f.request()) else {
@@ -674,16 +673,14 @@ final class DiscoverCopyTransactionTests: XCTestCase {
         XCTAssertEqual(f.ops.calls, [])
         XCTAssertNil(outcome)
 
-        // The sweep finishes: the launch reconcile runs, then admission, then the mint.
+        // The launch replay runs, then admission, then the mint.
         try XCTUnwrap(f.heldLaunchBody)()
         XCTAssertEqual(done.wait(timeout: .now() + 5), .success)
 
         XCTAssertEqual(outcome.map { completed($0) }, "listening")
         let events = f.events
-        let sweep = try XCTUnwrap(events.firstIndex(of: "sweep"))
         let told = try XCTUnwrap(events.firstIndex(of: "toast"))
         let minted = try XCTUnwrap(events.firstIndex(of: "state:minted"))
-        XCTAssertLessThan(sweep, told)
         XCTAssertLessThan(told, minted)
         XCTAssertEqual(f.toasts.first, f.refused(discoverCopyLeftText(playlist: F.title)))
         XCTAssertEqual(try f.onDisk().first?.toldAtLaunch, true)
@@ -711,7 +708,7 @@ final class DiscoverCopyTransactionTests: XCTestCase {
         // A stale reservation neither frees the slot nor runs.
         f.coordinator.cancelCopyPlay(first)
         XCTAssertTrue(f.coordinator.copyPlaySlotIsHeld)
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.coordinator.runCopyPlay(first, gate: f.gate.gate), .refused(.busy))
         XCTAssertTrue(f.coordinator.copyPlaySlotIsHeld)
         XCTAssertEqual(f.ops.calls, [])
@@ -735,7 +732,7 @@ final class DiscoverCopyTransactionTests: XCTestCase {
         let f = F()
         f.ops.copiesResults = [.success([F.copyA])]
         f.holdLaunch = true
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         guard case .reserved(let reservation) = f.coordinator.reserveCopyPlay(f.request()) else {
             return XCTFail("not reserved")
         }

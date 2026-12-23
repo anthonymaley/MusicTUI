@@ -183,15 +183,15 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
     func testTheLaunchSweepReplaysThroughRecoveryAlone() {
         var runs: [Bool] = []
         var seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in XCTFail("created") }, readCount: { _ in 0 },
+            create: { _, _ in XCTFail("created") }, readCount: { _ in 0 },
             play: { _ in XCTFail("played") }, confirmRead: { _ in discoverNotYetToken }, post: { _ in },
             scheduler: .live)
         seams.launchExecutor = { $0() }
         seams.recovery = { runs.append($0) }
         let coordinator = DiscoverLifecycleCoordinator(seams: seams)
-        coordinator.startLaunchSweep()
+        coordinator.startLaunchReplay()
         XCTAssertEqual(runs, [true])
-        XCTAssertEqual(coordinator.launchSweep, .finished(.swept))
+        XCTAssertEqual(coordinator.launchReplay, .finished)
         let request = DiscoverCopyRequest(playlistID: "pl.x", playlistTitle: "X", rows: [], selected: 0)
         XCTAssertEqual(coordinator.reserveCopyPlay(request), .notWired)
     }

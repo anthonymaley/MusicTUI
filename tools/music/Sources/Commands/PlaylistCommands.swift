@@ -316,12 +316,11 @@ func playlistDeleteScript(name: String) -> String {
 /// Same reference form as `playlistDeleteScript`: the old loop resolved each
 /// name back through `delete playlist p` and hit -1708.
 ///
-/// The sparing rule is `albumInUsePlayerStates`, NOT `sweepablePlayerStates`.
+/// The sparing rule is `albumInUsePlayerStates`.
 /// This command is user invoked, so a container the user is audibly listening to
-/// is spared whatever its prefix, including a PAUSED one. The automatic Discover
-/// sweep keeps the opposite rule on purpose: it must collect paused containers,
-/// because `current playlist` outlives a pause and one row leaked per paused
-/// play. Do not merge the two.
+/// is spared whatever its prefix, including a PAUSED one. `__discover__ ` names
+/// are not in this script: they are listed and asked about
+/// (`DiscoverLeftoverCleanup`).
 ///
 /// Containers only: this script never names a track or a song, so it cannot
 /// reach a library row. A test pins that.
@@ -351,9 +350,8 @@ func playlistDeleteScript(name: String) -> String {
 /// an implicit else, so any value that was neither in-use nor "stopped" fell
 /// through with `keepName` empty and the loop deleted every owned temp
 /// playlist, including one currently in use. `recognised` is now a positive
-/// test — mirroring `albumWatcherDecision`'s idiom, and the naming
-/// `sweepablePlayerStates` documents (name the states you act on, so
-/// anything Apple adds later lands on the spare side by construction) — and
+/// test — mirroring `albumWatcherDecision`'s idiom (name the states you act
+/// on, so anything Apple adds later lands on the spare side) — and
 /// an unrecognised state returns "deferred" before the context check even
 /// runs, on the same asymmetry as the rest of this file: a spared container
 /// costs one leftover row a later sweep collects, a wrongly collected one
@@ -474,7 +472,7 @@ func parsePlaylistCleanupResult(_ raw: String) -> PlaylistCleanupResult {
 /// - Spares the current container while the player is in
 ///   `albumInUsePlayerStates` (playing, paused, fast forwarding, rewinding —
 ///   an album container is resumable while paused, same rule as
-///   `playlistCleanupScript`, NOT the Discover sweep's `sweepablePlayerStates`).
+///   `playlistCleanupScript`).
 /// - Unknown state or an unreadable context both fail toward sparing: on the
 ///   same asymmetry used throughout this feature, a wrongly spared orphan
 ///   costs one row a later sweep collects; a wrongly collected one destroys
@@ -500,15 +498,10 @@ func albumStaleSweepScript() -> String {
 /// the same twelve-line guard preamble near-verbatim. §17.2's defect — a
 /// guard nested inside a branch that never executed — existed in BOTH
 /// copies and had to be fixed in both, which is the duplication already
-/// costing once. `PlaylistDataSources.swift` names this shape for the
-/// Discover sweep (`shouldSpareCurrentPlaylist` as the Swift twin of
-/// `discoverSweepScript`'s guard, "the shape adopted after twin-drift
-/// produced two shipped bugs"). This is the same idea applied to the two
-/// ALBUM sweeps — which, unlike Discover, already share one in-use set
+/// costing once. The two ALBUM sweeps share one in-use set
 /// (`albumInUsePlayerStates`), so one Swift decision function covers both.
 ///
-/// Unlike `shouldSpareCurrentPlaylist` (a single readable/unreadable
-/// player-state question), this preamble has TWO guards in sequence — an
+/// This preamble has TWO guards in sequence — an
 /// unrecognised state defers before context is even consulted, and an
 /// unreadable context defers separately — so the pure twin needs both
 /// inputs to be a faithful mirror rather than a partial one.
@@ -1381,11 +1374,17 @@ func playlistCleanupMessage(_ result: PlaylistCleanupResult) -> String {
 }
 
 struct PlaylistCleanup: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "cleanup", abstract: "Delete all temp playlists.")
+    static let configuration = CommandConfiguration(commandName: "cleanup", abstract: "Delete temp playlists. Lists old Discover ones and asks first.")
     func run() throws {
         let backend = AppleScriptBackend()
         let result = try backend.runMusicBlocking(playlistCleanupScript())
         print(playlistCleanupMessage(parsePlaylistCleanupResult(result)))
+        DiscoverLeftoverCleanup(
+            run: { try? backend.runMusicBlocking($0) },
+            journalEntries: { try FileDiscoverCopyJournalStore(paths: .live).entries() },
+            interactive: isTTY(),
+            ask: { print($0, terminator: ""); fflush(stdout); return readLine() },
+            say: { print($0) })()
     }
 }
 

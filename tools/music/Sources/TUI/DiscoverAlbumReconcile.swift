@@ -1,7 +1,7 @@
 // tools/music/Sources/TUI/DiscoverAlbumReconcile.swift
 //
 // The album branch of the Discover journal replay (album-cleanup score step
-// A5, design 4.7; CH17). It runs at launch, after the launch sweep, and before
+// A5, design 4.7; CH17). It runs at launch and before
 // every Discover play, through `DiscoverCopyReconciler.albumReplay`; the
 // shipped reconciler runs the guarded mode restore after it for every entry.
 //

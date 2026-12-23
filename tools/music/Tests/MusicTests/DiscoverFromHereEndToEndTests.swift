@@ -175,7 +175,7 @@ final class DFH6World {
     func lifecycle(status: StatusStore) -> DiscoverLifecycleCoordinator {
         let coordinator = makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend(), status: status,
                                                            copy: runtime.seams)
-        coordinator.completeLaunchSweep(.swept)
+        coordinator.completeLaunchReplay()
         return coordinator
     }
 }

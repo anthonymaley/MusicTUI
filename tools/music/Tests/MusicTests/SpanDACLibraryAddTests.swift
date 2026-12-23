@@ -834,11 +834,11 @@ final class SpanDACLibraryAddTests: XCTestCase {
 
     private func inertLifecycle() -> DiscoverLifecycleCoordinator {
         let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
+            create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
             play: { _ in XCTFail("played") }, confirmRead: { _ in "" }, post: { _ in },
             scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
         let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
+        c.completeLaunchReplay()
         return c
     }
 

@@ -18,10 +18,9 @@ import Foundation
 // library: music:// does nothing on a non-station URL, and the REST API has no
 // play verb. So `p` on an album/playlist row creates a temp playlist and plays
 // it, bounded, from the top, through `DiscoverLifecycleCoordinator`
-// (DiscoverLifecycle.swift), which also owns both sweeps — the songs stay in
+// (DiscoverLifecycle.swift), — the songs stay in
 // the library permanently (no per-track authorship is exposed to sweep them
-// back out); only the temp playlist CONTAINER is ever swept, and only by the
-// name this app gave it. `→` still never plays — see
+// back out); only a CONTAINER its journal proves it made is ever deleted. `→` still never plays — see
 // discoverRightArrowActivates.
 //
 // ALBUMS, since 3.18.1: on the MusicTUI output every one of those routes adds
@@ -56,7 +55,7 @@ final class DiscoverScene: Scene {
     // `api` is, since both require the same two tokens, but each play path
     // guards `api` independently rather than assuming that correlation holds.
     // The play itself goes through the shell's one lifecycle coordinator, so
-    // it is admitted only after the launch sweep and protected at exit.
+    // it is admitted only after the launch replay.
     private let actions: ActionRunner
     private let api: RESTAPIBackend?
     private let lifecycle: DiscoverLifecycleCoordinator

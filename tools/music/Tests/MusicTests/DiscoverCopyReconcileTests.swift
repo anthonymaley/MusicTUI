@@ -446,25 +446,25 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         let f = try seeded(F.entry("U", .uncertain, copySeen: true),
                            F.entry("C", .closed, priorRepeat: "all"))
         f.holdLaunch = true
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.toasts, [])
         // The restore seam runs inside reconcile: the sweep must not be finished yet,
         // so a play waiting in Rule 1 is still waiting.
         var finishedDuringReconcile: Bool?
-        f.onRestore = { [unowned f] _ in finishedDuringReconcile = f.coordinator.launchSweep.isFinished }
+        f.onRestore = { [unowned f] _ in finishedDuringReconcile = f.coordinator.launchReplay.isFinished }
         try XCTUnwrap(f.heldLaunchBody)()
         XCTAssertEqual(finishedDuringReconcile, false)
-        XCTAssertTrue(f.coordinator.launchSweep.isFinished)
+        XCTAssertTrue(f.coordinator.launchReplay.isFinished)
         XCTAssertEqual(f.toasts, [f.refused(discoverCopyLeftText(playlist: F.title))])
         XCTAssertEqual(f.restoreCalls, ["C"])
         XCTAssertEqual(try f.onDisk().first?.toldAtLaunch, true)
-        XCTAssertEqual(f.events.prefix(2), ["sweep", "toast"])
+        XCTAssertEqual(f.events.first, "toast")
     }
 
     func testAnOrdinaryDiscoverPlayReconcilesAfterAdmission() throws {
         let f = try seeded(F.entry("C", .closed, priorShuffle: true),
                            F.entry("U", .uncertain, copySeen: true))
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.restoreCalls, ["C"])                    // the launch reconcile
         XCTAssertEqual(f.toasts.count, 1)
 
@@ -486,7 +486,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
             }
         }
         let f = try seeded(F.entry("C", .closed, priorShuffle: true))
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         XCTAssertEqual(f.restoreCalls, ["C"])
 
         let outcome = f.coordinator.requestSpanDACPlay(
@@ -500,10 +500,10 @@ final class DiscoverCopyReconcileTests: XCTestCase {
     func testWithoutCopySeamsNothingIsReconciledAndNoJournalIsRead() {
         let journal = InMemoryDiscoverCopyJournalStore(entries: [F.entry("C", .closed, priorShuffle: true)])
         let f = F(journal: journal, wired: false)
-        f.coordinator.startLaunchSweep()
+        f.coordinator.startLaunchReplay()
         _ = f.coordinator.requestPlay(title: "Album", catalogIDs: ["1"], disableShuffle: false)
         XCTAssertEqual(journal.events, [])
         XCTAssertEqual(f.restoreCalls, [])
-        XCTAssertTrue(f.coordinator.launchSweep.isFinished)
+        XCTAssertTrue(f.coordinator.launchReplay.isFinished)
     }
 }

@@ -305,8 +305,8 @@ func runShell(noMouse: Bool = false) {
             if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
         })
     }
-    // One owner for Discover containers: admission after the launch sweep,
-    // protection at exit, confirmation of ownership in between
+    // One owner for Discover containers: admission after the launch replay,
+    // confirmation of ownership after it
     // (docs/plans/2026-09-03-discover-lifecycle-design.md).
     // Discover makes no temporary copies any more (Option B). Recovery alone
     // finishes the ones an earlier version's journal names
@@ -605,11 +605,10 @@ func runShell(noMouse: Bool = false) {
     // Sweep temp queue playlists left by a prior session (sparing the one still
     // playing). Off-main so a slow Music doesn't delay first paint.
     DispatchQueue.global().async { sweepQueuePlaylists(backend: backend) }
-    // Same sweep for Discover's temp playlists, containers only, owned by the
-    // lifecycle coordinator: it marks the sweep running BEFORE returning, so a
-    // Discover play requested from here on waits for it to finish rather than
-    // racing it (Rule 1). The body still runs off-main for the same reason.
-    discoverLifecycle.startLaunchSweep()
+    // Finish the Discover copies an earlier version's journal names, off-main
+    // for the same reason. Nothing is deleted by name: a `__discover__ `
+    // playlist no record explains waits for `music playlist cleanup`.
+    discoverLifecycle.startLaunchReplay()
     defer {
         // Rule 2, phase 1, FIRST: close admission before the poller's bounded
         // wait, so nothing queued behind `q` can mint a name and start a
@@ -625,13 +624,7 @@ func runShell(noMouse: Bool = false) {
         // running, so a correction is not cut off with its pause held, and
         // releases a follower pause it still holds.
         macRoute.shutdown()
-        // Rule 2, phase 2: sweep Discover temp playlists now that the poller
-        // is confirmed stopped, i.e. this is a genuine exit — never on a
-        // mid-session stop event: the poller tolerates four consecutive
-        // stopped polls because inter-track gaps look like stops, and
-        // sweeping on a false stop would churn a live queue. The names of
-        // every transaction this session could not confirm as its own travel
-        // into the script as protected.
+        // Rule 2, phase 2: a launch replay still running gets a bounded wait.
         discoverLifecycle.finishExit()
         // Delete this session's per-album art temp files (/tmp/music-now-art-*.dat)
         // now that the poller thread is confirmed stopped — a graceful exit

@@ -199,7 +199,7 @@ final class WAlbumWorld {
         runtime = composed
         let coordinator = makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend(), status: status,
                                                            copy: composed.copy, album: composed.album)
-        coordinator.completeLaunchSweep(.swept)
+        coordinator.completeLaunchReplay()
         lifecycle = coordinator
     }
 

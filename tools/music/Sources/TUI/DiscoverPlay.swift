@@ -8,9 +8,9 @@
 // evidence would delete music they deliberately added. Apple exposes no
 // authorship for a library row, and no lock helps, because the user is not a
 // transaction. So the songs this feature adds stay in the library,
-// permanently. Only the temp playlist CONTAINER is ever removed later, by
-// its own name prefix — exactly as the shipped `sweepQueuePlaylists` does for
-// `__queue__ `.
+// permanently. Only the temp playlist CONTAINER is ever removed later, by what
+// the journal proves or on the person's yes (`music playlist cleanup`), never
+// by its name alone.
 import Foundation
 
 let discoverPlaylistPrefix = "__discover__ "
@@ -183,9 +183,7 @@ enum DiscoverPlayOutcome: Equatable {
     /// The create request threw. This does NOT mean nothing was created:
     /// `createPlaylist` throws `noData` after a successful HTTP response whose
     /// body lacks the expected id, and a transport failure is ambiguous about
-    /// server acceptance, so a container may exist. No play follows, so no
-    /// deletion can interrupt playback, and a later sweep collects whatever
-    /// did land.
+    /// server acceptance, so a container may exist. No play follows.
     case createFailed(String)
     case notReady                  // materialization timed out; playlist left behind
     case playFailed(String)

@@ -21,7 +21,7 @@
 import Foundation
 
 /// The transaction-table token for a copy play (CHOSEN, score 1.3). Never a
-/// playlist name, so it matches nothing in a `__discover__` name sweep.
+/// playlist name.
 func discoverCopyToken(_ id: UUID) -> String { "copy:" + id.uuidString }
 
 /// S0a for a copy play: nil lets it through. Otherwise the sentence is posted
