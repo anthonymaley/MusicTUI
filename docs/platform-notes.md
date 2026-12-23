@@ -414,7 +414,8 @@ it only lists them. Open recovery records are left to legacy recovery.
 
 Cleanup deletes playlists starting with `__temp__` or `__album__ ` (with
 the space) without asking, even ones you made. Playing or paused playlists
-are protected across all three prefixes.
+are protected across all three prefixes. Playing a song or album from the
+command line also deletes unused `__album__ ` playlists.
 
 ## `play playlist` is bounded, `play track N of playlist` is not
 
