@@ -60,8 +60,9 @@ The music CLI has two backends:
 
 ## When Bridge is the selected output
 
-MusicTUI can also play through Bridge, its own built-in player, instead of
-Music.app — chosen from the TUI's **Output** tab. Check which one is active
+MusicTUI can also play through MusicTUI Companion (coming soon, called Bridge
+below), a separate app that is both a data source and an output, instead of
+Music.app. It is chosen from the TUI's **Output** tab. Check which one is active
 with `music now --json`: Bridge selected adds `"output": "bridge"`; nothing
 there means Music.app.
 
@@ -164,8 +165,8 @@ current track isn't what Bridge is playing: bare `music similar`, `music
 suggest`, `music new-releases --like-current`, `music add --to` with no song,
 `music remove`, `music love`/`music unlove`. Name the song explicitly instead.
 
-Music.app mode is exactly as it ships; none of the above applies unless
-Bridge is the selected output.
+With MusicTUI as both data source and output, none of the above applies. With
+Companion as the data source, its data limits apply on the MusicTUI output too.
 
 ## Playback (no auth for local playback)
 
@@ -346,7 +347,7 @@ music playlist create-from "Song1" "Artist1" "Song2" "Artist2" --name "My Mix"  
 music playlist cleanup                        # get approval first (see below)
 ```
 
-**Warning:** `music playlist cleanup` deletes playlists whose names start with `__temp__` or `__album__ ` (including the trailing space) without asking, even ones you made. It protects playing or paused playlists. Before running cleanup, check the local Music app’s playlist names for both prefixes, show the user any matches and get their explicit OK. Never assume a matching playlist belongs to MusicTUI. In an interactive terminal, cleanup lists eligible old `__discover__ ` playlists and asks before deleting them. Without a terminal it only lists those leftovers. Get separate approval before answering yes.
+**Warning:** `music playlist cleanup` deletes playlists whose names start with `__temp__` or `__album__ ` (including the trailing space) without asking, even ones you made. It protects playing or paused playlists. Playing a song or album with `music play` also deletes unused `__album__ ` playlists without asking. Before running cleanup, check the local Music app’s playlist names for both prefixes, show the user any matches and get their explicit OK. Never assume a matching playlist belongs to MusicTUI. In an interactive terminal, cleanup lists eligible old `__discover__ ` playlists and asks before deleting them. Without a terminal it only lists those leftovers. Get separate approval before answering yes.
 
 ## Discovery (requires user token)
 
@@ -372,7 +373,7 @@ music mix --artists "Fouk,Floating Points" --count 20 --name "Friday Mix"  # mix
 music                                         # unified shell: Now / Discover / Library / Playlists / Radio / Output tabs
 ```
 
-Bare `music` is the main interactive surface: a tabbed shell with **Now**, **Discover**, **Library**, **Playlists**, **Radio**, and **Output** tabs. (`music now` / `music now --json` and `music playlist <subcommand>` are non-interactive CLI commands, documented above.) Four one-shot quick pickers also exist for terminal/slash-command use: bare `music speaker` (AirPlay picker), bare `music volume` (mixer), and the `music similar` / `music suggest` result pickers.
+Bare `music` is the main interactive surface: a tabbed shell with **Now**, **Discover**, **Library**, **Playlists**, **Radio**, and **Output** tabs. (`music now` also opens it when run in a terminal; use `music now --json`, or pipe `music now`, for a single snapshot. `music playlist <subcommand>` is a non-interactive CLI command, documented above.) Four one-shot quick pickers also exist for terminal/slash-command use: bare `music speaker` (AirPlay picker), bare `music volume` (mixer), and the `music similar` / `music suggest` result pickers.
 
 TUI behavior: the Now tab shows the current album context; selecting a playlist on the Playlists tab pins it on the Now tab. Cursor movement is local and fast. On the Output tab, toggling a speaker on while playing verifies the route and toasts if it couldn't be verified. The Library tab (no token needed) browses your library in three sub-views: Artists, Albums, Songs (opens on Artists), switched with `[`/`]`; Enter opens an album's tracks (or drills Artist → their albums → tracks), `p` plays and `s` shuffles the item in focus. On the Artists list, `a` cycles a track-count filter: All → 12″/EP (artists with a 2 to 5 track release) → Albums (artists with a 6+ track album), separating 12″s/EPs from full-album deep cuts; the raw list otherwise includes every artist with any library track (even one pulled in by a single playlist song). Library and Playlists heroes show real cover art (fetched once, disk-cached; gradient placeholder while loading or when no cover can be found).
 
@@ -384,9 +385,9 @@ With Shuffle off, you can jump forward or backward in Up Next when Apple’s Mus
 
 On MusicTUI output with Companion data, Discover and search play library songs without asking. The prompt offers `[A]` only for confirmed missing songs, which stay in the library. `[Esc]` cancels. If only some arrive, choose `[Enter] Play available (N/M)`, `[C] Check again` or `[Esc] Cancel`. The standing rule still applies.
 
-The Radio tab browses **Favorites · Live · Personal** stations, switched with `[`/`]` (Favorites needs no token; Live and Personal need a developer token). `Enter`/`→` plays, `f` favorites/unfavorites, `/` opens a catalog search (hits land in the list, `Esc` clears back to the sub-view), `a` opens an add-by-URL field: paste a station URL to favorite it directly; anything that isn't a URL redirects to `/` instead of being guessed at. Only `↑↓`/`j`/`k` and `Enter`/`→`/`l` are wired; no page/home/end jumps.
+The Radio tab browses **Favorites · Live · Personal** stations, switched with `[`/`]` (Favorites needs no token; Live and Personal need a developer token). `Enter` plays, `f` favorites/unfavorites, `/` opens a catalog search (hits land in the list, `Esc` clears back to the sub-view), `a` opens an add-by-URL field: paste a station URL to favorite it directly; anything that isn't a URL redirects to `/` instead of being guessed at. Only `↑↓`/`j`/`k` and `Enter` move and play; no page/home/end jumps.
 
-TUI controls: `1/2/3/4/5/6` switch tabs (Now / Discover / Library / Playlists / Radio / Output), `Tab`/`Shift-Tab` cycle tabs, `[`/`]` switch Library sub-view or Radio Favorites/Live/Personal, `↑↓` navigate (`PgUp/PgDn/Home/End` for long lists, Now/Playlists/Output/Library only), `Enter` play/open selected, `←→` seek (Now) or volume (Output), `Space` pause, `</>` previous/next track (full up/down through the playlist), `z` shuffle-play (`s`/`m`/`r`/`g` shuffle/order/repeat/Genius on Now), `l` favorite (Now), `f` favorite (Radio), `+/-` volume, `n` next-up options (Now), `/` filter playlists (arrows navigate while typing) or search the Radio catalog (Enter runs the search), `Esc` back, `q` or `Ctrl-C` quit (Ctrl-C quits even from inside a search or filter field). Playlist track-play requires Music's Autoplay (∞) turned OFF: it drives playback track-by-track and needs each track to stop at its end. CLI album playback (`music play --album`) is bounded the same way and needs the same setting.
+TUI controls: `1/2/3/4/5/6` switch tabs (Now / Discover / Library / Playlists / Radio / Output), `Tab`/`Shift-Tab` cycle tabs, `[`/`]` switch Library sub-view or Radio Favorites/Live/Personal, `↑↓` navigate (`PgUp/PgDn/Home/End` for long lists, Now/Playlists/Output/Library only), `Enter` play/open selected, `←→` switch focus (Now) or adjust volume (Output), `[`/`]` seek 30 seconds (Now), `Space` pause, `</>` previous/next track (full up/down through the playlist), `z` shuffle-play (`s`/`m`/`r`/`g` shuffle/order/repeat/Genius on Now), `l` favorite (Now), `f` favorite (Radio), `+/-` volume, `n` next-up options (Now), `/` filter playlists (arrows navigate while typing) or search the Radio catalog (Enter runs the search), `Esc` back, `q` or `Ctrl-C` quit (Ctrl-C quits even from inside a search or filter field). Playlist track-play requires Music's Autoplay (∞) turned OFF: it drives playback track-by-track and needs each track to stop at its end. CLI album playback (`music play --album`) is bounded the same way and needs the same setting.
 
 ## Result Cache
 
