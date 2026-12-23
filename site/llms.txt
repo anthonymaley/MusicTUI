@@ -31,4 +31,4 @@ Playback, AirPlay, local library browsing, and local library search do not requi
 - Comparison: https://musictui.com/compare.html
 - Source and full reference: https://github.com/anthonymaley/musictui
 
-Content checked against the v3.20.8 reference on 2026-10-17. Repository documentation is authoritative for later releases.
+Check the release notes and repository documentation for version-specific details.
