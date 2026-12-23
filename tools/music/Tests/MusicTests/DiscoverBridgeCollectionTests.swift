@@ -9,8 +9,7 @@ import XCTest
 /// coordinator where the play should go. Each test here fails if the guard is
 /// reinstated or the branch is bypassed.
 ///
-/// No network and no AppleScript: the feed's fetch and the lifecycle's side
-/// effects are injected.
+/// No network and no AppleScript: the feed's fetch is injected.
 final class DiscoverBridgeCollectionTests: XCTestCase {
 
     // MARK: - Harness
@@ -58,37 +57,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
                      fetch: { _ in Data(Self.albumTracksJSON.utf8) })
     }
 
-    /// A lifecycle that records the ids it was asked to create and then stops.
-    ///
-    /// **Why `create` throws.** These tests assert WHICH branch ran, not that
-    /// the Music.app transaction completes — `DiscoverLifecycleTests` owns that,
-    /// with its own clock. Letting the real coordinator proceed past `create`
-    /// here makes it poll readiness against a stub scheduler and spin forever
-    /// (measured: a 600s timeout). Throwing returns `.createFailed` immediately,
-    /// after the ids have been captured, which is exactly the observation this
-    /// file needs and nothing more.
-    private enum StopAfterCreate: Error { case stop }
-
-    private func lifecycle(playsRecorded: @escaping ([String]) -> Void) -> DiscoverLifecycleCoordinator {
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in playsRecorded(ids); throw StopAfterCreate.stop },
-            readCount: { _ in 0 },
-            play: { _ in },
-            confirmRead: { _ in "" },
-            post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() },
-                                         deadline: { _ in Date() },
-                                         delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        // `admit` waits for the launch sweep to FINISH before it will mint a
-        // transaction, so a coordinator that never ran one blocks every play
-        // (measured: the 600s hang above). Production runs it at startup.
-        c.completeLaunchReplay()
-        return c
-    }
-
     private func scene(mode: PlaybackMode, wire: Wire, status: StatusStore,
-                       lifecycle: DiscoverLifecycleCoordinator,
                        feed: DiscoverFeed? = nil,
                        routingOut: ((RoutingCoordinator) -> Void)? = nil) -> DiscoverScene {
         let store = PlaybackModeStore(path: NSTemporaryDirectory() + "mode-\(UUID().uuidString).json")
@@ -100,7 +69,6 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         return DiscoverScene(feed: feed ?? self.feed(), status: status,
                              actions: ActionRunner(status: status),
                              api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                             lifecycle: lifecycle,
                              routing: routing)
     }
 
@@ -110,15 +78,6 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
             if check() { return }
             usleep(10_000)
         }
-    }
-
-    /// The ids arrive on ActionRunner's queue while the test polls, so they
-    /// cross a thread boundary and need a lock.
-    private final class Recorder {
-        private let lock = NSLock()
-        private var stored: [String] = []
-        func set(_ v: [String]) { lock.lock(); stored = v; lock.unlock() }
-        var ids: [String] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
     private var albumRow: DiscoverItem {
@@ -131,8 +90,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     /// The binding: in Bridge mode the whole rail reaches the wire as ids.
     func testPlayAllFromRailInBridgeModeQueuesTheContainersIDs() {
         let wire = Wire()
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }))
+        let s = scene(mode: .source, wire: wire, status: StatusStore())
 
         s.playAllFromRail(albumRow)
         settle { !wire.queued.isEmpty }
@@ -147,17 +105,14 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     /// one a playlist gets.
     func testPlayAllFromRailInMusicAppModeRefusesAnAlbumAndCreatesNothing() {
         let wire = Wire()
-        let created = Recorder()
         let status = StatusStore()
-        let s = scene(mode: .musicApp, wire: wire, status: status,
-                      lifecycle: lifecycle(playsRecorded: { created.set($0) }))
+        let s = scene(mode: .musicApp, wire: wire, status: status)
 
         s.playAllFromRail(albumRow)
         settle { status.current() != nil }
 
         XCTAssertEqual(status.current()?.text, DiscoverScene.webDataPlayRefused("An Album"))
         XCTAssertEqual(status.current()?.staysUntilStateChange, true)
-        XCTAssertEqual(created.ids, [], "the web-service playlist was made")
         XCTAssertTrue(wire.queued.isEmpty, "MusicTUI's own data with the MusicTUI output sent a SpanDAC request")
     }
 
@@ -165,9 +120,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     func testPlayAllFromRailInMusicAppModeRefusesAPlaylistAndBuildsNothing() {
         let status = StatusStore()
         let wire = Wire()
-        let created = Recorder()
-        let s = scene(mode: .musicApp, wire: wire, status: status,
-                      lifecycle: lifecycle(playsRecorded: { created.set($0) }))
+        let s = scene(mode: .musicApp, wire: wire, status: status)
         let playlistRow = DiscoverItem(id: "pl.u-abc", name: "A Playlist", subtitle: nil, url: nil,
                                        artworkURL: nil, detail: .playlist(description: nil))
 
@@ -175,7 +128,6 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         settle { status.current() != nil }
 
         XCTAssertEqual(status.current()?.text, DiscoverScene.webDataPlayRefused("A Playlist"))
-        XCTAssertEqual(created.ids, [], "the web-service playlist was made")
         XCTAssertTrue(wire.queued.isEmpty)
     }
 
@@ -201,10 +153,8 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     func testEnterInsideAnAlbumInMusicAppModeRefusesAndCreatesNothing() {
         for downs in [1, 2] {
             let wire = Wire()
-            let created = Recorder()
             let status = StatusStore()
-            let s = scene(mode: .musicApp, wire: wire, status: status,
-                          lifecycle: lifecycle(playsRecorded: { created.set($0) }), feed: albumRailFeed())
+            let s = scene(mode: .musicApp, wire: wire, status: status, feed: albumRailFeed())
             let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
             settle { _ = s.tick(snapshot: idle); return !s.rails.isEmpty }
             XCTAssertFalse(s.rails.isEmpty, "the rails never loaded")
@@ -218,7 +168,6 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
 
             XCTAssertEqual(status.current()?.text, DiscoverScene.webDataPlayRefused("An Album"), "row \(downs)")
             XCTAssertEqual(status.current()?.staysUntilStateChange, true)
-            XCTAssertEqual(created.ids, [], "the web-service playlist was made (row \(downs))")
             XCTAssertTrue(wire.queued.isEmpty)
         }
     }
@@ -233,8 +182,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         let wire = Wire()
         wire.reply = #"{"ok":true,"op":"slice.queue","queue_token":"qd-1","status":{"playback":"playing","title":"S1","artist":"A"}}"#
         var routing: RoutingCoordinator?
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }), routingOut: { routing = $0 })
+        let s = scene(mode: .source, wire: wire, status: StatusStore(), routingOut: { routing = $0 })
 
         s.playAllFromRail(albumRow)
         settle { routing?.spanDACPlay() != nil }
@@ -253,8 +201,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         let wire = Wire()
         wire.reply = #"{"ok":true,"op":"slice.queue","queue_token":"qd-2","status":{"playback":"playing","title":"S2","artist":"A"}}"#
         var routing: RoutingCoordinator?
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }), routingOut: { routing = $0 })
+        let s = scene(mode: .source, wire: wire, status: StatusStore(), routingOut: { routing = $0 })
         let rows = [MusicRow(id: "802", title: "S2", artist: "A", album: nil, kind: .song),
                     MusicRow(id: "803", title: "S3", artist: "A", album: nil, kind: .song)]
 
@@ -272,8 +219,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         let wire = Wire()
         wire.reply = #"{"ok":true,"op":"slice.queue","queue_token":"qd-3","skipped_unavailable":1,"status":{"playback":"playing","title":"S1","artist":"A"}}"#
         var routing: RoutingCoordinator?
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }), routingOut: { routing = $0 })
+        let s = scene(mode: .source, wire: wire, status: StatusStore(), routingOut: { routing = $0 })
 
         s.playAllFromRail(albumRow)
         settle { routing?.spanDACPlay() != nil }
@@ -294,8 +240,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         wire.reply = #"{"ok":false,"op":"slice.queue","error":{"kind":"bad_request","detail":"nope"}}"#
         var routing: RoutingCoordinator?
         let status = StatusStore()
-        let s = scene(mode: .source, wire: wire, status: status,
-                      lifecycle: lifecycle(playsRecorded: { _ in }), routingOut: { routing = $0 })
+        let s = scene(mode: .source, wire: wire, status: status, routingOut: { routing = $0 })
 
         s.playAllFromRail(albumRow)
         settle { status.current() != nil }
@@ -311,8 +256,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     /// semantics exist yet"); `slice.queue` is that queue.
     func testASelectedSliceInBridgeModeQueuesEveryIDInOrder() {
         let wire = Wire()
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }))
+        let s = scene(mode: .source, wire: wire, status: StatusStore())
 
         s.playCatalogSlice(catalogIDs: ["802", "803"], containerTitle: "An Album", trackName: "S2")
         settle { !wire.queued.isEmpty }
@@ -323,8 +267,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     /// A one-row slice is still a queue request, which the app completes at once.
     func testALastRowSliceIsStillAQueueRequest() {
         let wire = Wire()
-        let s = scene(mode: .source, wire: wire, status: StatusStore(),
-                      lifecycle: lifecycle(playsRecorded: { _ in }))
+        let s = scene(mode: .source, wire: wire, status: StatusStore())
 
         s.playCatalogSlice(catalogIDs: ["803"], containerTitle: "An Album", trackName: "S3")
         settle { !wire.queued.isEmpty }
@@ -336,16 +279,13 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
     /// instead of building the container.
     func testASelectedSliceInMusicAppModeRefusesAndBuildsNothing() {
         let wire = Wire()
-        let created = Recorder()
         let status = StatusStore()
-        let s = scene(mode: .musicApp, wire: wire, status: status,
-                      lifecycle: lifecycle(playsRecorded: { created.set($0) }))
+        let s = scene(mode: .musicApp, wire: wire, status: status)
 
         s.playCatalogSlice(catalogIDs: ["802", "803"], containerTitle: "An Album", trackName: "S2")
         settle { status.current() != nil }
 
         XCTAssertEqual(status.current()?.text, DiscoverScene.webDataPlayRefused("An Album"))
-        XCTAssertEqual(created.ids, [])
         XCTAssertTrue(wire.queued.isEmpty, "MusicTUI's own data with the MusicTUI output sent a SpanDAC request")
     }
 
@@ -355,8 +295,7 @@ final class DiscoverBridgeCollectionTests: XCTestCase {
         let wire = Wire()
         wire.reply = #"{"ok":false,"op":"slice.queue","error":{"kind":"too_many","detail":"142 songs requested, limit 100"}}"#
         let status = StatusStore()
-        let s = scene(mode: .source, wire: wire, status: status,
-                      lifecycle: lifecycle(playsRecorded: { _ in }))
+        let s = scene(mode: .source, wire: wire, status: status)
 
         s.playAllFromRail(albumRow)
         settle { status.current() != nil }

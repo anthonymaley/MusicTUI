@@ -43,143 +43,11 @@ final class DiscoverFromHereTypesTests: XCTestCase {
         XCTAssertEqual(item.length, .absent)
     }
 
-    // MARK: preflight
-
-    private let ok: RowLength = .milliseconds(1000)
-
-    func testPreflightCapabilityFalse() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: false, rows: dfhRows([ok]), selected: 0),
-                       .updateSpanDAC)
-    }
-
-    func testPreflightAbsentOnEveryRow() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([.absent, .absent]), selected: 0),
-                       .updateSpanDAC)
-    }
-
-    func testPreflightAbsentOnOneRowOnly() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([ok, ok, .absent]), selected: 0),
-                       .updateSpanDAC)
-    }
-
-    func testPreflightNullOnSelectedRow() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([ok, .null, ok]), selected: 1),
-                       .noLength(title: "Song 2"))
-    }
-
-    func testPreflightNullOnARowBeforeSelected() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([ok, .null, ok]), selected: 2),
-                       .noLength(title: "Song 2"))
-    }
-
-    func testPreflightNullOnlyAfterSelectedPasses() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([ok, ok, .null]), selected: 1),
-                       .pass)
-    }
-
-    func testPreflightMalformedOnAnyRow() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([ok, ok, .malformed]), selected: 0),
-                       .malformedLength)
-    }
-
-    func testPreflightOrderMalformedBeforeNull() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([.null, .malformed]), selected: 0),
-                       .malformedLength)
-    }
-
-    func testPreflightOrderAbsentBeforeMalformed() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([.malformed, .absent]), selected: 0),
-                       .updateSpanDAC)
-    }
-
-    func testPreflightOrderCapabilityBeforeRange() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: false, rows: dfhRows([ok]), selected: 9),
-                       .updateSpanDAC)
-    }
-
-    func testPreflightOrderRangeBeforeAbsent() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true,
-                                                     rows: dfhRows([.absent]), selected: 5),
-                       .selectionOutOfRange)
-    }
-
-    func testPreflightSelectionOutOfRange() {
-        let rows = dfhRows([ok, ok])
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true, rows: rows, selected: -1),
-                       .selectionOutOfRange)
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true, rows: rows, selected: 2),
-                       .selectionOutOfRange)
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true, rows: [], selected: 0),
-                       .selectionOutOfRange)
-    }
-
-    func testPreflightPass() {
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true, rows: dfhRows([ok, ok]), selected: 1),
-                       .pass)
-    }
-
-    func testPreflightNilSubtitleIsNotAPreflightMatter() {
-        var rows = dfhRows([ok])
-        rows[0] = DiscoverItem(id: "1", name: "N", subtitle: nil, url: nil, artworkURL: nil,
-                               detail: .song, length: ok)
-        XCTAssertEqual(discoverPlayFromHerePreflight(offersCatalogPlaylist: true, rows: rows, selected: 0), .pass)
-    }
-
     // MARK: wordings
 
-    func testRefusalTextsNameTheTitleOrPlaylistTheyAreGiven() {
-        let refusals: [DiscoverCopyRefusal] = [
-            .notReady, .countChanged, .unconfirmed(title: "TTT"), .sourceChanged, .modes,
-            .firstPlayUnconfirmed, .landing(title: "TTT"), .wontPlay(title: "TTT"),
-        ]
-        for refusal in refusals {
-            let text = discoverCopyRefusalText(refusal, playlist: "PPP")
-            XCTAssertNotNil(text, "\(refusal)")
-            if refusal == .sourceChanged {
-                XCTAssertEqual(text, sourceChangedNothingPlayed)
-            } else if case .wontPlay = refusal {
-                XCTAssertTrue(text!.contains("TTT"), "\(refusal)")
-            } else if case .unconfirmed = refusal {
-                XCTAssertTrue(text!.contains("TTT") && text!.contains("PPP"), "\(refusal)")
-            } else if case .landing = refusal {
-                XCTAssertTrue(text!.contains("TTT") && text!.contains("PPP"), "\(refusal)")
-            } else {
-                XCTAssertTrue(text!.contains("PPP"), "\(refusal)")
-            }
-        }
-    }
-
-    func testSupersededHasNoText() {
-        XCTAssertNil(discoverCopyRefusalText(.superseded, playlist: "PPP"))
-    }
-
     func testIndividualWordingsNameWhatTheyAreGiven() {
-        XCTAssertTrue(discoverNoLengthText(title: "TTT").contains("'TTT'"))
-        XCTAssertTrue(discoverSeveralCopiesText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverCopyNoIDText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverJournalUnwritableText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverAddRefusedText(playlist: "PPP").contains("'PPP'"))
         XCTAssertTrue(discoverCopyLeftText(playlist: "PPP").contains("'PPP'"))
         XCTAssertTrue(discoverCopyMaybeAddedText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverCopyChangedText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverCopyBusyText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverAddingText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverWaitingText(playlist: "PPP").contains("'PPP'"))
-        XCTAssertTrue(discoverPositioningText(title: "TTT").contains("'TTT'"))
-        XCTAssertFalse(discoverMalformedLengthText.isEmpty)
-    }
-
-    func testNotReadyIsTheShippedSentence() {
-        XCTAssertEqual(discoverCopyRefusalText(.notReady, playlist: "Mix"),
-                       "'Mix' is still loading — try again in a moment.")
     }
 
     // MARK: journal entry coding
@@ -266,7 +134,6 @@ final class DiscoverFromHereTypesTests: XCTestCase {
     }
 
     func testTimingConstants() {
-        XCTAssertEqual(DiscoverCopyTiming.readinessBound, 45)
         XCTAssertEqual(DiscoverCopyTiming.scriptTimeout, 5)
         XCTAssertEqual(spandacCatalogPlaylistCapability, "library.catalog_playlist")
     }
@@ -274,39 +141,24 @@ final class DiscoverFromHereTypesTests: XCTestCase {
     // MARK: the fakes
 
     func testFakeJournalRecordsOrderAndFailsChosenWrites() throws {
-        let store = InMemoryDiscoverCopyJournalStore()
         let entry = DiscoverCopyEntry(txn: "T", playlistID: "pl.x", title: "M", state: .intent, hex: nil,
                                       copiesRead: 0, watching: false, copySeen: false, toldAtLaunch: false,
                                       priorShuffle: nil, priorRepeat: nil, createdAt: 1, updatedAt: 1)
-        try store.insert(entry)
+        let store = InMemoryDiscoverCopyJournalStore(entries: [entry])
         store.failWrites = { $0 == "update:T:owned" }
         XCTAssertThrowsError(try store.update(txn: "T") { $0.state = .owned }) {
             XCTAssertEqual($0 as? DiscoverCopyJournalError, .writeFailed("injected"))
         }
         XCTAssertEqual(try store.entries().first?.state, .intent)
-        XCTAssertEqual(store.events, ["insert:T", "update:T!", "entries"])
+        XCTAssertEqual(store.events, ["update:T!", "entries"])
     }
 
-    func testFakeGateScriptsTheNthCall() {
-        let fake = FakeDiscoverCopyGate(scripted: [2: .superseded])
-        var ran = 0
-        XCTAssertEqual(fake.gate { ran += 1 }, .ran)
-        XCTAssertEqual(fake.gate { ran += 1 }, .superseded)
-        XCTAssertEqual(fake.gate { ran += 1 }, .ran)
-        XCTAssertEqual(ran, 2)
-        XCTAssertEqual(fake.calls, [.ran, .superseded, .ran])
-    }
-
-    func testFakeOpsQueueAndCalls() throws {
-        let ops = FakeCatalogPlaylistOps()
-        ops.copiesResults = [.success([]), .success([CatalogPlaylistCopy(alias: "1")])]
-        var hooked = false
-        ops.onAdd = { hooked = true }
-        XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a"), [])
-        XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a").count, 1)
-        XCTAssertEqual(try ops.copies(ofCatalogPlaylist: "pl.a").count, 1)
-        _ = try ops.addCatalogPlaylist(id: "pl.a", consent: testCatalogPlaylistConsent("pl.a"))
-        XCTAssertTrue(hooked)
-        XCTAssertEqual(ops.calls, ["copies:pl.a", "copies:pl.a", "copies:pl.a", "add:pl.a"])
+    func testFakePlaylistCopiesQueueAndCalls() throws {
+        let fake = FakePlaylistCopies()
+        fake.copiesResults = [.success([]), .success([CatalogPlaylistCopy(alias: "1")])]
+        XCTAssertEqual(try fake.copies(ofCatalogPlaylist: "pl.a"), [])
+        XCTAssertEqual(try fake.copies(ofCatalogPlaylist: "pl.a").count, 1)
+        XCTAssertEqual(try fake.copies(ofCatalogPlaylist: "pl.a").count, 1)
+        XCTAssertEqual(fake.calls, ["copies:pl.a", "copies:pl.a", "copies:pl.a"])
     }
 }

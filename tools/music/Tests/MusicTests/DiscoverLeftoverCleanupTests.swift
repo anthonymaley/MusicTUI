@@ -192,17 +192,6 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
             }
         }
         XCTAssertEqual(matching, ["DiscoverLeftoverCleanup.swift"], "one reader of the name, and it only lists")
-        let lifecycle = try code(sources.appendingPathComponent("TUI/DiscoverLifecycle.swift"))
-        XCTAssertFalse(lifecycle.contains("delete"))
         XCTAssertFalse(playlistCleanupScript().contains(discoverPlaylistPrefix))
-    }
-
-    /// The scripts that play a container by its persistent ID delete nothing.
-    func testThePersistentIDScriptsDeleteNothing() {
-        let hex = "0000000000000F01"
-        for script in discoverPlayScripts(persistentID: hex, disableShuffle: true)
-            + [discoverTrackCountScript(persistentID: hex), discoverConfirmationScript(persistentID: hex)] {
-            XCTAssertFalse(script.contains("delete"), script)
-        }
     }
 }

@@ -65,17 +65,6 @@ final class DiscoverBridgeFeedBindingTests: XCTestCase {
         }
     }
 
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
-
     private func scene(mode: PlaybackMode, wire: Wire, status: StatusStore = StatusStore(),
                        feed: DiscoverFeed? = nil, api: RESTAPIBackend? = nil) -> DiscoverScene {
         let store = PlaybackModeStore(path: NSTemporaryDirectory() + "mode-\(UUID().uuidString).json")
@@ -84,7 +73,7 @@ final class DiscoverBridgeFeedBindingTests: XCTestCase {
                                          makeSource: { SourceAppClient(path: "/nonexistent",
                                                                        transport: wire.transport) })
         return DiscoverScene(feed: feed, status: status, actions: ActionRunner(status: status),
-                             api: api, lifecycle: lifecycle(), routing: routing)
+                             api: api, routing: routing)
     }
 
     private let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])

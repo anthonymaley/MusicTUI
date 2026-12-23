@@ -35,26 +35,10 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         rig.replies["slice.status"] = noDACStatus
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let log = SceneLifecycleLog()
         let mac = FakeSpanDACMac(library: FakeAppleLibrary())
         mac.outputDAC = "not_connected"
-        log.mac = mac
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let lifecycle = DiscoverLifecycleCoordinator(seams: seams)
-        lifecycle.completeLaunchReplay()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle, routing: rig.coordinator(), opener: SceneRecordingOpener())
+                                  routing: rig.coordinator(), opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         let queue = wireOptionB(scene)
         scene.libraryOps = mac.client
@@ -78,7 +62,6 @@ final class MusicTUIOutputWithoutADACTests: XCTestCase {
         XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901", "902"])
         XCTAssertEqual(queue.hexes.count, 1, "queued by identity")
-        XCTAssertEqual(log.played, [], "a container played")
         XCTAssertFalse(status.current()?.text.contains("DAC") ?? false,
                        "got: \(String(describing: status.current()?.text))")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)

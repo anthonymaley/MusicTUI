@@ -30,6 +30,9 @@ final class DiscoverCopyJournalTests: XCTestCase {
                           priorShuffle: priorShuffle, priorRepeat: priorRepeat, createdAt: 10, updatedAt: 10)
     }
 
+    /// Entries an earlier version wrote.
+    private func seed(_ entries: DiscoverCopyEntry...) throws { try seedDiscoverJournal(entries, at: paths) }
+
     private func store() -> FileDiscoverCopyJournalStore { FileDiscoverCopyJournalStore(paths: paths) }
 
     private func mode(_ url: URL) -> mode_t {
@@ -55,9 +58,9 @@ final class DiscoverCopyJournalTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.directory.path))
     }
 
-    func testInsertIsOnDiskAsFormatOneWithPrivateModes() throws {
-        try store().insert(entry("A", .intent))
-        try store().insert(entry("B", .owned, hex: "00000000000000AB"))
+    func testAnUpdateIsOnDiskAsFormatOneWithPrivateModes() throws {
+        try seed(entry("A", .intent), entry("B", .listening, hex: "00000000000000AB"))
+        try store().update(txn: "B") { $0.watching = true }
 
         XCTAssertEqual(mode(paths.directory), 0o700)
         XCTAssertEqual(mode(paths.journal), 0o600)
@@ -68,18 +71,18 @@ final class DiscoverCopyJournalTests: XCTestCase {
         XCTAssertEqual(rows.map { $0["txn"] as? String }, ["A", "B"])
         XCTAssertEqual(rows[1]["playlist_id"] as? String, "pl.x")
         XCTAssertEqual(rows[1]["copies_read"] as? Int, 0)
+        XCTAssertEqual(rows[1]["watching"] as? Bool, true)
         // Sorted keys: "entries" precedes "format".
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
         XCTAssertTrue(text.hasPrefix("{\"entries\":["))
 
         // A second store on the same paths reads what the first wrote, in creation order.
         XCTAssertEqual(try store().entries().map(\.txn), ["A", "B"])
-        XCTAssertEqual(try store().entries()[1], entry("B", .owned, hex: "00000000000000AB"))
     }
 
     func testUpdateRewritesOneEntryAndAnUnknownTxnIsNotFound() throws {
         let journal = store()
-        try journal.insert(entry("A", .intent))
+        try seed(entry("A", .intent))
         let updated = try journal.update(txn: "A") { $0.state = .owned; $0.hex = "0000000000000001" }
         XCTAssertEqual(updated.state, .owned)
         XCTAssertEqual(try store().entries().first?.hex, "0000000000000001")
@@ -88,19 +91,17 @@ final class DiscoverCopyJournalTests: XCTestCase {
 
     func testAWriteThatWouldBreakAnInvariantIsRefusedAndNothingChanges() throws {
         let journal = store()
-        try journal.insert(entry("A", .intent))
+        try seed(entry("A", .intent))
         let before = try Data(contentsOf: paths.journal)
-        assertThrows(.writeFailed("invariant")) { try journal.insert(self.entry("B", .owned)) }
-        assertThrows(.writeFailed("invariant")) { try journal.insert(self.entry("C", .intent, hex: "0000000000000001")) }
-        assertThrows(.writeFailed("invariant")) { try journal.insert(self.entry("D", .listening, hex: "abc")) }
         assertThrows(.writeFailed("invariant")) { try journal.update(txn: "A") { $0.state = .owned } }
-        assertThrows(.writeFailed("duplicate txn")) { try journal.insert(self.entry("A", .intent)) }
+        assertThrows(.writeFailed("invariant")) { try journal.update(txn: "A") { $0.hex = "0000000000000001" } }
+        assertThrows(.writeFailed("invariant")) { try journal.update(txn: "A") { $0.state = .listening; $0.hex = "abc" } }
         XCTAssertEqual(try Data(contentsOf: paths.journal), before)
     }
 
     func testAFailedWriteLeavesTheOldFile() throws {
         let journal = store()
-        try journal.insert(entry("A", .intent))
+        try seed(entry("A", .intent))
         let before = try Data(contentsOf: paths.journal)
 
         // The directory no longer takes a new file, so the write cannot reach its rename.
@@ -110,20 +111,18 @@ final class DiscoverCopyJournalTests: XCTestCase {
                 return XCTFail("expected writeFailed, got \(error)")
             }
         }
-        XCTAssertThrowsError(try journal.insert(entry("B", .intent)))
         XCTAssertEqual(chmod(paths.directory.path, 0o700), 0)
 
         XCTAssertEqual(try Data(contentsOf: paths.journal), before)
         XCTAssertEqual(try store().entries(), [entry("A", .intent)])
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: paths.directory.path)
-        XCTAssertEqual(leftovers.sorted(), ["journal.json", "lock"])
+        XCTAssertEqual(leftovers.sorted(), ["journal.json", "lock"], "no half-written file is left")
     }
 
     func testDurableReplaceFailingBeforeTheRenameLeavesTheOldFile() throws {
         // The same property one layer down, with the store's own writer: a
         // temporary file that cannot be created throws before the rename.
-        let journal = store()
-        try journal.insert(entry("A", .intent))
+        try seed(entry("A", .intent))
         let before = try Data(contentsOf: paths.journal)
         XCTAssertEqual(chmod(paths.directory.path, 0o500), 0)
         XCTAssertThrowsError(try DurableFile.replace(paths.journal, with: Data("{}".utf8))) { error in
@@ -134,14 +133,14 @@ final class DiscoverCopyJournalTests: XCTestCase {
     }
 
     func testASecondStoreWhileTheLockIsHeldIsBusy() throws {
-        try store().insert(entry("A", .intent))
+        try seed(entry("A", .intent))
         let before = try Data(contentsOf: paths.journal)
         guard case .success(let held) = PlaySyncLock.acquire(paths.lock, waitingUpTo: 0) else {
             return XCTFail("could not take the lock")
         }
         let second = store()
         assertThrows(.busy) { _ = try second.entries() }
-        assertThrows(.busy) { try second.insert(self.entry("B", .intent)) }
+        assertThrows(.busy) { try second.update(txn: "A") { $0.watching = true } }
         held.release()
         XCTAssertEqual(try Data(contentsOf: paths.journal), before)
         XCTAssertEqual(try second.entries().map(\.txn), ["A"])
@@ -164,7 +163,6 @@ final class DiscoverCopyJournalTests: XCTestCase {
             try bytes.write(to: paths.journal)
             let journal = store()
             assertThrows(expected) { _ = try journal.entries() }
-            assertThrows(expected) { try journal.insert(self.entry("A", .intent)) }
             assertThrows(expected) { try journal.update(txn: "A") { $0.watching = true } }
             XCTAssertEqual(try Data(contentsOf: paths.journal), bytes, "overwrote: \(text)")
         }
@@ -183,28 +181,8 @@ final class DiscoverCopyJournalTests: XCTestCase {
             let bytes = try JSONEncoder().encode(Body(entries: [bad]))
             try bytes.write(to: paths.journal)
             assertThrows(.unreadable) { _ = try self.store().entries() }
-            assertThrows(.unreadable) { try self.store().insert(self.entry("B", .intent)) }
+            assertThrows(.unreadable) { try self.store().update(txn: "A") { $0.watching = true } }
             XCTAssertEqual(try Data(contentsOf: paths.journal), bytes)
         }
-    }
-
-    func testInsertPrunesOldClosedEntriesButNeverOnesWithModesOrUncertain() throws {
-        var seeded: [DiscoverCopyEntry] = [
-            entry("modes", .closed, priorShuffle: true),
-            entry("repeat", .closed, priorRepeat: "all"),
-            entry("unsure", .uncertain),
-            entry("pre", .preexisting, hex: "0000000000000002"),
-        ]
-        seeded += (1...25).map { entry("c\($0)", .closed) }
-        XCTAssertEqual(discoverCopyJournalPruned(seeded).count, 4 + 20)
-
-        let journal = store()
-        for item in seeded.prefix(24) { try journal.insert(item) }
-        XCTAssertEqual(try journal.entries().count, 24)          // 20 plain closed: nothing pruned yet
-        for item in seeded.dropFirst(24) { try journal.insert(item) }
-        try journal.insert(entry("new", .intent))
-
-        let kept = try journal.entries().map(\.txn)
-        XCTAssertEqual(kept, ["modes", "repeat", "unsure", "pre"] + (6...25).map { "c\($0)" } + ["new"])
     }
 }

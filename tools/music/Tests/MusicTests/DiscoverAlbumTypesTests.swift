@@ -6,38 +6,11 @@ import XCTest
 /// Pure: nothing here touches a file, a socket or Music.app.
 final class DiscoverAlbumTypesTests: XCTestCase {
 
-    private func item(_ detail: DiscoverItemDetail, id: String = "1440000001", name: String = "Blue") -> DiscoverItem {
-        DiscoverItem(id: id, name: name, subtitle: "Someone", url: nil, artworkURL: nil, detail: detail)
-    }
-
     // MARK: K1
 
     func testPlayKindRawValues() {
         XCTAssertEqual(DiscoverPlayKind.playlistCopy.rawValue, "playlist_copy")
         XCTAssertEqual(DiscoverPlayKind.albumContainer.rawValue, "album_container")
-    }
-
-    func testARequestIsAPlaylistCopyUnlessToldOtherwise() {
-        let request = DiscoverCopyRequest(playlistID: "pl.x", playlistTitle: "Mix", rows: [], selected: 0)
-        XCTAssertEqual(request.kind, .playlistCopy)
-    }
-
-    func testAnAlbumGivesAnAlbumRequestWithEverythingHeWasShown() throws {
-        let rows = albumTestRows([.milliseconds(1000), .milliseconds(2000), .null])
-        let request = try XCTUnwrap(discoverAlbumRequest(container: item(.album(trackCount: 3, year: nil, genre: nil)),
-                                                         rows: rows, selected: 1))
-        XCTAssertEqual(request.kind, .albumContainer)
-        XCTAssertEqual(request.playlistID, "1440000001")
-        XCTAssertEqual(request.playlistTitle, "Blue")
-        XCTAssertEqual(request.rows, rows)
-        XCTAssertEqual(request.selected, 1)
-    }
-
-    func testAnythingButAnAlbumGivesNoAlbumRequest() {
-        let rows = albumTestRows([.milliseconds(1000)])
-        for detail: DiscoverItemDetail in [.playlist(description: nil), .song, .station(isLive: false)] {
-            XCTAssertNil(discoverAlbumRequest(container: item(detail, id: "pl.x"), rows: rows, selected: 0), "\(detail)")
-        }
     }
 
     // MARK: K2
@@ -117,13 +90,10 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         XCTAssertEqual(DiscoverAlbumTiming.collectorCadence, 5)
         XCTAssertEqual(DiscoverAlbumTiming.p4MinGap, 2)
         XCTAssertEqual(DiscoverAlbumTiming.p5LateSlack, 2)
-        XCTAssertEqual(DiscoverAlbumTiming.beforeSetBound, 2)
         XCTAssertEqual(DiscoverAlbumTiming.guardScriptTimeout, 10)
         XCTAssertEqual(DiscoverAlbumTiming.proofReadTimeout, DiscoverCopyTiming.scriptTimeout)
         XCTAssertEqual(DiscoverAlbumTiming.retryInterval, 30)
         XCTAssertEqual(DiscoverAlbumTiming.guardStrikes, 3)
-        XCTAssertEqual(DiscoverAlbumTiming.recentDeleteBlock, 120)
-        XCTAssertEqual(DiscoverAlbumTiming.maxSongs, 100)
     }
 
     // MARK: K10. The name gate
@@ -137,7 +107,7 @@ final class DiscoverAlbumTypesTests: XCTestCase {
 
     func testAssignedNamesFindsSetAndRepeatWithButNotAppleScriptsProperties() {
         let script = """
-        set beforeIDList to persistent ID of every track of library playlist 1
+        set songRef to persistent ID of every track of library playlist 1
         set AppleScript's text item delimiters to linefeed
         repeat with plRef in userLists
             if plHitCount is not 0 then set liveHolds to true
@@ -145,9 +115,9 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         repeat with n from 1 to 3
         end repeat
         set   fieldSep   to (ASCII character 31)
-        return beforeIDList
+        return songRef
         """
-        XCTAssertEqual(appleScriptAssignedNames(script), ["beforeIDList", "plRef", "liveHolds", "fieldSep"])
+        XCTAssertEqual(appleScriptAssignedNames(script), ["songRef", "plRef", "liveHolds", "fieldSep"])
         XCTAssertEqual(appleScriptAssignedNames("return 1"), [])
     }
 
@@ -157,16 +127,9 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         XCTAssertFalse(names.isDisjoint(with: discoverAppleScriptReservedNames))
     }
 
-    /// The B-script and F-script texts of score 1.5 pass the gate (A2 and A5
-    /// own the real scripts and add their own gate tests).
-    func testTheScoredScriptShapesPassTheGate() {
-        let bScript = """
-        set beforeIDList to persistent ID of every track of library playlist 1
-        set AppleScript's text item delimiters to linefeed
-        set beforeIDText to beforeIDList as text
-        set AppleScript's text item delimiters to ""
-        return beforeIDText
-        """
+    /// The F-script text of score 1.5 passes the gate (A5 owns the real
+    /// script and adds its own gate tests).
+    func testTheScoredScriptShapePassesTheGate() {
         let fScript = """
         set foundText to ""
         set userLists to every user playlist
@@ -178,51 +141,16 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         end repeat
         return "ok" & linefeed & foundText
         """
-        for script in [bScript, fScript] {
-            let names = appleScriptAssignedNames(script)
-            XCTAssertFalse(names.isEmpty)
-            XCTAssertTrue(names.isSubset(of: discoverAlbumScriptVariables), "\(names)")
-            XCTAssertTrue(names.isDisjoint(with: discoverAppleScriptReservedNames))
-        }
+        let names = appleScriptAssignedNames(fScript)
+        XCTAssertFalse(names.isEmpty)
+        XCTAssertTrue(names.isSubset(of: discoverAlbumScriptVariables), "\(names)")
+        XCTAssertTrue(names.isDisjoint(with: discoverAppleScriptReservedNames))
     }
 
     // MARK: K9. Wordings
 
-    func testEveryWordingNamesWhatItIsGiven() {
-        let album = "Album Zebra"
-        let song = "Song Quokka"
-        XCTAssertEqual(discoverAlbumPlayingTail(song: song),
-                       "from 'Song Quokka'. Songs it adds to your library leave when you stop, unless you love one or add it to a playlist first.")
-        XCTAssertEqual(discoverAlbumPlayingOwnedTail(song: song), "from 'Song Quokka'")
-        XCTAssertEqual(discoverAlbumRepeatedSongText(album: album),
-                       "'Album Zebra' lists the same song twice, so MusicTUI couldn't tell which one it added; nothing played.")
-        XCTAssertEqual(discoverAlbumTooManyText, "\(companionName) takes at most 100 songs at once; nothing played.")
-        XCTAssertEqual(discoverAlbumRecentlyCleanedText(album: album),
-                       "Apple Music hasn't caught up with songs MusicTUI removed from 'Album Zebra' a moment ago; try again in a minute or two. Nothing played.")
-        XCTAssertEqual(discoverAlbumRelationsUnreadableText(album: album),
-                       "\(companionName) couldn't check which songs from 'Album Zebra' are already in your library; nothing was added and nothing played.")
-        XCTAssertEqual(discoverAlbumBeforeSetText(album: album),
-                       "MusicTUI couldn't read your library in time to play 'Album Zebra' safely; nothing was added and nothing played.")
-        XCTAssertEqual(discoverAlbumMaybeAddedText(album: album),
-                       "MusicTUI couldn't confirm whether songs from 'Album Zebra' were added to your library; any it can't prove it added stay there. Nothing played.")
-        XCTAssertEqual(discoverAlbumNotOursText(album: album),
-                       "MusicTUI left songs from 'Album Zebra' in your library because it couldn't be sure it added them. Nothing played.")
-        XCTAssertEqual(discoverAlbumNoIDText(album: album),
-                       "Apple Music didn't finish making the temporary playlist for 'Album Zebra' in time; nothing played.")
-        XCTAssertEqual(discoverAlbumAllRemovedText(album: album), "Removed the songs 'Album Zebra' added.")
-    }
-
-    func testTheRefusalTextNamesTheTemporaryPlaylistAndOtherwiseIsTheShippedOne() {
-        XCTAssertEqual(discoverAlbumRefusalText(.unconfirmed(title: "Two"), album: "Blue"),
-                       "Couldn't confirm 'Two' in the temporary playlist for 'Blue'; nothing played.")
-        XCTAssertNil(discoverAlbumRefusalText(.superseded, album: "Blue"))
-        let others: [DiscoverCopyRefusal] = [.notReady, .countChanged, .sourceChanged, .modes,
-                                             .firstPlayUnconfirmed, .landing(title: "Two"), .wontPlay(title: "Two")]
-        for refusal in others {
-            XCTAssertEqual(discoverAlbumRefusalText(refusal, album: "Blue"),
-                           discoverCopyRefusalText(refusal, playlist: "Blue"), "\(refusal)")
-            XCTAssertNotNil(discoverAlbumRefusalText(refusal, album: "Blue"))
-        }
+    func testTheAllRemovedLineNamesTheAlbum() {
+        XCTAssertEqual(discoverAlbumAllRemovedText(album: "Album Zebra"), "Removed the songs 'Album Zebra' added.")
     }
 
     func testTheKeptLineLabelsEachReasonAndCountsTheRest() {
@@ -261,22 +189,13 @@ final class DiscoverAlbumTypesTests: XCTestCase {
         XCTAssertTrue(fake.offersAlbumCleanup)
     }
 
-    func testInMemoryBeforeSetStoreAndFakeAlbumLibrary() throws {
-        let store = InMemoryBeforeSetStore()
-        let file = try store.writeBeforeSet(txn: albumTestTxn, ids: ["0000000000000001"])
-        XCTAssertEqual(file, "before-\(albumTestTxn).json")
+    func testInMemoryBeforeSetStore() throws {
+        let file = "before-\(albumTestTxn).json"
+        let store = InMemoryBeforeSetStore(files: [file: ["0000000000000001"]])
         XCTAssertEqual(try store.readBeforeSet(file: file), ["0000000000000001"])
-        store.failWrites = true
-        XCTAssertThrowsError(try store.writeBeforeSet(txn: "X", ids: []))
         store.deleteBeforeSet(file: file)
         XCTAssertThrowsError(try store.readBeforeSet(file: file))
-        XCTAssertEqual(store.calls, ["write:\(albumTestTxn)", "read:\(file)", "write:X!", "delete:\(file)", "read:\(file)"])
-
-        let library = FakeAlbumLibrary(ensureResults: [.success((created: true, id: "p.1", alias: "9"))])
-        let ensured = try library.ensurePlaylist(name: "N", catalogueIDs: ["1", "2"],
-                                                 consent: .explicitCommand(.playlistCreate, for: .createPlaylist("N", ids: ["1", "2"])))
-        XCTAssertEqual(ensured.id, "p.1")
-        XCTAssertEqual(library.calls, ["ensure:N:1,2"])
+        XCTAssertEqual(store.calls, ["read:\(file)", "delete:\(file)", "read:\(file)"])
         XCTAssertTrue(discoverCopyEntryHoldsInvariants(albumTestEntry()))
     }
 }

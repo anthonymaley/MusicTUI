@@ -38,13 +38,8 @@ final class ConsentFenceSceneTests: XCTestCase {
         let lib = FakeAppleLibrary()
         for row in rows { lib.catalogue[row.id] = (row.name, "Artist", "Kid B") }
         let mac = FakeSpanDACMac(library: lib)
-        let lifecycle = DiscoverLifecycleCoordinator(seams: DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
-            play: { _ in XCTFail("a container played") }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in })))
-        lifecycle.completeLaunchReplay()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let queue = wireOptionB(scene)
@@ -63,7 +58,7 @@ final class ConsentFenceSceneTests: XCTestCase {
 
     private func playAlbum(_ r: Rig) {
         r.scene.playCatalogSlice(catalogIDs: rows.map(\.id), containerTitle: "Kid B", trackName: rows[0].name,
-                                 read: r.read, copy: discoverAlbumRequest(container: album, rows: rows, selected: 0),
+                                 read: r.read, container: .album,
                                  albumTitle: "Kid B", nowRows: DiscoverScene.nowRows(rows, album: "Kid B"))
         drain(r.actions)
     }

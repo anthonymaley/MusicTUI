@@ -305,9 +305,6 @@ func runShell(noMouse: Bool = false) {
             if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
         })
     }
-    // One owner for Discover containers: admission after the launch replay,
-    // confirmation of ownership after it
-    // (docs/plans/2026-09-03-discover-lifecycle-design.md).
     // Discover makes no temporary copies any more (Option B). Recovery alone
     // finishes the ones an earlier version's journal names
     // (~/.config/music/discover-copies): a copy he has stopped listening to is
@@ -319,8 +316,7 @@ func runShell(noMouse: Bool = false) {
     // a Discover play has already moved to Now when it asks, so the shell
     // draws the prompt over whichever tab shows and gives it every key.
     let addConsentPrompt = AddConsentPromptCenter()
-    let discoverLifecycle = makeDiscoverLifecycleCoordinator(backend: backend, status: status,
-                                                             recovery: { discoverRecovery.run(atLaunch: $0) })
+    let discoverReplay = DiscoverLaunchReplay { discoverRecovery.run(atLaunch: true) }
     // Computed once (env-based, no stdin response parsing — design doc sharp
     // edge #5) and threaded into every art-rendering scene.
     let kittyEnabled = kittyGraphicsSupported(env: ProcessInfo.processInfo.environment)
@@ -340,7 +336,6 @@ func runShell(noMouse: Bool = false) {
     //
     // The `music-source` shell alias and the dogfood section of the private
     // record are what remain of step 6; the alias is now a no-op.
-
 
     // Now's REST artwork fallback, for tracks whose embedded artwork is absent
     // (the Library tab runs the same ladder per focused album). Built
@@ -488,7 +483,7 @@ func runShell(noMouse: Bool = false) {
             // 1): neither builds a container in Music.app any more. A Companion
             // iPhone/iPad output queues on its own player.
             let scene = DiscoverScene(feed: makeDiscoverFeed(), status: status, actions: actions,
-                                      api: makeArtworkAPI(), lifecycle: discoverLifecycle,
+                                      api: makeArtworkAPI(),
                                       // Always available; whether it is USED follows
                                       // the Output tab's selection, not an env var.
                                       routing: routing, opener: stationOpener,
@@ -608,12 +603,8 @@ func runShell(noMouse: Bool = false) {
     // Finish the Discover copies an earlier version's journal names, off-main
     // for the same reason. Nothing is deleted by name: a `__discover__ `
     // playlist no record explains waits for `music playlist cleanup`.
-    discoverLifecycle.startLaunchReplay()
+    discoverReplay.start()
     defer {
-        // Rule 2, phase 1, FIRST: close admission before the poller's bounded
-        // wait, so nothing queued behind `q` can mint a name and start a
-        // create after the user asked to leave. Synchronous, no waiting.
-        discoverLifecycle.closeAdmission()
         // Bounded (2s); a pass still writing is left to finish, and whatever it
         // had begun is settled by the next pass.
         playSync.stop()
@@ -624,8 +615,8 @@ func runShell(noMouse: Bool = false) {
         // running, so a correction is not cut off with its pause held, and
         // releases a follower pause it still holds.
         macRoute.shutdown()
-        // Rule 2, phase 2: a launch replay still running gets a bounded wait.
-        discoverLifecycle.finishExit()
+        // A launch replay still running gets a bounded wait.
+        discoverReplay.waitAtExit()
         // Delete this session's per-album art temp files (/tmp/music-now-art-*.dat)
         // now that the poller thread is confirmed stopped — a graceful exit
         // shouldn't leak one file per distinct album played.
@@ -1068,4 +1059,3 @@ func runShell(noMouse: Bool = false) {
         }
     }
 }
-

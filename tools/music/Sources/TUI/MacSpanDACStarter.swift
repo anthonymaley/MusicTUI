@@ -412,10 +412,7 @@ extension SourceAppClient {
         return SourceAppClient(
             path: path,
             transport: observed(retryingOnceAfterAStart(baseTransport, starter: starter)),
-            libraryTransport: observed(retryingOnceAfterAStart(baseLibraryTransport, starter: starter)),
-            catalogPlaylistAddTransport: observed(retryingOnceAfterAStart(
-                SourceAppStationSearch.sender(timeoutSeconds: spandacCatalogPlaylistAddTimeoutSeconds),
-                starter: starter)))
+            libraryTransport: observed(retryingOnceAfterAStart(baseLibraryTransport, starter: starter)))
     }
 }
 

@@ -2269,27 +2269,11 @@ final class NowBoxFocusTests: XCTestCase {
 
     // MARK: - Discover's `d`
 
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let log = SceneLifecycleLog()
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { _ in nil },
-            readTracksByPersistentID: { _ in throw Stop.stop })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
-
     func testDOnDiscoverNoLongerOpensAnythingAndItsFooterNoLongerOffersARequest() {
         let rig = SceneDataRig(output: .source, accepted: true)
         let status = StatusStore()
         let scene = DiscoverScene(feed: nil, status: status, actions: ActionRunner(status: status), api: nil,
-                                  lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                                  routing: rig.coordinator(), opener: SceneRecordingOpener())
         let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && Date() < deadline { _ = scene.tick(snapshot: idle); usleep(2_000) }
@@ -2313,7 +2297,7 @@ final class NowBoxFocusTests: XCTestCase {
         let rig = SceneDataRig(output: .source, accepted: true)
         let status = StatusStore()
         let scene = DiscoverScene(feed: nil, status: status, actions: ActionRunner(status: status), api: nil,
-                                  lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                                  routing: rig.coordinator(), opener: SceneRecordingOpener())
         let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && Date() < deadline { _ = scene.tick(snapshot: idle); usleep(2_000) }

@@ -50,43 +50,24 @@ final class FakeLibraryRelations: SpanDACLibraryRelationsReading {
     }
 }
 
-/// An in-memory `DiscoverBeforeSetStore`. File names are the production ones
+/// An in-memory `DiscoverBeforeSetReading`. File names are the production ones
 /// (`before-<txn>.json`). Every call is recorded in order in `calls` as
-/// `"write:<txn>"`, `"read:<file>"` or `"delete:<file>"`; a write that
-/// `failWrites` rejects is recorded with a `"!"` suffix and throws
-/// `.writeFailed("injected")`, storing nothing. `failReads` makes every read
+/// `"read:<file>"` or `"delete:<file>"`. `failReads` makes every read
 /// throw `.unreadable`. An unknown file reads `.unreadable`.
-final class InMemoryBeforeSetStore: DiscoverBeforeSetStore {
+final class InMemoryBeforeSetStore: DiscoverBeforeSetReading {
     private let lock = NSLock()
     private var _files: [String: Set<String>] = [:]
     private var _calls: [String] = []
-    private var _failWrites = false
     private var _failReads = false
 
     init(files: [String: Set<String>] = [:]) { _files = files }
 
-    var failWrites: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return _failWrites }
-        set { lock.lock(); _failWrites = newValue; lock.unlock() }
-    }
     var failReads: Bool {
         get { lock.lock(); defer { lock.unlock() }; return _failReads }
         set { lock.lock(); _failReads = newValue; lock.unlock() }
     }
     var files: [String: Set<String>] { lock.lock(); defer { lock.unlock() }; return _files }
     var calls: [String] { lock.lock(); defer { lock.unlock() }; return _calls }
-
-    func writeBeforeSet(txn: String, ids: [String]) throws -> String {
-        lock.lock(); defer { lock.unlock() }
-        if _failWrites {
-            _calls.append("write:\(txn)!")
-            throw DiscoverCopyJournalError.writeFailed("injected")
-        }
-        _calls.append("write:\(txn)")
-        let file = "before-\(txn).json"
-        _files[file] = Set(ids)
-        return file
-    }
 
     func readBeforeSet(file: String) throws -> Set<String> {
         lock.lock(); defer { lock.unlock() }
@@ -99,42 +80,6 @@ final class InMemoryBeforeSetStore: DiscoverBeforeSetStore {
         lock.lock(); defer { lock.unlock() }
         _calls.append("delete:\(file)")
         _files[file] = nil
-    }
-}
-
-/// A scripted `SpanDACLibraryAdding` for the album's ensure. `ensureResults`
-/// is a queue (the last one repeats); an empty queue throws
-/// `.failed("unscripted")`. `calls` is the ordered record:
-/// `"ensure:<name>:<id,id,…>"`, `"add:<id,…>"`, `"lookup:<id,…>"`. `onEnsure`
-/// runs inside the ensure, before it answers.
-final class FakeAlbumLibrary: SpanDACLibraryAdding {
-    typealias Ensured = (created: Bool, id: String, alias: String?)
-
-    var canAdd = true
-    var ensureResults: [Result<Ensured, Error>] = []
-    var addError: Error?
-    var lookupResult: [String: String?] = [:]
-    var onEnsure: (() -> Void)?
-    private(set) var calls: [String] = []
-
-    init(ensureResults: [Result<Ensured, Error>] = []) { self.ensureResults = ensureResults }
-
-    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {
-        calls.append("add:" + catalogueIDs.joined(separator: ","))
-        if let addError { throw addError }
-    }
-
-    func lookup(catalogueIDs: [String]) throws -> [String: String?] {
-        calls.append("lookup:" + catalogueIDs.joined(separator: ","))
-        return lookupResult
-    }
-
-    func sendEnsurePlaylist(name: String, catalogueIDs: [String], consent: LibraryAddConsent) throws -> Ensured {
-        calls.append("ensure:\(name):" + catalogueIDs.joined(separator: ","))
-        onEnsure?()
-        guard !ensureResults.isEmpty else { throw SpanDACLibraryOpError.failed("unscripted") }
-        let next = ensureResults.count > 1 ? ensureResults.removeFirst() : ensureResults[0]
-        return try next.get()
     }
 }
 

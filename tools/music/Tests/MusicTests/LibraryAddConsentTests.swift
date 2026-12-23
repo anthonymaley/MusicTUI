@@ -105,8 +105,16 @@ final class LibraryAddConsentTests: XCTestCase {
         }
     }
 
+    /// A yes to a playlist whose name is only known by its prefix.
+    private func containerRequest(title: String, catalogIDs: [String]) -> LibraryAddConsentRequest {
+        LibraryAddConsentRequest(title: title, operation: .createPlaylist,
+                                 sideEffects: [.createsPlaylist, .addsSongsToLibrary], ids: catalogIDs,
+                                 destination: .temporaryContainer(prefix: discoverPlaylistPrefix),
+                                 addCount: catalogIDs.count)
+    }
+
     func testATemporaryContainerConsentCoversOnlyNamesUnderItsPrefix() throws {
-        let request = discoverContainerConsentRequest(title: "Kid A", catalogIDs: ["1", "2"])
+        let request = containerRequest(title: "Kid A", catalogIDs: ["1", "2"])
         let mine = discoverPlaylistPrefix + "UUID — Kid A"
         try LibraryAddConsent.fromConsentPrompt(request, fence: nil).consume(for: .createPlaylist(mine, ids: ["1", "2"]))
         assertRefused(.wrongDestination(consented: "container:\(discoverPlaylistPrefix)*", attempted: "playlist:Kid A")) {
@@ -320,7 +328,7 @@ final class LibraryAddConsentTests: XCTestCase {
     /// identical write (the old `authorizeResend` let a legacy ensure be
     /// re-sent under it).
     func testASpentConsentAuthorisesNoFurtherWriteNotEvenAnIdenticalOne() throws {
-        let request = discoverContainerConsentRequest(title: "T", catalogIDs: ["1"])
+        let request = containerRequest(title: "T", catalogIDs: ["1"])
         let consent = LibraryAddConsent.fromConsentPrompt(request, fence: nil)
         let name = discoverPlaylistPrefix + "x — T"
         try consent.consume(for: .createPlaylist(name, ids: ["1"]))
@@ -453,9 +461,6 @@ final class LibraryAddConsentTests: XCTestCase {
         assertRefused { _ = try client.ensurePlaylist(name: "n", catalogueIDs: ["1"], consent: self.prompt(["1"])) }
         XCTAssertTrue(wire.sent.isEmpty, "\(wire.sent)")
 
-        let catalog = SpanDACCatalogPlaylist(path: "/x", transport: wire.transport, addTransport: wire.transport)
-        assertRefused { _ = try catalog.addCatalogPlaylist(id: "pl.a", consent: testCatalogPlaylistConsent("pl.b")) }
-        XCTAssertTrue(wire.sent.isEmpty, "\(wire.sent)")
     }
 
     func testTheConsentTravelsOnlyToACompanionThatValidatesIt() throws {
@@ -501,12 +506,6 @@ final class LibraryAddConsentTests: XCTestCase {
             .add(catalogueIDs: ["1"], consent: prompt(["1"])))
         XCTAssertTrue(quiet.sent.isEmpty, "\(quiet.sent)")
 
-        // The catalogue-playlist write is refused the same way.
-        let oldCatalog = SpanDACCatalogPlaylist(path: "/x", transport: old.transport, addTransport: old.transport,
-                                                knownCapabilities: [spandacCatalogPlaylistCapability])
-        XCTAssertEqual(try oldCatalog.addCatalogPlaylist(id: "pl.a", consent: testCatalogPlaylistConsent("pl.a")),
-                       .refused(updateCompanionToAddFromHere))
-        XCTAssertTrue(old.writes.isEmpty)
     }
 
     func testAnEnsureIsSentOnceUnderItsConsentAndNeverAgain() throws {

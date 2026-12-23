@@ -111,46 +111,9 @@ final class SceneRecordingOpener: Opener {
     func open(_ url: String) throws { lock.lock(); _opened.append(url); lock.unlock() }
 }
 
-/// Counts what reached the Discover lifecycle's seams.
-final class SceneLifecycleLog {
-    private let lock = NSLock()
-    private var _created: [[String]] = []
-    private var _played: [[String]] = []
-    var created: [[String]] { lock.lock(); defer { lock.unlock() }; return _created }
-    var played: [[String]] { lock.lock(); defer { lock.unlock() }; return _played }
-    func create(_ ids: [String]) { lock.lock(); _created.append(ids); lock.unlock() }
-    func play(_ scripts: [String]) { lock.lock(); _played.append(scripts); lock.unlock() }
-    /// The fake SpanDAC whose playlists and library the container's read-back
-    /// and identity check see.
-    private var _mac: FakeSpanDACMac?
-    var mac: FakeSpanDACMac? {
-        get { lock.lock(); defer { lock.unlock() }; return _mac }
-        set { lock.lock(); _mac = newValue; lock.unlock() }
-    }
-}
-
 final class DiscoverDataRouteTests: XCTestCase {
 
     private let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
-
-    private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            // SpanDAC data: the container SpanDAC made is ready and confirmed.
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
 
     private struct Scene {
         let scene: DiscoverScene
@@ -158,7 +121,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         let status: StatusStore
         let actions: ActionRunner
         let opener: SceneRecordingOpener
-        let log: SceneLifecycleLog
     }
 
     /// No web-service feed and no REST backend: SpanDAC data needs no key.
@@ -167,12 +129,11 @@ final class DiscoverDataRouteTests: XCTestCase {
         let status = StatusStore()
         let actions = ActionRunner(status: status)
         let opener = SceneRecordingOpener()
-        let log = SceneLifecycleLog()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle(log), routing: routing, opener: opener)
+                                  routing: routing, opener: opener)
         scene.libraryAddConsent = pressesA
         wireOptionB(scene)
-        return Scene(scene: scene, routing: routing, status: status, actions: actions, opener: opener, log: log)
+        return Scene(scene: scene, routing: routing, status: status, actions: actions, opener: opener)
     }
 
     private func loadRails(_ s: Scene) {
@@ -295,7 +256,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         s.scene.libraryOps = mac.client
         s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         let queue = wireOptionB(s.scene)
-        s.log.mac = mac
         loadRails(s)
 
         s.scene.playAllFromRail(containerRow)
@@ -305,8 +265,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901", "902"])
         XCTAssertEqual(rig.sent("slice.containerTracks").map(\.tag), ["mac-data"])
         XCTAssertEqual(queue.hexes, [[lib.owned["901"]!, lib.owned["902"]!]], "queued by identity, in order")
-        XCTAssertEqual(s.log.played, [], "a container played")
-        XCTAssertEqual(s.log.created, [], "the web-service container path ran with SpanDAC data")
         XCTAssertEqual(s.status.current()?.text, "Playing Boom Bap")
 
         s.scene.playCatalogSlice(catalogIDs: ["901", "902"], containerTitle: "Boom Bap", trackName: "T1")
@@ -335,7 +293,6 @@ final class DiscoverDataRouteTests: XCTestCase {
 
         XCTAssertEqual(s.status.current()?.text, sourceChangedNothingPlayed)
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
-        XCTAssertEqual(s.log.created, [])
     }
 
     /// On a SpanDAC output with SpanDAC data, a Discover play still queues on
@@ -375,7 +332,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         let s = scene(rig)
         s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         s.scene.libraryOps = mac.client
-        s.log.mac = mac
         loadRails(s)
 
         _ = s.scene.handle(.enter)
@@ -403,7 +359,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         s.scene.libraryAddConsent = nil
         s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         s.scene.libraryOps = mac.client
-        s.log.mac = mac
         loadRails(s)
 
         _ = s.scene.handle(.enter)
@@ -426,7 +381,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         let s = scene(rig)
         s.scene.libraryAddConsent = nil
         s.scene.libraryOps = mac.client
-        s.log.mac = mac
         loadRails(s)
 
         s.scene.playAllFromRail(containerRow)
@@ -434,10 +388,7 @@ final class DiscoverDataRouteTests: XCTestCase {
 
         XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured without consent")
         XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0)
-        XCTAssertEqual(s.log.played, [])
-        XCTAssertEqual(s.log.created, [])
     }
-
 
     /// On a SpanDAC output, the one song is queued on the OUTPUT, alone.
     func testEnterOnARailSongOnASpanDACOutputQueuesJustThatSong() {

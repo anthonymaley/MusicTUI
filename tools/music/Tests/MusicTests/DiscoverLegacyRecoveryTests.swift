@@ -5,10 +5,8 @@ import XCTest
 /// names, standing alone, and cannot make a copy.
 final class DiscoverLegacyRecoveryScanTests: XCTestCase {
 
-    /// Every file recovery reaches for its work. `DiscoverCopyJournal.swift`
-    /// also implements the creating half's `insert`, so it is not here;
-    /// recovery holds it as a `DiscoverRecoveryJournal`.
-    private static let files = ["DiscoverLegacyRecovery", "DiscoverCopyWatcher", "DiscoverModeGuard",
+    /// Every file recovery reaches for its work.
+    private static let files = ["DiscoverLegacyRecovery", "DiscoverCopyJournal", "DiscoverCopyWatcher", "DiscoverModeGuard",
                                 "DiscoverAlbumProof", "DiscoverAlbumSongGuard", "DiscoverAlbumEnd",
                                 "DiscoverAlbumReconcile"]
 
@@ -87,8 +85,7 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
             relations: { NoRelations() },
             readEntryIDs: { _ in nil },
             spandacDataSelected: { [unowned self] in spandacSelected },
-            modes: DiscoverModeGuard.Seams(read: { nil }, setShuffle: { _ in false }, setRepeat: { _ in false },
-                                           restore: { discoverModeRestore(run: run, $0) }),
+            modes: DiscoverModeGuard.Seams(restore: { discoverModeRestore(run: run, $0) }),
             run: run, runProofRead: run, runGuard: run,
             now: Date.init, log: { _ in },
             enqueue: { [unowned self] in queued.append($0) },
@@ -177,22 +174,5 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
         }
         XCTAssertEqual(scripts, [])
         XCTAssertEqual(toasts, [])
-    }
-
-    /// The coordinator replays through recovery at launch, with no play wired.
-    func testTheLaunchSweepReplaysThroughRecoveryAlone() {
-        var runs: [Bool] = []
-        var seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in XCTFail("created") }, readCount: { _ in 0 },
-            play: { _ in XCTFail("played") }, confirmRead: { _ in discoverNotYetToken }, post: { _ in },
-            scheduler: .live)
-        seams.launchExecutor = { $0() }
-        seams.recovery = { runs.append($0) }
-        let coordinator = DiscoverLifecycleCoordinator(seams: seams)
-        coordinator.startLaunchReplay()
-        XCTAssertEqual(runs, [true])
-        XCTAssertEqual(coordinator.launchReplay, .finished)
-        let request = DiscoverCopyRequest(playlistID: "pl.x", playlistTitle: "X", rows: [], selected: 0)
-        XCTAssertEqual(coordinator.reserveCopyPlay(request), .notWired)
     }
 }

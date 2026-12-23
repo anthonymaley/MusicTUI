@@ -14,35 +14,14 @@ import Foundation
 //   song (directly on a rail)  -> plays that one song. There is no container
 //                                 to play on from (rails are heterogeneous).
 //
-// Catalog albums and playlists cannot be played without first adding them to the
-// library: music:// does nothing on a non-station URL, and the REST API has no
-// play verb. So `p` on an album/playlist row creates a temp playlist and plays
-// it, bounded, from the top, through `DiscoverLifecycleCoordinator`
-// (DiscoverLifecycle.swift), — the songs stay in
-// the library permanently (no per-track authorship is exposed to sweep them
-// back out); only a CONTAINER its journal proves it made is ever deleted. `→` still never plays — see
+// On the MusicTUI output an album, playlist or song plays by identity: what he
+// owns at once, anything else only after his yes to adding it (Option B;
+// `route` below). No temporary playlist is ever made. On MusicTUI's own data
+// every such play refuses (N3); a SpanDAC output queues on its own player.
+//
+// "Play from here" is the same play over a shorter id list: discoverPlaySlice
+// cuts the container from the selected row to its end. `→` never plays; see
 // discoverRightArrowActivates.
-//
-// ALBUMS, since 3.18.1: on the MusicTUI output every one of those routes adds
-// the album's songs to his library for good, so an album refused there and
-// played nothing (`catalogueAlbumTitle`). Since album-cleanup, with SpanDAC
-// data on the MusicTUI output, Enter on an album's song and `p` on an album
-// row play from that row to the album's end through a temporary playlist of
-// the slice (`discoverAlbumRequest`, `DiscoverAlbumTransaction`); the songs
-// it can prove it added leave his library when he stops, unless he loves one
-// or adds it to a playlist first. The LAST row is a one-row slice and takes
-// the same path, never the single-song add. On MusicTUI's own data every
-// such play refuses (N3); a SpanDAC output queues on its own player, as
-// before. Playlists are unchanged.
-//
-// "Play from here" (2026-08-30) is the SAME transaction over a shorter id
-// list: discoverPlaySlice cuts the container from the selected row to its end,
-// so the bounded `play playlist` form starts where the user pointed. It also
-// turns shuffle off first, because `play playlist` honours Music's
-// `shuffle enabled` (measured, six trials) and would otherwise start on some
-// other track entirely. `p` deliberately does NOT do that: the guard is scoped
-// to Enter, so "play all" never reaches out and clears a setting the user
-// turned on somewhere else.
 final class DiscoverScene: Scene {
     let id: SceneID = .discover
     let tabTitle = "Discover"
@@ -54,11 +33,8 @@ final class DiscoverScene: Scene {
     // makeArtworkAPI() already use — in practice `feed` is also nil whenever
     // `api` is, since both require the same two tokens, but each play path
     // guards `api` independently rather than assuming that correlation holds.
-    // The play itself goes through the shell's one lifecycle coordinator, so
-    // it is admitted only after the launch replay.
     private let actions: ActionRunner
     private let api: RESTAPIBackend?
-    private let lifecycle: DiscoverLifecycleCoordinator
 
     private var stack: [DiscoverFrameState] = [DiscoverFrameState(level: .root, cursor: DiscoverCursor())]
     // Readable, not private, so the feed binding is observable from a test.
@@ -284,7 +260,7 @@ final class DiscoverScene: Scene {
     /// Where Discover's data comes from is asked of `routing`, never inferred
     /// from the output.
     init(feed: DiscoverFeedReading?, status: StatusStore, actions: ActionRunner, api: RESTAPIBackend?,
-         lifecycle: DiscoverLifecycleCoordinator, routing: RoutingCoordinator,
+         routing: RoutingCoordinator,
          opener: Opener = SystemOpener(),
          kittyEnabled: Bool = false) {
         self.routing = routing
@@ -292,7 +268,6 @@ final class DiscoverScene: Scene {
         self.status = status
         self.actions = actions
         self.api = api
-        self.lifecycle = lifecycle
         self.opener = opener
         self.kittyEnabled = kittyEnabled
     }
@@ -676,15 +651,10 @@ final class DiscoverScene: Scene {
             status.post("Couldn't tell which track to play from.", error: true, untilStateChange: true)
             return .redraw
         }
-        // A catalogue playlist or a Discover album carries the FULL rows and
-        // the cursor too: with SpanDAC data on the MusicTUI output a playlist
-        // plays on Apple's own copy and an album through a temporary playlist
-        // of the slice, positioned at this row. Everything else ignores it.
         playCatalogSlice(catalogIDs: ids, containerTitle: container.name,
                          trackName: trackRows[cursorIndex].name, trackArtist: trackRows[cursorIndex].subtitle,
                          read: tracksRead,
-                         copy: discoverCopyRequest(container: container, rows: trackRows, selected: cursorIndex)
-                             ?? discoverAlbumRequest(container: container, rows: trackRows, selected: cursorIndex),
+                         container: Self.playKind(of: container),
                          albumTitle: Self.catalogueAlbumTitle(container),
                          searchOrigin: current.searchOrigin,
                          nowRows: Self.nowRows(Array(trackRows[cursorIndex...]),
@@ -725,7 +695,7 @@ final class DiscoverScene: Scene {
     /// only a drill-in populates `trackRows`, and a track row inside a
     /// drill-in has no play action of its own (see the module doc) — so this
     /// fetches the container's own tracks first, off the input loop, then
-    /// hands off to the lifecycle coordinator the same way `refresh`/`drillIn`
+    /// hands off to `route` the same way `refresh`/`drillIn`
     /// dispatch off the input loop for their own fetches.
     // Internal, not private, so the routing binding is reachable from a test.
     func playAllFromRail(_ item: DiscoverItem) {
@@ -773,8 +743,7 @@ final class DiscoverScene: Scene {
                        bridgeToast: "Playing '\(title)' on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: (epoch: keypressEpoch, dataEpoch: read.dataEpoch),
                        origin: Self.origin(of: read, singleTrack: false),
-                       copy: discoverCopyRequest(container: item, rows: tracks, selected: 0)
-                           ?? discoverAlbumRequest(container: item, rows: tracks, selected: 0),
+                       container: Self.playKind(of: item),
                        albumTitle: Self.catalogueAlbumTitle(item), searchOrigin: searchOrigin,
                        nowRows: Self.nowRows(tracks, album: Self.catalogueAlbumTitle(item)),
                        listenFence: keypressListenFence)
@@ -799,15 +768,24 @@ final class DiscoverScene: Scene {
     ///
     /// Since Option B (2026-12-20) an album with SpanDAC data on the MusicTUI
     /// output plays by identity on the app queue (or the Mac DAC route), after
-    /// his yes to adding the songs not in his library; it never takes the
-    /// legacy album clean-up path. The title still marks an album: the
+    /// his yes to adding the songs not in his library. The title still marks an album: the
     /// single-song `.add` branch refuses one with `albumPlayRefused` (a belt:
-    /// an album's last row carries its request and takes `.addContainer`), and
+    /// an album's last row carries its container and takes `.addContainer`), and
     /// on MusicTUI's own data N3's sentence refuses first. A SpanDAC output,
     /// which queues on its own player and sends no library op, is unchanged.
     static func catalogueAlbumTitle(_ container: DiscoverItem) -> String? {
         if case .album = container.detail { return container.name }
         return nil
+    }
+
+    /// The kind of container a play is cut from; nil for a lone song. A
+    /// playlist needs a catalogue id, as the shipped copy request did.
+    static func playKind(of container: DiscoverItem) -> PlaybackItemKind? {
+        switch container.kind {
+        case .album: return .album
+        case .playlist: return container.id.hasPrefix("pl.") ? .playlist : nil
+        default: return nil
+        }
     }
 
     /// Said instead of adding a Discover album to his library (CHOSEN wording).
@@ -828,20 +806,19 @@ final class DiscoverScene: Scene {
     /// earlier read to stamp and no origin, so a play that needs an origin (a
     /// SpanDAC row on the MusicTUI output) refuses rather than guessing.
     ///
-    /// `copy` is set only for a catalogue playlist or a Discover album. With
+    /// `container` is set only for a catalogue playlist or a Discover album. With
     /// one, the origin is the container's whatever the slice's length: the
     /// LAST row of a playlist or an album is a one-row slice, and must not go
     /// down the single-song add path.
     ///
     /// `albumTitle` is set only for a Discover album (`catalogueAlbumTitle`):
-    /// every branch that would add to the library without the album request's
-    /// clean-up refuses instead.
+    /// the single-song branch refuses one.
     func playCatalogSlice(catalogIDs: [String], containerTitle: String, trackName: String,
                           trackArtist: String? = nil, read: RowsRead? = nil,
-                          copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
+                          container: PlaybackItemKind? = nil, albumTitle: String? = nil,
                           searchOrigin: Bool = false, nowRows: [MusicRow]? = nil) {
         let expecting = read.map { (epoch: routing.epoch, dataEpoch: $0.dataEpoch) }
-        let origin = read.map { Self.origin(of: $0, singleTrack: copy == nil && catalogIDs.count == 1) }
+        let origin = read.map { Self.origin(of: $0, singleTrack: container == nil && catalogIDs.count == 1) }
         let keypressListenFence = listenSession?.refresh().fence
         actions.run("Play") {
             try self.route(.discoverTrackPlay, catalogIDs: catalogIDs, disableShuffle: true,
@@ -850,7 +827,7 @@ final class DiscoverScene: Scene {
                            ? "Playing \(trackName) on \(companionShortName)."
                            : "Playing \(trackName) on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: expecting, origin: origin,
-                       track: (title: trackName, artist: trackArtist), copy: copy,
+                       track: (title: trackName, artist: trackArtist), container: container,
                        albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows,
                        listenFence: keypressListenFence)
         }
@@ -874,8 +851,7 @@ final class DiscoverScene: Scene {
     /// race the coordinator exists to close.
     ///
     /// `expecting` is the read's stamp: checked inside the coordinator's
-    /// boundary before any branch runs, so the lifecycle is never asked to
-    /// play a list whose output or data source has moved (C-EPOCH).
+    /// boundary before any branch runs, so nothing plays a list whose output or data source has moved (C-EPOCH).
     ///
     /// `track` is the single track's own title and artist, which the SpanDAC
     /// add path needs to find the row the add made; nil for a container.
@@ -886,15 +862,14 @@ final class DiscoverScene: Scene {
     /// in his library are added only with his yes (`consent`, or the prompt,
     /// which re-runs this play with the consent it minted), and the add and
     /// the wait run after the boundary, the play going back in under the
-    /// reservation. No temporary playlist, and the legacy copy machinery is
-    /// never reached. The SpanDAC-output branch is unchanged.
+    /// reservation. No temporary playlist. The SpanDAC-output branch is unchanged.
     ///
     /// `consent`: the prompt's [A] for exactly the songs it named.
     private func route(_ action: MusicTUIAction, catalogIDs: [String], disableShuffle: Bool,
                        musicAppTitle: String, bridgeToast: String,
                        expecting: (epoch: Int, dataEpoch: Int)?, origin: PlayOrigin?,
                        track: (title: String, artist: String?)? = nil,
-                       copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
+                       container: PlaybackItemKind? = nil, albumTitle: String? = nil,
                        searchOrigin: Bool = false, nowRows: [MusicRow]? = nil,
                        consent given: LibraryAddConsent? = nil, listenFence: Int? = nil) throws {
         let routing = self.routing
@@ -923,7 +898,7 @@ final class DiscoverScene: Scene {
         let replay: (LibraryAddConsent) throws -> Void = { [weak self] consent in
             try self?.route(action, catalogIDs: catalogIDs, disableShuffle: disableShuffle,
                             musicAppTitle: musicAppTitle, bridgeToast: bridgeToast, expecting: expecting,
-                            origin: origin, track: track, copy: copy, albumTitle: albumTitle,
+                            origin: origin, track: track, container: container, albumTitle: albumTitle,
                             searchOrigin: searchOrigin, nowRows: nowRows, consent: consent,
                             listenFence: listenFence)
         }
@@ -961,7 +936,7 @@ final class DiscoverScene: Scene {
                         // plays by identity; what he doesn't is added only
                         // with his yes; no temporary playlist either way.
                         if path == .add {
-                            // An album's LAST row carries its album request
+                            // An album's LAST row carries its container
                             // and takes `.addContainer`; this is a belt.
                             if let albumTitle { throw ActionError(message: Self.albumPlayRefused(albumTitle)) }
                             guard catalogIDs.count == 1, track != nil else {
@@ -976,7 +951,7 @@ final class DiscoverScene: Scene {
                         // the coordinator's lock.
                         let label = path == .add ? (track?.title ?? musicAppTitle) : musicAppTitle
                         let kind: PlaybackItemKind = path == .add ? .song
-                            : (albumTitle != nil || copy?.kind == .albumContainer ? .album : .playlist)
+                            : (albumTitle != nil || container == .album ? .album : .playlist)
                         phaseA = (label, kind, player.seams.route?.isOn() ?? false,
                                   try routing.reservationForThisBranch())
                     case .handoff, .stationURL:

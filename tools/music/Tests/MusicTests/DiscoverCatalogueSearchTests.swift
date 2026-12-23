@@ -100,29 +100,10 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         let routing: RoutingCoordinator
         let status: StatusStore
         let actions: ActionRunner
-        let log: SceneLifecycleLog
         let mac: FakeSpanDACMac
         let lib: FakeAppleLibrary
         let searchGate: OpGate
         let queue: DiscoverQueueRecorder
-    }
-
-    private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
     }
 
     private func fixture(output: PlaybackMode, accepted: Bool = true, artists: Bool = true) -> Fixture {
@@ -177,22 +158,20 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         let routing = rig.coordinator()
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let log = SceneLifecycleLog()
         let lib = FakeAppleLibrary()
         lib.catalogue["s1"] = ("Song One", "Artist One", "Album One")
         lib.catalogue["777"] = ("Rail Song", "Rail Artist", "Some Album")
         for id in Self.albumOneIDs { lib.catalogue[id] = ("Track \(id)", "Artist One", "Album One") }
         let mac = FakeSpanDACMac(library: lib)
-        log.mac = mac
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle(log), routing: routing,
+                                  routing: routing,
                                   opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,
-                       log: log, mac: mac, lib: lib, searchGate: gate, queue: queue)
+                       mac: mac, lib: lib, searchGate: gate, queue: queue)
     }
 
     private func ticks(_ f: Fixture, until done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
@@ -239,12 +218,10 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
     private var isSearch: (Fixture) -> Bool { { if case .search = $0.scene.currentLevel { return true }; return false } }
 
     /// Nothing added, created, ensured or played: no SpanDAC library op, no
-    /// Music.app library event, nothing through the Discover lifecycle.
+    /// Music.app library event.
     private func assertNoLibraryOrPlay(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(f.mac.allOps, [], "a SpanDAC library op was sent", file: file, line: line)
         XCTAssertEqual(f.lib.events, [], "Music.app's library was touched", file: file, line: line)
-        XCTAssertEqual(f.log.created, [], "the lifecycle created a container", file: file, line: line)
-        XCTAssertEqual(f.log.played, [], "the lifecycle played", file: file, line: line)
         XCTAssertFalse(f.rig.sent.contains { $0.op.hasPrefix("slice.library") }, "a library op reached a client",
                        file: file, line: line)
     }
@@ -373,7 +350,6 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         XCTAssertEqual(f.queue.hexes, [[f.lib.owned["s1"]!]], "not played by identity on the app queue")
         XCTAssertEqual(f.status.current()?.text, "Playing Song One")
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0, "queued on a Companion player")
-        XCTAssertEqual(f.log.created, [], "a temporary container was made")
         XCTAssertEqual(f.mac.ops("slice.libraryEnsurePlaylist").count, 0)
     }
 
@@ -423,7 +399,6 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [Self.albumOneIDs])
         XCTAssertEqual(f.queue.hexes, [Self.albumOneIDs.map { f.lib.owned[$0]! }], "not in album order")
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
-        XCTAssertEqual(f.log.created, [])
     }
 
     /// A track of an album opened from search plays from there to the end,
@@ -479,7 +454,6 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
                        libraryConsentRequiredLine(.addSongs(title: "Song One", ids: ["s1"])))
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
     }
-
 
     /// The control: an ordinary Discover rail song on the MusicTUI output
     /// with SpanDAC data still takes its old path (SpanDAC adds it, it plays).

@@ -82,21 +82,17 @@ final class LibraryAddConsentScanTests: XCTestCase {
         XCTAssertEqual(found.count, 1, "\(found)")
     }
 
-    /// Option B (B4): no new play reaches the legacy Discover copy machinery.
-    /// Its entry points stay for old journal entries (Phase 3 retires them)
-    /// and are called from nowhere in Sources but their own files.
-    func testNoSourceStartsALegacyDiscoverCopyOrContainer() throws {
-        for (entry, home) in [("requestSpanDACPlay(", "TUI/DiscoverLifecycle.swift"),
-                              ("requestPlay(title:", "TUI/DiscoverLifecycle.swift"),
-                              ("runCopyPlay(", "TUI/DiscoverLifecycle.swift"),
-                              ("reserveCopyPlay(", "TUI/DiscoverLifecycle.swift"),
-                              ("discoverCopyPhaseA(", "TUI/DiscoverFromHereWiring.swift"),
-                              ("playAlbumOnRoute(", "")] {
-            let found = try sites(matching: NSRegularExpression.escapedPattern(for: entry))
-            let elsewhere = found.filter { !$0.hasPrefix(home + ":") || home.isEmpty }
-                .filter { !(entry == "reserveCopyPlay(" && $0.hasPrefix("TUI/DiscoverFromHereWiring.swift")) }
-            XCTAssertEqual(elsewhere, [], "\(entry) is reached by a play: \(elsewhere)")
+    /// Option B, Phase 3: the machinery that made temporary Discover copies is
+    /// gone, and none of its names comes back anywhere in Sources.
+    func testTheTemporaryDiscoverCopyMachineryIsGone() throws {
+        for name in ["requestSpanDACPlay", "requestPlay(title:", "runCopyPlay", "reserveCopyPlay", "discoverCopyPhaseA",
+                     "playAlbumOnRoute(", "DiscoverCopySequencer", "DiscoverCopyTransaction", "DiscoverAlbumTransaction",
+                     "DiscoverLifecycleCoordinator", "makeDiscoverPlayRuntime", "DiscoverCopyRequest", "DiscoverCopySeams",
+                     "DiscoverAlbumSeams", "discoverAlbumRequest", "catalogPlaylistOps", "AddCatalogPlaylist(",
+                     "func addCatalogPlaylist(id", "writeBeforeSet", "switchOff(txn", "discoverPlaylistPrefix +"] {
+            XCTAssertEqual(try sites(matching: NSRegularExpression.escapedPattern(for: name)), [], "`\(name)` is back")
         }
+        XCTAssertEqual(try sites(matching: #""slice\.libraryAddPlaylist""#), [], "the playlist add is sent again")
     }
 
     /// `--add-to-library`: only the CLI play paths that read the flag.
@@ -116,7 +112,6 @@ final class LibraryAddConsentScanTests: XCTestCase {
         for (op, allowed) in [
             ("sendLibraryAdd", Set(["TUI/SpanDACPlayPaths.swift", "TUI/SpanDACLibraryAdd.swift"])),
             ("sendEnsurePlaylist", Set(["TUI/SpanDACPlayPaths.swift", "TUI/SpanDACLibraryAdd.swift"])),
-            ("sendAddCatalogPlaylist", Set(["TUI/DiscoverFromHereTypes.swift", "TUI/SpanDACCatalogPlaylist.swift"])),
         ] {
             let found = try sites(matching: op + #"\("#)
             XCTAssertTrue(files(found).isSubset(of: allowed), "\(op) reached outside its wrapper: \(found)")

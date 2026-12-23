@@ -1,9 +1,11 @@
 // tools/music/Sources/TUI/DiscoverCopyJournal.swift
 //
-// The durable record behind Discover "play from here" on Apple's own copy of a
-// playlist (score step C2, design section 5). Ownership of a library playlist
-// can only be proven by what MusicTUI watched itself do, so every risky step is
-// written here, on the disk itself, BEFORE it is taken. A file that cannot be
+// The durable record an earlier version kept of the temporary library copies
+// it made (design section 5). Ownership of a library playlist can only be
+// proven by what MusicTUI watched itself do, so every risky step was written
+// here BEFORE it was taken. Recovery reads and finishes those entries; nothing
+// can add one (Option B, Phase 3). Every update is on the disk itself
+// (F_FULLFSYNC, then rename) before it returns, under a cross-process lock. A file that cannot be
 // read is never treated as empty and never overwritten: an empty journal would
 // say "MusicTUI owns nothing", and a rewritten one would lose the evidence.
 import Foundation
@@ -30,10 +32,6 @@ let discoverCopyJournalFormat = 2
 func discoverCopyJournalWriteFormat(_ entries: [DiscoverCopyEntry]) -> Int {
     entries.contains(where: { $0.kind == .albumContainer }) ? 2 : 1
 }
-
-/// How many closed entries are kept (CH8). One still holding prior modes is
-/// never pruned, and neither is anything that is not `closed`.
-let discoverCopyJournalClosedKept = 20
 
 /// Sixteen uppercase hex digits: `persistentIDHex`'s shape.
 func discoverCopyHexIsWellFormed(_ hex: String) -> Bool {
@@ -91,22 +89,7 @@ func discoverAlbumSongHoldsInvariants(_ song: DiscoverAlbumSong) -> Bool {
     }
 }
 
-/// CH8: drops all but the newest `discoverCopyJournalClosedKept` closed entries
-/// that hold no prior modes. Order is kept; nothing else is touched.
-func discoverCopyJournalPruned(_ entries: [DiscoverCopyEntry]) -> [DiscoverCopyEntry] {
-    func prunable(_ entry: DiscoverCopyEntry) -> Bool {
-        entry.state == .closed && entry.priorShuffle == nil && entry.priorRepeat == nil
-    }
-    var excess = entries.filter(prunable).count - discoverCopyJournalClosedKept
-    guard excess > 0 else { return entries }
-    return entries.filter { entry in
-        guard excess > 0, prunable(entry) else { return true }
-        excess -= 1
-        return false
-    }
-}
-
-final class FileDiscoverCopyJournalStore: DiscoverCopyJournalStore {
+final class FileDiscoverCopyJournalStore: DiscoverRecoveryJournal {
 
     private struct Header: Decodable { let format: Int }
     private struct Body: Codable {
@@ -130,19 +113,6 @@ final class FileDiscoverCopyJournalStore: DiscoverCopyJournalStore {
         case .success(let lock):
             defer { lock.release() }
             return try readLocked()
-        }
-    }
-
-    func insert(_ entry: DiscoverCopyEntry) throws {
-        guard discoverCopyEntryHoldsInvariants(entry) else {
-            throw DiscoverCopyJournalError.writeFailed("invariant")
-        }
-        try mutate { current in
-            guard !current.contains(where: { $0.txn == entry.txn }) else {
-                throw DiscoverCopyJournalError.writeFailed("duplicate txn")
-            }
-            current.append(entry)
-            current = discoverCopyJournalPruned(current)
         }
     }
 
@@ -241,57 +211,12 @@ func discoverBeforeSetTxn(fromFile file: String) -> String? {
     return String(file.dropFirst("before-".count).dropLast(".json".count))
 }
 
-/// The side file's name for `txn`, or nil when the name would not be well formed.
-func discoverBeforeSetFile(txn: String) -> String? {
-    let file = "before-\(txn).json"
-    return discoverBeforeSetTxn(fromFile: file) == txn ? file : nil
-}
+extension FileDiscoverCopyJournalStore: DiscoverBeforeSetReading {
 
-extension FileDiscoverCopyJournalStore: DiscoverBeforeSetStore {
-
-    private struct BeforeSetBody: Codable {
+    private struct BeforeSetBody: Decodable {
         let format: Int
         let txn: String
         let ids: [String]
-    }
-
-    /// Under the journal's lock, `DurableFile.replace` (0600, on the disk
-    /// itself before it returns). A txn that would not make a well-formed name,
-    /// or an id that is not sixteen `0-9A-F`, writes nothing.
-    func writeBeforeSet(txn: String, ids: [String]) throws -> String {
-        guard let file = discoverBeforeSetFile(txn: txn) else {
-            throw DiscoverCopyJournalError.writeFailed("before-set name")
-        }
-        guard ids.allSatisfy(discoverCopyHexIsWellFormed) else {
-            throw DiscoverCopyJournalError.writeFailed("before-set id")
-        }
-        guard PrivateDirectory.prepare(paths.directory) else {
-            throw DiscoverCopyJournalError.writeFailed("directory")
-        }
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let data: Data
-        do {
-            data = try encoder.encode(BeforeSetBody(format: 1, txn: txn, ids: ids))
-        } catch {
-            throw DiscoverCopyJournalError.writeFailed("encode")
-        }
-        switch PlaySyncLock.acquire(paths.lock, waitingUpTo: 2) {
-        case .failure(.busy):
-            throw DiscoverCopyJournalError.busy
-        case .failure(.unavailable(let code)):
-            throw DiscoverCopyJournalError.writeFailed("lock: \(code)")
-        case .success(let lock):
-            defer { lock.release() }
-            do {
-                try DurableFile.replace(paths.directory.appendingPathComponent(file), with: data)
-            } catch let error as DurableFileError {
-                throw DiscoverCopyJournalError.writeFailed("\(error.step): \(error.code)")
-            } catch {
-                throw DiscoverCopyJournalError.writeFailed(error.localizedDescription)
-            }
-        }
-        return file
     }
 
     /// Reads without the lock: the file only ever changes by an atomic rename,

@@ -1,19 +1,17 @@
 // tools/music/Tests/MusicTests/DiscoverAlbumEndToEndTests.swift
 //
-// Discover "play from here" on an ALBUM, end to end over fakes (album-cleanup
-// score step W). The REAL lifecycle coordinator, album transaction, journal
-// and B side file (in a temporary directory), S7 recorder, sequencer, proof
-// collector, song guard, cleaner, reconciler and deletion guard, composed by
-// the production composer `composeDiscoverPlayRuntime`, run over the shipped
-// `FakeDiscoverCopyPlayer`, `FakeLibraryRelations` and `FakeAlbumLibrary`, and
-// a fake `ScriptRunner` that answers the B-script, the P-read, the song-guard
-// script, the find-by-name script, the watcher's read and the container's end
-// script from one scripted fake library.
+// Finishing an ALBUM an earlier version played through a temporary container,
+// end to end over fakes. `WAlbumWorld.play` leaves the journal, B's side file
+// and the library exactly as that version recorded them while the album
+// played; MusicTUI itself can no longer do it. From there everything is the
+// production composition (`composeDiscoverLegacyRecovery`): the REAL journal
+// (in a temporary directory), watcher, proof collector, song guard, cleaner,
+// reconciler and deletion guard, over `FakeLibraryRelations` and a fake
+// `ScriptRunner` that answers every script from one scripted fake library.
 //
 // The fake library MODELS each script's contract; it does not run AppleScript.
-// The script texts themselves are A2-A5's tests. No Music.app, no osascript,
-// no socket, no audio, nothing under ~/.config/music. Built and tested with
-// fakes: nothing here says it works against Music.app or Apple.
+// No Music.app, no osascript, no socket, no audio, nothing under
+// ~/.config/music: nothing here says it works against Music.app or Apple.
 import XCTest
 @testable import music
 
@@ -55,41 +53,32 @@ final class WLiveRelations: SpanDACLibraryRelationsReading {
     }
 }
 
-/// Fails the journal update `failUpdate` picks (given the entry before and
-/// after the change); every other call goes to the real file journal.
-final class WJournal: DiscoverCopyJournalStore {
-    let inner: FileDiscoverCopyJournalStore
-    var failUpdate: ((_ before: DiscoverCopyEntry, _ after: DiscoverCopyEntry) -> Bool)?
-    init(inner: FileDiscoverCopyJournalStore) { self.inner = inner }
-    func entries() throws -> [DiscoverCopyEntry] { try inner.entries() }
-    func insert(_ entry: DiscoverCopyEntry) throws { try inner.insert(entry) }
-    @discardableResult
-    func update(txn: String, _ change: (inout DiscoverCopyEntry) -> Void) throws -> DiscoverCopyEntry {
-        if let failUpdate, let before = try inner.entries().first(where: { $0.txn == txn }) {
-            var after = before
-            change(&after)
-            if failUpdate(before, after) { throw DiscoverCopyJournalError.writeFailed("injected") }
-        }
-        return try inner.update(txn: txn, change)
-    }
+/// A clock that only moves when a test advances it.
+final class WClock {
+    private var time = Date(timeIntervalSince1970: 1_800_000_000)
+    func now() -> Date { time }
+    func advance(_ seconds: TimeInterval) { time = time.addingTimeInterval(seconds) }
 }
 
-/// Everything an album play reaches, faked, and the production composition
-/// over it. One album, one fake library, one player.
+/// Music.app's player, as the watcher and the guards read it.
+struct WPlayer {
+    var state = "stopped"
+    var playlist: String?
+    var track: String?
+}
+
+/// Everything recovery of an album reaches, faked, and the production
+/// composition over it. One album, one fake library, one player.
 final class WAlbumWorld {
     static let relationsDelay: TimeInterval = 41
 
     let directory: URL
-    let fileJournal: FileDiscoverCopyJournalStore
-    let journal: WJournal
+    let paths: DiscoverCopyPaths
+    let journal: FileDiscoverCopyJournalStore
     let relations = FakeLibraryRelations()
-    let library = FakeAlbumLibrary()
-    let ops = FakeCatalogPlaylistOps()
-    let player = FakeDiscoverCopyPlayer(hex: "0000000000000000", ids: [], trackK:
-                                            DiscoverCopyTrack(title: "", artist: "", durationMS: nil))
-    let clock = DFH6Clock()
+    var player = WPlayer()
+    let clock = WClock()
     let status = StatusStore()
-    let album: DiscoverItem
     let rows: [DiscoverItem]
 
     // The fake library.
@@ -101,14 +90,12 @@ final class WAlbumWorld {
     private(set) var beforeIDs: Set<String> = []
     private var nextAlias = 70_000
 
-    /// How the ensure maps one catalogue id: return an existing row's hex to
+    /// How the container's making maps one catalogue id: return an existing row's hex to
     /// reuse it (a fold), or nil for the default (reuse a row related to the
     /// id, else a new subscription row added in the write's second).
     var mapOnEnsure: ((_ catalogueID: String) -> String?)?
     /// Changes a NEW row the ensure made, before it is stored.
     var tweakNewRow: ((_ catalogueID: String, _ row: inout WLibraryRow) -> Void)?
-    /// Runs inside the ensure, after the rows and the container exist.
-    var afterEnsure: (() -> Void)?
     /// Hexes whose P-read answers nothing (a failed call).
     var proofReadFails: Set<String> = []
     /// Told the 1-based index of every relations read, before it is answered.
@@ -122,31 +109,26 @@ final class WAlbumWorld {
     // What the composition sent.
     struct GuardScript: Equatable { let hex: String; let live: [String]; let delete: Bool }
     private(set) var guardScripts: [GuardScript] = []
-    /// Every script, by kind, in order: "before", "proof:<hex>", "guard:<hex>",
+    /// Every script, by kind, in order: "proof:<hex>", "guard:<hex>",
     /// "find", "observe", "end:delete:<hex>", "end:check:<hex>", "unknown".
     private(set) var scripts: [String] = []
     private(set) var toasts: [DiscoverToast] = []
-    private(set) var albumRequests: [DiscoverCopyRequest] = []
 
     // The action queue: every item, and the scripts each one sent.
     private var queue: [() -> Void] = []
     private var currentItem: [String]?
     private(set) var items: [[String]] = []
 
-    private(set) var runtime: DiscoverPlayRuntime!
-    private(set) var lifecycle: DiscoverLifecycleCoordinator!
+    /// This launch's recovery; `relaunch()` makes a fresh one.
+    private(set) var recovery: DiscoverLegacyRecovery!
 
-    init(rows: [DiscoverItem], album: DiscoverItem? = nil,
-         spandacDataSelected: (() -> Bool)? = nil) {
+    init(rows: [DiscoverItem]) {
         self.rows = rows
-        self.album = album ?? DiscoverItem(id: albumTestAlbumID, name: albumTestAlbum, subtitle: "Album Artist",
-                                           url: nil, artworkURL: nil,
-                                           detail: .album(trackCount: rows.count, year: nil, genre: nil))
         directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("music-w-album-\(UUID().uuidString)")
         precondition(!directory.path.contains("/.config/music"), "a test journal must be temporary")
-        fileJournal = FileDiscoverCopyJournalStore(paths: DiscoverCopyPaths(directory: directory))
-        journal = WJournal(inner: fileJournal)
+        paths = DiscoverCopyPaths(directory: directory)
+        journal = FileDiscoverCopyJournalStore(paths: paths)
 
         // His library before any play: two songs of his, on no album here.
         tracks = [
@@ -155,52 +137,32 @@ final class WAlbumWorld {
             WLibraryRow(hex: "00000000000ABC02", title: "His Other Song", artist: "Someone", durationMS: 210_000,
                         dateAdded: 1_300_000_100, cloud: "matched"),
         ]
-        library.onEnsure = { [unowned self] in ensure() }
+        recovery = compose()
+    }
+
+    private func compose() -> DiscoverLegacyRecovery {
         let liveRelations = WLiveRelations(world: self)
-        let parts = DiscoverCopyRuntimeParts(
-            journal: journal,
-            ops: { [unowned self] in ops },
-            spandacDataSelected: spandacDataSelected ?? { true },
-            player: player,
-            modes: DiscoverModeGuard.Seams(
-                read: { [unowned self] in (shuffle, songRepeat) },
-                setShuffle: { [unowned self] on in shuffle = on; return true },
-                setRepeat: { [unowned self] mode in songRepeat = mode; return true },
-                restore: { [unowned self] request in
-                    dfhModeRestoreContract(request, modes: (shuffle, songRepeat), player: playerRead) { s, r in
-                        if let s { shuffle = s }
-                        if let r { songRepeat = r }
-                        return (shuffle, songRepeat)
-                    }
-                }),
-            run: { [unowned self] in run($0) },
-            now: { [clock] in clock.now() },
-            sleep: { [clock] in clock.advance($0) },
-            log: { _ in },
-            enqueue: { [unowned self] in queue.append($0) })
         let poster = discoverToastPoster(status: status)
-        var composed = composeDiscoverPlayRuntime(parts, album: DiscoverAlbumRuntimeParts(
-            beforeSet: fileJournal,
-            library: { [unowned self] in library },
+        let run: ScriptRunner = { [unowned self] in self.run($0) }
+        return composeDiscoverLegacyRecovery(DiscoverRecoveryParts(
+            journal: journal,
+            beforeSet: journal,
+            findCopies: { _ in XCTFail("an album asked for copies of a playlist"); return [] },
             relations: { liveRelations },
-            runBeforeSet: { [unowned self] in run($0) },
-            runProofRead: { [unowned self] in run($0) },
-            runGuard: { [unowned self] in run($0) },
+            readEntryIDs: { parseDiscoverEntryIDs(run(discoverEntryIDsScript(hex: $0))) },
+            spandacDataSelected: { true },
+            modes: DiscoverModeGuard.Seams(restore: { [unowned self] request in
+                dfhModeRestoreContract(request, modes: (shuffle, songRepeat), player: playerRead) { s, r in
+                    if let s { shuffle = s }
+                    if let r { songRepeat = r }
+                    return (shuffle, songRepeat)
+                }
+            }),
+            run: run, runProofRead: run, runGuard: run,
+            now: { [clock] in clock.now() },
+            log: { _ in },
+            enqueue: { [unowned self] in queue.append($0) },
             post: { [unowned self] toast in toasts.append(toast); poster(toast) }))
-        var albumSeams = composed.album
-        let sequence = albumSeams.sequence
-        albumSeams.sequence = { [unowned self] hex, txn, request, gate, progress, commit in
-            albumRequests.append(request)
-            return sequence(hex, txn, request, gate, progress, commit)
-        }
-        composed = DiscoverPlayRuntime(copy: composed.copy, album: albumSeams, watcher: composed.watcher,
-                                       collector: composed.collector, cleaner: composed.cleaner,
-                                       handleEnd: composed.handleEnd)
-        runtime = composed
-        let coordinator = makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend(), status: status,
-                                                           copy: composed.copy, album: composed.album)
-        coordinator.completeLaunchReplay()
-        lifecycle = coordinator
     }
 
     deinit { try? FileManager.default.removeItem(at: directory) }
@@ -241,13 +203,8 @@ final class WAlbumWorld {
         relations.results = [.success(map)]
     }
 
-    /// The ensure: the container, and a row per catalogue id.
-    private func ensure() {
-        guard let call = library.calls.last, call.hasPrefix("ensure:") else { return }
-        let body = String(call.dropFirst("ensure:".count))
-        guard let split = body.lastIndex(of: ":") else { return }
-        let name = String(body[..<split])
-        let ids = body[body.index(after: split)...].split(separator: ",").map(String.init)
+    /// The container the earlier version had made, and a row per catalogue id.
+    private func makeContainer(named name: String, ids: [String]) -> (hex: String, tracks: [String]) {
         let now = clock.now()
         var hexes: [String] = []
         for id in ids {
@@ -270,31 +227,14 @@ final class WAlbumWorld {
             tracks.append(new)
             hexes.append(new.hex)
         }
-        let containerAlias = mintAlias()
-        let containerHex = hexFor(alias: containerAlias)
+        let containerHex = hexFor(alias: mintAlias())
         lists.append(WLibraryList(hex: containerHex, name: name, smart: false, tracks: hexes))
         containerHexes.append(containerHex)
-        library.ensureResults = [.success((created: true, id: "p.W\(containerAlias)", alias: "\(containerAlias)"))]
-        // What Music.app would play: the container, track 1 of the slice.
-        player.hex = containerHex
-        player.ids = hexes
-        if let first = ids.first, let item = rows.first(where: { $0.id == first }) {
-            var ms: Int?
-            if case .milliseconds(let value) = item.length { ms = value }
-            player.trackK = DiscoverCopyTrack(title: item.name, artist: item.subtitle ?? "", durationMS: ms)
-        }
-        afterEnsure?()
+        return (containerHex, hexes)
     }
 
     var playerRead: DiscoverCopyPlayerRead {
-        let state: String
-        switch player.state {
-        case .stopped: state = "stopped"
-        case .playing: state = "playing"
-        case .paused: state = "paused"
-        }
-        let track = player.currentIndex.flatMap { player.ids.indices.contains($0) ? player.ids[$0] : nil }
-        return DiscoverCopyPlayerRead(state: state, playlistID: player.currentPlaylist, trackID: track)
+        DiscoverCopyPlayerRead(state: player.state, playlistID: player.playlist, trackID: player.track)
     }
 
     private static let hexPattern = try! NSRegularExpression(pattern: #"persistent ID is "([0-9A-F]{16})""#)
@@ -319,15 +259,15 @@ final class WAlbumWorld {
             let read = playerRead
             return "\(read.state)|\(read.playlistID ?? "")|\(read.trackID ?? "")"
         }
-        if script == discoverAlbumBeforeSetScript {
-            note("before")
-            return tracks.map(\.hex).joined(separator: "\n")
-        }
         for hex in containerHexes {
+            if script == discoverEntryIDsScript(hex: hex) {
+                note("entries:" + hex)
+                return lists.first { $0.hex == hex }.map { (["ok"] + $0.tracks).joined(separator: "\u{1F}") }
+            }
             for delete in [true, false] where script == discoverCopyEndScript(hex: hex, delete: delete) {
                 note((delete ? "end:delete:" : "end:check:") + hex)
                 guard let index = lists.firstIndex(where: { $0.hex == hex }) else { return "gone" }
-                if player.state != .stopped, player.currentPlaylist == hex { return "spared" }
+                if player.state != "stopped", player.playlist == hex { return "spared" }
                 guard delete else { return "kept" }
                 lists.remove(at: index)
                 return "deleted"
@@ -370,7 +310,7 @@ final class WAlbumWorld {
             let found = hits[0]
             if found.loved { return "kept|loved" }
             if found.albumLoved { return "kept|album" }
-            if player.state != .stopped {
+            if player.state != "stopped" {
                 let current = playerRead.trackID
                 if current == nil || current == hex { return "spared" }
             }
@@ -400,38 +340,79 @@ final class WAlbumWorld {
     func advance(_ seconds: Int) {
         for _ in 0..<seconds {
             clock.advance(1)
-            runtime.watcher.tick()
-            runtime.collector.tick()
-            runtime.cleaner.tick()
+            recovery.tick()
             runQueue()
         }
     }
 
-    /// Enter on row `selected` of the album: phase A, then phase B on this thread.
-    @discardableResult
-    func play(from selected: Int) -> DiscoverPlayRequestOutcome? {
+    /// What the earlier version recorded, step by step, playing the album from
+    /// row `selected`: the relations read (R1), his library (B), R2, the send,
+    /// the container and its track IDs. It then watched the container and
+    /// started the proof, which these same parts still do. With
+    /// `idsRecorded` false its write of the track IDs failed, so it removed
+    /// the container again and played nothing.
+    func play(from selected: Int = 0, idsRecorded: Bool = true) throws {
         if beforeIDs.isEmpty { beforeIDs = Set(tracks.map(\.hex)) }
-        guard let request = discoverAlbumRequest(container: album, rows: rows, selected: selected).map(consented),
-              case .reserved(let slot) = lifecycle.reserveCopyPlay(request) else { return nil }
-        let outcome = lifecycle.runCopyPlay(slot, gate: FakeDiscoverCopyGate().gate)
+        let slice = Array(rows[selected...])
+        let ids = slice.map(\.id)
+        let reader = WLiveRelations(world: self)
+        func counts() throws -> [Int] {
+            let read = try reader.relations(catalogueIDs: ids)
+            return ids.map { read[$0]?.count ?? 0 }
+        }
+        let txn = UUID().uuidString
+        let r1 = try counts()
+        let beforeFile = try seedDiscoverBeforeSet(txn: txn, ids: tracks.map(\.hex), at: paths)
+        let r2 = try counts()
+        let sentAt = clock.now().timeIntervalSince1970
+        let name = discoverPlaylistPrefix + txn + discoverPlaylistNameSeparator + albumTestAlbum
+        let container = makeContainer(named: name, ids: ids)
+        let songs = slice.enumerated().map { index, row -> DiscoverAlbumSong in
+            var ms: Int?
+            if case .milliseconds(let value) = row.length { ms = value }
+            return DiscoverAlbumSong(
+                position: index + 1, catalogueID: row.id, title: row.name, artist: row.subtitle ?? "", durationMS: ms,
+                relationsBefore: [r1[index], r2[index]], entryHex: idsRecorded ? container.tracks[index] : nil,
+                alias: nil, cloudStatus: nil, state: r1[index] + r2[index] > 0 ? .preexisting : .pending,
+                p4FirstSeenAt: nil, uncertainReason: nil, keptReason: nil, keptPlaylist: nil, deletedAt: nil)
+        }
+        var entry = DiscoverCopyEntry(
+            txn: txn, playlistID: albumTestAlbumID, title: albumTestAlbum, state: idsRecorded ? .listening : .owned,
+            hex: container.hex, copiesRead: 0, watching: idsRecorded, copySeen: false, toldAtLaunch: false,
+            priorShuffle: nil, priorRepeat: nil, createdAt: Int(sentAt), updatedAt: Int(sentAt),
+            kind: .albumContainer, containerName: name, beforeFile: beforeFile, songs: songs)
+        entry.writeSentAt = sentAt
+        if idsRecorded {
+            entry.entryIDs = container.tracks
+        } else {
+            entry.listeningEnded = true
+        }
+        try seedDiscoverJournal([entry], at: paths)
+        if idsRecorded {
+            player = WPlayer(state: "playing", playlist: container.hex, track: container.tracks.first)
+            recovery.watcher.adopt(txn: txn, hex: container.hex)
+        } else {
+            _ = recovery.core.deleter.end(txn: txn)
+        }
+        recovery.collector.adopt(txn: txn)
         runQueue()
-        return outcome
     }
 
     /// He stops: the watcher sees `stopped` long enough, and the end runs.
     func stop() {
-        _ = player.stop()
+        player = WPlayer()
         advance(5)
     }
 
-    /// A relaunch's journal replay (the launch sweep's reconcile), on the real reconciler.
-    func relaunchReconcile() {
-        DiscoverCopyReconciler(copy: runtime.copy.recovery, post: { [unowned self] in toasts.append($0) },
-                               albumReplay: runtime.album.replay).run(atLaunch: true)
+    /// MusicTUI is opened again: a fresh recovery over what is on the disk.
+    func relaunch() {
+        queue = []
+        recovery = compose()
+        recovery.run(atLaunch: true)
         runQueue()
     }
 
-    func entries() -> [DiscoverCopyEntry] { (try? fileJournal.entries()) ?? [] }
+    func entries() -> [DiscoverCopyEntry] { (try? journal.entries()) ?? [] }
     func entry(_ index: Int = 0) -> DiscoverCopyEntry? { entries().indices.contains(index) ? entries()[index] : nil }
     func songStates(_ index: Int = 0) -> [DiscoverAlbumSongState] { entry(index)?.songs?.map(\.state) ?? [] }
     func entryHexes(_ index: Int = 0) -> [String] { entry(index)?.entryIDs ?? [] }
@@ -445,9 +426,7 @@ final class WAlbumWorld {
     var toastTexts: [String] {
         toasts.map { toast in
             switch toast {
-            case .outcome(let outcome, let title): return discoverToastMessage(for: outcome, title: title).text
-            case .progress(let text): return text
-            case .startupCleanup: return discoverStartupCleanupToastText
+            case .refused(let text), .progress(let text): return text
             }
         }
     }
@@ -471,13 +450,9 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Plays from row 0, lets the relations appear and the proof finish.
-    private func playAndProve(_ world: WAlbumWorld, from selected: Int = 0,
-                              file: StaticString = #filePath, line: UInt = #line) {
-        let outcome = world.play(from: selected)
-        guard case .completed(.listening)? = outcome else {
-            return XCTFail("the album did not play: \(String(describing: outcome))", file: file, line: line)
-        }
+    /// Playing from row 0, with the relations read and the proof finished.
+    private func playAndProve(_ world: WAlbumWorld) throws {
+        try world.play()
         world.advance(60)
     }
 
@@ -489,12 +464,8 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     func testOrdinaryPlayProvesEverySongThenTheEndRemovesTheContainerThenEachSong() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
 
-        let outcome = world.play(from: 0)
+        try world.play()
 
-        guard case .completed(.listening)? = outcome else { return XCTFail("\(String(describing: outcome))") }
-        XCTAssertEqual(world.albumRequests.first?.kind, .albumContainer)
-        XCTAssertEqual(world.player.currentPlaylist, world.lists.last?.hex, "the container plays")
-        XCTAssertEqual(world.status.current()?.text, "Playing " + discoverAlbumPlayingTail(song: "Track 1"))
         let newRows = world.entryHexes()
         XCTAssertEqual(newRows.count, 4)
         XCTAssertTrue(world.beforeIDs.isDisjoint(with: newRows), "four NEW rows")
@@ -539,7 +510,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
                                   relatedTo: albumTestCatalogueID(2))
         }
 
-        playAndProve(world)
+        try playAndProve(world)
         world.stop()
 
         let hisHex = try XCTUnwrap(his)
@@ -553,23 +524,16 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
 
     // MARK: (c) design test 8
 
-    /// The S7 recorder's write fails: nothing plays, the container is deleted,
+    /// Its write of the track IDs had failed: the container is deleted,
     /// every song is `uncertain` (P3's first half cannot hold) and he is told,
     /// at the end and once more at the next launch; then the entry closes.
     func testAFailedRecorderWriteLeavesEverySongUncertainAndTold() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
-        world.journal.failUpdate = { before, after in before.entryIDs == nil && after.entryIDs != nil }
 
-        let outcome = world.play(from: 0)
+        try world.play(idsRecorded: false)
 
-        guard case .completed(.failedBeforePlay(_, .identity))? = outcome else {
-            return XCTFail("\(String(describing: outcome))")
-        }
-        XCTAssertEqual(world.player.commands, [], "nothing played")
         XCTAssertEqual(world.lists.map(\.hex), [], "the container was deleted")
         XCTAssertEqual(world.entry()?.containerGone, true)
-        XCTAssertEqual(world.status.current()?.text,
-                       discoverAlbumRefusalText(.unconfirmed(title: "Track 1"), album: albumTestAlbum))
         let added = Set(world.tracks.map(\.hex)).subtracting(world.beforeIDs)
         XCTAssertEqual(added.count, 4)
 
@@ -583,13 +547,13 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         XCTAssertEqual(Set(world.tracks.map(\.hex)).subtracting(world.beforeIDs), added, "every song was left")
         XCTAssertNotEqual(world.entry()?.state, .closed, "open until the launch repeat")
 
-        world.relaunchReconcile()
+        world.relaunch()
 
         XCTAssertEqual(world.toastTexts.last, left, "told once more at the next launch")
         XCTAssertEqual(world.entry()?.songs?.map(\.toldAtLaunch), [true, true, true, true])
         XCTAssertEqual(world.entry()?.state, .closed)
         let toldCount = world.toastTexts.filter { $0 == left }.count
-        world.relaunchReconcile()
+        world.relaunch()
         XCTAssertEqual(world.toastTexts.filter { $0 == left }.count, toldCount, "never a third time")
     }
 
@@ -598,9 +562,9 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     /// Decision 5, pinned so the accepted residual stays visible: he adds song
     /// 2 himself while it plays, and Apple folds his add into OUR row (same
     /// e_i, still one relation). Nothing tells the two apart, so it is deleted.
-    func testHisAddFoldedIntoOurRowIsDeleted() {
+    func testHisAddFoldedIntoOurRowIsDeleted() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
-        playAndProve(world)
+        try playAndProve(world)
         let ours = world.entryHexes()[1]
         // The fold: no new row, the same relation; the model is unchanged.
         let rowsBefore = world.tracks.count
@@ -626,7 +590,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     /// Every row of section 5's table, each one alone, with song 3 his: his
     /// original's ID appears in no song-guard script ever sent, and his row is
     /// still in his library after the end.
-    func testArmThreeRowsNeverNameHisOriginalInAGuardScript() {
+    func testArmThreeRowsNeverNameHisOriginalInAGuardScript() throws {
         for arm in Arm3.allCases {
             let world = WAlbumWorld(rows: wAlbumRows())
             let c3 = albumTestCatalogueID(3)
@@ -689,7 +653,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
                 expected3 = .preexisting
             }
 
-            playAndProve(world)
+            try playAndProve(world)
             world.stop()
             world.advance(Int(DiscoverAlbumTiming.retryInterval) + 2)
 
@@ -709,9 +673,9 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
 
     /// Before he stops, he loves song 2 and puts song 3 in a scratch playlist:
     /// both are kept and named, the other two removed.
-    func testALovedSongAndASongInHisPlaylistAreKeptAndTold() {
+    func testALovedSongAndASongInHisPlaylistAreKeptAndTold() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
-        playAndProve(world)
+        try playAndProve(world)
         let hexes = world.entryHexes()
         if let index = world.tracks.firstIndex(where: { $0.hex == hexes[1] }) { world.tracks[index].loved = true }
         world.lists.append(WLibraryList(hex: "00000000000F00D5", name: "Scratch", smart: false, tracks: [hexes[2]]))
@@ -741,17 +705,15 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     /// 4 are `spared` while the second container lives, and go once it is gone.
     func testASecondPlayOfTheSameAlbumSparesTheSharedSongsUntilItsContainerIsGone() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
-        playAndProve(world)
+        try playAndProve(world)
         let first = world.entryHexes()
         XCTAssertEqual(world.songStates(), [.owned, .owned, .owned, .owned])
 
-        let outcome = world.play(from: 2)
+        try world.play(from: 2)
 
-        guard case .completed(.listening)? = outcome else { return XCTFail("\(String(describing: outcome))") }
         XCTAssertEqual(world.entries().count, 2)
         XCTAssertEqual(world.entryHexes(1), [first[2], first[3]], "the second container reuses rows 3 and 4")
         XCTAssertEqual(world.songStates(1), [.preexisting, .preexisting])
-        XCTAssertEqual(world.status.current()?.text, "Playing " + discoverAlbumPlayingOwnedTail(song: "Track 3"))
         let second = try XCTUnwrap(world.entry(1)?.hex)
 
         // The first container is no longer current: the watcher ends it.
@@ -782,12 +744,59 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         XCTAssertEqual(world.toastTexts.last, discoverAlbumAllRemovedText(album: albumTestAlbum))
     }
 
+    // MARK: (h) the next launch finishes what the earlier version left
+
+    /// It was closed while the album played, with every song proved; he
+    /// stopped the music since. This launch removes the container, then each
+    /// song, and nothing of his.
+    func testAnAlbumLeftBehindIsFinishedAtTheNextLaunch() throws {
+        let world = WAlbumWorld(rows: wAlbumRows())
+        try playAndProve(world)
+        let ours = world.entryHexes()
+        world.player = WPlayer()
+
+        world.relaunch()
+        world.advance(5)
+
+        XCTAssertEqual(world.lists.map(\.hex), [], "the container is gone")
+        XCTAssertEqual(world.guardScripts.map(\.hex), ours, "each song once, in album order")
+        XCTAssertEqual(Set(world.tracks.map(\.hex)), world.beforeIDs, "only his own songs are left")
+        XCTAssertEqual(world.entry()?.state, .closed)
+        let scripts = world.scripts.count
+        world.relaunch()
+        XCTAssertEqual(world.scripts.count, scripts, "a finished album is never looked at again")
+    }
+
+    /// Closed before the proof: too late to prove, every song stays and he is told.
+    func testAnAlbumLeftUnprovedKeepsItsSongsAndTellsHim() throws {
+        let world = WAlbumWorld(rows: wAlbumRows())
+        try world.play()
+        let ours = world.entryHexes()
+        world.player = WPlayer()
+        world.clock.advance(DiscoverAlbumTiming.proofWindow + 1)
+
+        world.relaunch()
+
+        XCTAssertEqual(world.lists.map(\.hex), [], "the proven container still goes")
+        XCTAssertEqual(world.songStates(), [.uncertain, .uncertain, .uncertain, .uncertain])
+        XCTAssertEqual(world.guardScripts, [], "no unproved song reaches the guard")
+        for hex in ours { XCTAssertNotNil(world.row(hex)) }
+        // The launch line and the end line fall in the same launch here, with
+        // the same words; the status line shows one text.
+        let left = discoverAlbumLeftText(titles: ["Track 1", "Track 2", "Track 3", "Track 4"], album: albumTestAlbum)
+        XCTAssertEqual(world.toastTexts, [left, left])
+        XCTAssertEqual(world.status.current()?.text, left)
+        XCTAssertEqual(world.entry()?.state, .closed)
+        world.relaunch()
+        XCTAssertEqual(world.toastTexts.count, 2, "never told again")
+    }
+
     // MARK: The composition's own seams
 
-    /// The production runtime builds with a temporary path and writes nothing
-    /// until a play does; its watcher, collector and cleaner run no script and
+    /// The production recovery builds with a temporary path and writes nothing
+    /// when there is nothing to finish; its watcher, collector and cleaner run no script and
     /// enqueue nothing while they have nothing to do.
-    func testTheProductionPlayRuntimeIsInertUntilAPlay() {
+    func testTheProductionRecoveryIsInertWithNothingToFinish() {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("music-w-album-\(UUID().uuidString)")
         let stores = NSTemporaryDirectory() + "music-w-routing-\(UUID().uuidString)"
@@ -799,14 +808,13 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
                                          makeDataClient: { SourceAppClient(path: "/nonexistent", transport: { _, _ in "" }) },
                                          starter: NeverStartsMacSpanDAC())
         var enqueued = 0
-        let runtime = makeDiscoverPlayRuntime(backend: AppleScriptBackend(), routing: routing,
-                                              paths: DiscoverCopyPaths(directory: directory),
+        let recovery = makeDiscoverLegacyRecovery(backend: AppleScriptBackend(), routing: routing,
+                                                  paths: DiscoverCopyPaths(directory: directory),
                                               status: StatusStore(), enqueue: { _ in enqueued += 1 })
 
-        runtime.watcher.tick()
-        runtime.collector.tick()
-        runtime.cleaner.tick()
-        XCTAssertFalse(runtime.copy.spandacDataSelected(), "MusicTUI's own data")
+        recovery.run(atLaunch: true)
+        recovery.tick()
+        XCTAssertFalse(discoverSpandacDataSelected(routing), "MusicTUI's own data")
         XCTAssertFalse(FileManager.default.fileExists(atPath: directory.path))
         XCTAssertEqual(enqueued, 0)
         XCTAssertEqual(ExternalCallTripwire.shared.recorded.count, 0)
@@ -817,24 +825,24 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     /// end (container gone, then its songs).
     func testTheOneWatcherDispatchesTheEndByEntryKind() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
-        playAndProve(world)
+        try playAndProve(world)
         let albumTxn = try XCTUnwrap(world.entry()?.txn)
 
         // A copy entry beside it, whose copy is not in the library.
         let copyTxn = "C0C0C0C0-0000-4000-8000-00000000C0C0"
-        try world.fileJournal.insert(DiscoverCopyEntry(
+        try seedDiscoverJournal([DiscoverCopyEntry(
             txn: copyTxn, playlistID: "pl.x", title: "A Playlist", state: .listening,
             hex: "0000000000C0FFEE", copiesRead: 1, watching: true, copySeen: true, toldAtLaunch: false,
-            priorShuffle: nil, priorRepeat: nil, createdAt: 5, updatedAt: 5))
+            priorShuffle: nil, priorRepeat: nil, createdAt: 5, updatedAt: 5)], at: world.paths)
         world.containerHexes.append("0000000000C0FFEE")
-        _ = world.player.stop()
+        world.player = WPlayer()
 
-        world.runtime.handleEnd(copyTxn)
+        world.recovery.handleEnd(copyTxn)
         world.runQueue()
         XCTAssertEqual(world.entries().first { $0.txn == copyTxn }?.state, .closed, "the copy end closes a copy")
         XCTAssertEqual(world.guardScripts, [])
 
-        world.runtime.handleEnd(albumTxn)
+        world.recovery.handleEnd(albumTxn)
         world.runQueue()
         let album = try XCTUnwrap(world.entries().first { $0.txn == albumTxn })
         XCTAssertEqual(album.containerGone, true)

@@ -11,8 +11,8 @@ import XCTest
 /// (D2): every request, toast and error sentence is what it was, and Music.app
 /// mode makes exactly the feed and opener calls it made before, with no wire.
 ///
-/// Real coordinator on a temp mode store; the wire, the feed, the opener and
-/// the lifecycle's side effects are counting doubles. **No sleeps**: ActionRunner
+/// Real coordinator on a temp mode store; the wire, the feed and the
+/// opener are counting doubles. **No sleeps**: ActionRunner
 /// work is awaited with a barrier on its own serial queue; the scene's
 /// background fetches are drained by ticking until they land, bounded.
 final class DiscoverProviderFoldTests: XCTestCase {
@@ -84,27 +84,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         var opened: [String] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
-    private final class Recorder {
-        private let lock = NSLock()
-        private var stored: [[String]] = []
-        func add(_ v: [String]) { lock.lock(); stored.append(v); lock.unlock() }
-        var created: [[String]] { lock.lock(); defer { lock.unlock() }; return stored }
-    }
-
-    private enum StopAfterCreate: Error { case stop }
-
-    /// Records the ids the Music.app transaction was asked to create, then
-    /// stops (see `DiscoverBridgeCollectionTests.lifecycle` for why it throws).
-    private func lifecycle(_ recorder: Recorder) -> DiscoverLifecycleCoordinator {
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in recorder.add(ids); throw StopAfterCreate.stop },
-            readCount: { _ in 0 }, play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
-
     private struct Rig {
         let scene: DiscoverScene
         let wire: Wire
@@ -112,7 +91,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         let opener: CountingOpener
         let status: StatusStore
         let actions: ActionRunner
-        let created: Recorder
     }
 
     private static let stationURL = "https://music.apple.com/us/station/apple-music-1/ra.978194965"
@@ -137,7 +115,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         let opener = CountingOpener()
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let created = Recorder()
         let store = PlaybackModeStore(path: NSTemporaryDirectory() + "mode-\(UUID().uuidString).json")
         store.set(mode)
         let routing = RoutingCoordinator(store: store, surface: .tui,
@@ -146,9 +123,8 @@ final class DiscoverProviderFoldTests: XCTestCase {
         let scene = DiscoverScene(
             feed: feed, status: status, actions: actions,
             api: api ? RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us") : nil,
-            lifecycle: lifecycle(created), routing: routing, opener: opener)
-        return Rig(scene: scene, wire: wire, feed: feed, opener: opener, status: status, actions: actions,
-                   created: created)
+            routing: routing, opener: opener)
+        return Rig(scene: scene, wire: wire, feed: feed, opener: opener, status: status, actions: actions)
     }
 
     private let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
@@ -241,7 +217,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         drain(r.actions)
 
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused("Rail Song"))
-        XCTAssertEqual(r.created.created, [])
         XCTAssertEqual(r.feed?.trackItems, [], "one song needs no container read")
         XCTAssertTrue(r.wire.requests.isEmpty)
     }
@@ -254,7 +229,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
 
         XCTAssertEqual(r.feed?.trackItems, ["pl.u-abc"])
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused("Boom Bap"))
-        XCTAssertEqual(r.created.created, [])
         XCTAssertTrue(r.wire.requests.isEmpty)
     }
 
@@ -265,14 +239,12 @@ final class DiscoverProviderFoldTests: XCTestCase {
         r.scene.playCatalogSlice(catalogIDs: ["802"], containerTitle: "Boom Bap", trackName: "S2")
         drain(r.actions)
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused("Boom Bap"))
-        XCTAssertEqual(r.created.created, [])
         XCTAssertTrue(r.wire.requests.isEmpty)
 
         let keyless = rig(mode: .musicApp, feed: Self.webFeed(), api: false)
         keyless.scene.playCatalogSlice(catalogIDs: ["802"], containerTitle: "Boom Bap", trackName: "S2")
         drain(keyless.actions)
         XCTAssertEqual(keyless.status.current()?.text, DiscoverScene.webDataPlayRefused("Boom Bap"))
-        XCTAssertEqual(keyless.created.created, [])
         XCTAssertTrue(keyless.wire.requests.isEmpty)
     }
 
@@ -291,7 +263,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         r.scene.playAllFromRail(Self.playlistRow)
         drain(r.actions)
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.signInToBrowse)
-        XCTAssertEqual(r.created.created, [])
     }
 
     // MARK: - Bridge mode: the provider's ops, today's toasts and sentences
@@ -381,7 +352,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         r.scene.playCatalogSlice(catalogIDs: ["803"], containerTitle: "Boom Bap", trackName: "S3")
         drain(r.actions)
         XCTAssertEqual(r.status.current()?.text, "Playing S3 on \(companionShortName).")
-        XCTAssertEqual(r.created.created, [])
     }
 
     func testBridgePlayAllReadsThenQueuesWithTheShippedToast() {
@@ -394,7 +364,6 @@ final class DiscoverProviderFoldTests: XCTestCase {
         XCTAssertEqual(r.wire.sent("slice.queue").first?["ids"] as? [String], ["901", "902"])
         XCTAssertEqual(r.status.current()?.text, "Playing 'Boom Bap' on \(companionShortName) — 2 tracks.")
         XCTAssertEqual(r.feed?.trackItems, [])
-        XCTAssertEqual(r.created.created, [])
     }
 
     func testBridgeQueueRefusalIsTheShippedSentence() {

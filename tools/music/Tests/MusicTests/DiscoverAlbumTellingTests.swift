@@ -43,9 +43,8 @@ final class DiscoverAlbumTellingTests: XCTestCase {
 
     func testTheLeftLineIsAnErrorAndTheEntryWaitsForTheLaunchRepeat() {
         let rig = settled(ended([albumTestSong(1, state: .uncertain), albumTestSong(2, state: .deleted)]))
-        XCTAssertEqual(rig.posts.toasts, [.outcome(.refused(
-            "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it."),
-            title: albumTestAlbum)])
+        XCTAssertEqual(rig.posts.toasts, [.refused(
+            "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it.")])
         XCTAssertEqual(rig.entry()?.state, .listening)
         XCTAssertTrue(rig.beforeSet.calls.isEmpty)
     }
@@ -54,10 +53,9 @@ final class DiscoverAlbumTellingTests: XCTestCase {
         let rig = settled(ended([albumTestSong(1, state: .kept, keptReason: "playlist", keptPlaylist: "House"),
                                  albumTestSong(2, state: .uncertain), albumTestSong(3, state: .uncertain),
                                  albumTestSong(4, state: .deleted)]))
-        XCTAssertEqual(rig.posts.toasts, [.outcome(.refused(
+        XCTAssertEqual(rig.posts.toasts, [.refused(
             "Kept 'Track 1' (in 'House') from 'Test Album'; removed the other 1. "
-                + "MusicTUI left 'Track 2' and 'Track 3' from 'Test Album' in your library because it couldn't prove it added them."),
-            title: albumTestAlbum)])
+                + "MusicTUI left 'Track 2' and 'Track 3' from 'Test Album' in your library because it couldn't prove it added them.")])
     }
 
     func testTheAllRemovedLine() {
@@ -114,10 +112,9 @@ final class DiscoverAlbumTellingTests: XCTestCase {
     func testTheLaunchRepeatHappensOnceAndTheEntryClosesAfterIt() throws {
         let entry = ended([albumTestSong(1, state: .uncertain), albumTestSong(2, state: .kept, keptReason: "loved")])
         let rig = settled(entry)
-        let endLine = DiscoverToast.outcome(.refused(
+        let endLine = DiscoverToast.refused(
             "Kept 'Track 2' (loved) from 'Test Album'. "
-                + "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it."),
-            title: albumTestAlbum)
+                + "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it.")
         XCTAssertEqual(rig.posts.toasts, [endLine])
         XCTAssertEqual(rig.entry()?.state, .listening)
 
@@ -127,9 +124,8 @@ final class DiscoverAlbumTellingTests: XCTestCase {
         XCTAssertEqual(rig.entry()?.state, .listening)
 
         reconciler.replay(try XCTUnwrap(rig.entry()), atLaunch: true)
-        let repeatLine = DiscoverToast.outcome(.refused(
-            "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it."),
-            title: albumTestAlbum)
+        let repeatLine = DiscoverToast.refused(
+            "MusicTUI left 'Track 1' from 'Test Album' in your library because it couldn't prove it added it.")
         XCTAssertEqual(rig.posts.toasts, [endLine, repeatLine])
         XCTAssertEqual(rig.entry()?.songs?.first?.toldAtLaunch, true)
         XCTAssertEqual(rig.entry()?.state, .closed)

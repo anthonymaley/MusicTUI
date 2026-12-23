@@ -262,8 +262,7 @@ struct DiscoverAlbumReconciler {
             return
         }
         guard !atLaunch, !newlyUncertain.isEmpty else { return }
-        seams.post(.outcome(.refused(discoverAlbumLeftText(titles: newlyUncertain, album: entry.title)),
-                            title: entry.title))
+        seams.post(.refused(discoverAlbumLeftText(titles: newlyUncertain, album: entry.title)))
     }
 
     /// `uncertain` for any reason but an unknown outcome: nothing will prove
@@ -292,8 +291,7 @@ struct DiscoverAlbumReconciler {
         guard let entry = albumEntry(txn), let songs = entry.songs else { return }
         let untold = songs.filter { $0.state == .uncertain && !$0.toldAtLaunch }
         guard !untold.isEmpty else { return }
-        seams.post(.outcome(.refused(discoverAlbumLeftText(titles: untold.map(\.title), album: entry.title)),
-                            title: entry.title))
+        seams.post(.refused(discoverAlbumLeftText(titles: untold.map(\.title), album: entry.title)))
         let positions = Set(untold.map(\.position))
         do {
             try update(txn) { entry in

@@ -644,7 +644,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let actions = ActionRunner(status: status)
         let lib = FakeAppleLibrary()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         wireOptionB(scene)
         let mac = FakeSpanDACMac(library: lib)
@@ -681,7 +681,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         lib.catalogue["901"] = ("T1", "A", "Boom Bap")
         let mac = FakeSpanDACMac(library: lib)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
@@ -718,7 +718,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let mac = FakeSpanDACMac(library: lib)
         mac.outputDAC = "not_connected"
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
@@ -831,16 +831,6 @@ final class SpanDACLibraryAddTests: XCTestCase {
     }
 
     // MARK: Helpers
-
-    private func inertLifecycle() -> DiscoverLifecycleCoordinator {
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
-            play: { _ in XCTFail("played") }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
 
     private func drain(_ actions: ActionRunner) {
         let done = DispatchSemaphore(value: 0)

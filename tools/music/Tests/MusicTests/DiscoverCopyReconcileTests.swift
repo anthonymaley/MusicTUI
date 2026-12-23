@@ -7,12 +7,12 @@ final class DiscoverCopyReconcileTests: XCTestCase {
     private typealias F = DFHC2Fixture
 
     private func reconcile(_ f: DFHC2Fixture, atLaunch: Bool) {
-        DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post).run(atLaunch: atLaunch)
+        DiscoverCopyReconciler(copy: f.seams, post: f.post).run(atLaunch: atLaunch)
     }
 
     private func seeded(_ entries: DiscoverCopyEntry...) throws -> DFHC2Fixture {
         let f = F()
-        for entry in entries { try f.journal.insert(entry) }
+        try seedDiscoverJournal(entries, at: f.paths)
         return f
     }
 
@@ -54,8 +54,8 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         // The first launch tells him, once each, with the sentence the evidence earns.
         reconcile(f, atLaunch: true)
         XCTAssertEqual(f.toasts, [
-            .outcome(.refused(discoverCopyLeftText(playlist: "Seen Mix")), title: "Seen Mix"),
-            .outcome(.refused(discoverCopyMaybeAddedText(playlist: "Maybe Mix")), title: "Maybe Mix"),
+            .refused(discoverCopyLeftText(playlist: "Seen Mix")),
+            .refused(discoverCopyMaybeAddedText(playlist: "Maybe Mix")),
         ])
         let after = try f.onDisk()
         XCTAssertEqual(after.map(\.state), [.uncertain, .uncertain])
@@ -121,7 +121,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
                 XCTAssertFalse(entry.isDeletable)
                 XCTAssertEqual(entry.toldAtLaunch, atLaunch)
                 XCTAssertEqual(f.toasts, [
-                    .outcome(.refused(discoverCopyLeftText(playlist: "Road Mix")), title: "Road Mix"),
+                    .refused(discoverCopyLeftText(playlist: "Road Mix")),
                 ])
                 XCTAssertEqual(f.deleteCalls, [])
                 XCTAssertEqual(f.adoptCalls, [])
@@ -207,12 +207,9 @@ final class DiscoverCopyReconcileTests: XCTestCase {
     }
 
     /// The real guard over `music`: restore reaches it only through the
-    /// one-script contract; switch-off is not exercised here.
-    private func guardOver(_ music: Music68, _ journal: DiscoverCopyJournalStore) -> DiscoverModeGuard {
+    /// one-script contract.
+    private func guardOver(_ music: Music68, _ journal: DiscoverRecoveryJournal) -> DiscoverModeGuard {
         DiscoverModeGuard(journal: journal, seams: DiscoverModeGuard.Seams(
-            read: { XCTFail("reconcile never switches off"); return nil },
-            setShuffle: { _ in XCTFail("reconcile never switches off"); return false },
-            setRepeat: { _ in XCTFail("reconcile never switches off"); return false },
             restore: { request in
                 dfhModeRestoreContract(request, modes: (music.shuffle, music.songRepeat),
                                        player: DiscoverCopyPlayerRead(state: music.state, playlistID: music.current,
@@ -270,7 +267,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         music.state = "playing"
         music.current = F.hexA
         let guardian = guardOver(music, f.journal)
-        let seams = f.copySeams
+        let seams = f.seams
         f.onRestore = { discoverCopySettleModes(txn: $0, modes: guardian, adopt: seams.adopt, log: { _ in }) }
         reconcile(f, atLaunch: false)
         XCTAssertEqual(f.restoreCalls, ["L"], "offered, and the primitive holds it")
@@ -322,7 +319,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
                     entries.append(F.entry("N-\(state.rawValue)", state, hex: hex(state, n + 10), told: true))
                 }
                 let f = F()
-                for entry in entries { try f.journal.insert(entry) }
+                try seedDiscoverJournal(entries, at: f.paths)
                 f.spandacSelected = false
                 f.deleteResult = { _ in result }
                 reconcile(f, atLaunch: false)
@@ -337,7 +334,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         music.state = "playing"
         music.current = F.hexA
         let guardian = guardOver(music, f.journal)
-        let seams = f.copySeams
+        let seams = f.seams
         f.onRestore = { discoverCopySettleModes(txn: $0, modes: guardian, adopt: seams.adopt, log: { _ in }) }
         reconcile(f, atLaunch: false)
         XCTAssertEqual(music.sets, [])
@@ -399,8 +396,8 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         XCTAssertEqual(f.deleteCalls, ["owned", "listening", "preexisting"])
         XCTAssertEqual(f.adoptCalls, ["listening:00000000000000BB"])
         XCTAssertEqual(f.toasts, [
-            .outcome(.refused(discoverCopyMaybeAddedText(playlist: "U")), title: "U"),
-            .outcome(.refused(discoverCopyLeftText(playlist: "I")), title: "I"),
+            .refused(discoverCopyMaybeAddedText(playlist: "U")),
+            .refused(discoverCopyLeftText(playlist: "I")),
         ])
     }
 
@@ -438,72 +435,5 @@ final class DiscoverCopyReconcileTests: XCTestCase {
         XCTAssertEqual(journal.stored.map(\.state), [.intent, .preexisting])
         XCTAssertEqual(f.restoreCalls, [], "P holds no record")
         XCTAssertFalse(f.logs.filter { $0.contains("journal write failed") }.isEmpty)
-    }
-
-    // MARK: where the coordinator calls it
-
-    func testTheLaunchSweepReconcilesBeforeItIsMarkedFinished() throws {
-        let f = try seeded(F.entry("U", .uncertain, copySeen: true),
-                           F.entry("C", .closed, priorRepeat: "all"))
-        f.holdLaunch = true
-        f.coordinator.startLaunchReplay()
-        XCTAssertEqual(f.toasts, [])
-        // The restore seam runs inside reconcile: the sweep must not be finished yet,
-        // so a play waiting in Rule 1 is still waiting.
-        var finishedDuringReconcile: Bool?
-        f.onRestore = { [unowned f] _ in finishedDuringReconcile = f.coordinator.launchReplay.isFinished }
-        try XCTUnwrap(f.heldLaunchBody)()
-        XCTAssertEqual(finishedDuringReconcile, false)
-        XCTAssertTrue(f.coordinator.launchReplay.isFinished)
-        XCTAssertEqual(f.toasts, [f.refused(discoverCopyLeftText(playlist: F.title))])
-        XCTAssertEqual(f.restoreCalls, ["C"])
-        XCTAssertEqual(try f.onDisk().first?.toldAtLaunch, true)
-        XCTAssertEqual(f.events.first, "toast")
-    }
-
-    func testAnOrdinaryDiscoverPlayReconcilesAfterAdmission() throws {
-        let f = try seeded(F.entry("C", .closed, priorShuffle: true),
-                           F.entry("U", .uncertain, copySeen: true))
-        f.coordinator.startLaunchReplay()
-        XCTAssertEqual(f.restoreCalls, ["C"])                    // the launch reconcile
-        XCTAssertEqual(f.toasts.count, 1)
-
-        let outcome = f.coordinator.requestPlay(title: "Album", catalogIDs: ["1"], disableShuffle: false)
-        guard case .completed(.confirmedPlaying) = outcome else { return XCTFail("\(outcome)") }
-        XCTAssertEqual(f.restoreCalls, ["C", "C"])               // and the one before the play
-        // Not at launch: the uncertain entry is not repeated.
-        XCTAssertEqual(f.toasts.filter { $0 == f.refused(discoverCopyLeftText(playlist: F.title)) }.count, 1)
-    }
-
-    func testASpanDACDiscoverPlayReconcilesAfterAdmission() throws {
-        struct Library: SpanDACLibraryAdding {
-            var canAdd: Bool { true }
-            func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws {}
-            func lookup(catalogueIDs: [String]) throws -> [String: String?] { [:] }
-            func sendEnsurePlaylist(name: String, catalogueIDs: [String],
-                                    consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
-                throw SpanDACLibraryOpError.failed("refused")
-            }
-        }
-        let f = try seeded(F.entry("C", .closed, priorShuffle: true))
-        f.coordinator.startLaunchReplay()
-        XCTAssertEqual(f.restoreCalls, ["C"])
-
-        let outcome = f.coordinator.requestSpanDACPlay(
-            title: "Album", catalogIDs: ["1"], disableShuffle: false, library: Library(),
-            consent: testContainerConsent(["1"]),
-            currentStamp: { MusicTUIHandoffStamp(epoch: 1, dataEpoch: 1) })
-        guard case .completed(.failedBeforePlay(_, .create)) = outcome else { return XCTFail("\(outcome)") }
-        XCTAssertEqual(f.restoreCalls, ["C", "C"])
-    }
-
-    func testWithoutCopySeamsNothingIsReconciledAndNoJournalIsRead() {
-        let journal = InMemoryDiscoverCopyJournalStore(entries: [F.entry("C", .closed, priorShuffle: true)])
-        let f = F(journal: journal, wired: false)
-        f.coordinator.startLaunchReplay()
-        _ = f.coordinator.requestPlay(title: "Album", catalogIDs: ["1"], disableShuffle: false)
-        XCTAssertEqual(journal.events, [])
-        XCTAssertEqual(f.restoreCalls, [])
-        XCTAssertTrue(f.coordinator.launchReplay.isFinished)
     }
 }

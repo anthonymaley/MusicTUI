@@ -279,9 +279,8 @@ final class DiscoverCopyDeleteTests: XCTestCase {
     }
 
     func testAnUnreadableJournalRunsNoScript() {
-        final class Unreadable: DiscoverCopyJournalStore {
+        final class Unreadable: DiscoverRecoveryJournal {
             func entries() throws -> [DiscoverCopyEntry] { throw DiscoverCopyJournalError.unreadable }
-            func insert(_ entry: DiscoverCopyEntry) throws { XCTFail("no write") }
             func update(txn: String, _ change: (inout DiscoverCopyEntry) -> Void) throws -> DiscoverCopyEntry {
                 XCTFail("no write")
                 throw DiscoverCopyJournalError.unreadable

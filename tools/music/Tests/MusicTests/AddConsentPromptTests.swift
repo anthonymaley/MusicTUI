@@ -453,14 +453,8 @@ final class AddConsentPromptTests: XCTestCase {
         let lib = FakeAppleLibrary()
         for row in rows { lib.catalogue[row.id] = (row.name, "Artist", "Kid A") }
         let mac = FakeSpanDACMac(library: lib)
-        let seamsLifecycle = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
-            play: { _ in XCTFail("a container played") }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let lifecycle = DiscoverLifecycleCoordinator(seams: seamsLifecycle)
-        lifecycle.completeLaunchReplay()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let queue = wireOptionB(scene)
@@ -480,7 +474,7 @@ final class AddConsentPromptTests: XCTestCase {
     private func playAlbum(_ r: Rig, from index: Int = 0) {
         r.scene.playCatalogSlice(catalogIDs: rows[index...].map(\.id), containerTitle: "Kid A",
                                  trackName: rows[index].name, read: r.read,
-                                 copy: discoverAlbumRequest(container: album, rows: rows, selected: index),
+                                 container: .album,
                                  albumTitle: "Kid A",
                                  nowRows: DiscoverScene.nowRows(Array(rows[index...]), album: "Kid A"))
         drain(r.actions)
@@ -713,7 +707,7 @@ extension AddConsentPromptTests {
         let gate = DispatchSemaphore(value: 0)
         r.actions.enqueueQuiet { gate.wait() }      // the action queue is busy
         r.scene.playCatalogSlice(catalogIDs: rows.map(\.id), containerTitle: "Kid A", trackName: rows[0].name,
-                                 read: r.read, copy: discoverAlbumRequest(container: album, rows: rows, selected: 0),
+                                 read: r.read, container: .album,
                                  albumTitle: "Kid A", nowRows: DiscoverScene.nowRows(rows, album: "Kid A"))
         let cli = l.controller("cli 9")
         try cli.start(ids: ["999"], title: "Elsewhere")
@@ -762,7 +756,7 @@ extension AddConsentPromptTests {
             let (r, l, _) = try listenRig(offered: true)
             let ids = ["801", "802", "801"]
             r.scene.playCatalogSlice(catalogIDs: ids, containerTitle: "Mix", trackName: "Song 1", read: r.read,
-                                     copy: nil, albumTitle: nil, nowRows: nil)
+                                     container: nil, albumTitle: nil, nowRows: nil)
             drain(r.actions)
             r.center.paint().handle(.enter)
             drain(r.actions)

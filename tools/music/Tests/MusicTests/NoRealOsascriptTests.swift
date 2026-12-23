@@ -1,10 +1,9 @@
 import XCTest
 @testable import music
 
-/// The test process must never launch the real AppleScript interpreter. Two
-/// reviewed harnesses (DiscoverLifecycleTests, SweepScriptExecutionTests) run
-/// osascript directly on synthetic scripts that touch no application; nothing
-/// else may. `AppleScriptBackend.runBlocking` refuses it under XCTest, and the
+/// The test process must never launch the real AppleScript interpreter. One
+/// reviewed harness (SweepScriptExecutionTests) runs osascript directly on
+/// synthetic scripts that touch no application; nothing else may. `AppleScriptBackend.runBlocking` refuses it under XCTest, and the
 /// source audit below keeps a new direct launch from appearing unreviewed.
 final class NoRealOsascriptTests: XCTestCase {
     private static let interpreter = "/usr/bin/" + "osascript"
@@ -88,7 +87,6 @@ final class NoRealOsascriptTests: XCTestCase {
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let allowed: Set<String> = [
             "Sources/Backends/AppleScriptBackend.swift",
-            "Tests/MusicTests/DiscoverLifecycleTests.swift",
             "Tests/MusicTests/SweepScriptExecutionTests.swift",
             "Tests/MusicTests/NoRealOsascriptTests.swift",
         ]

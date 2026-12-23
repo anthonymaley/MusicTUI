@@ -53,13 +53,13 @@ final class A5Posts {
 /// position (`.deleted` when none is scripted; the last one repeats) and
 /// writes what A4 would write for it.
 final class A5Guard {
-    let journal: DiscoverCopyJournalStore
+    let journal: DiscoverRecoveryJournal
     let events: A5Events?
     var outcomes: [Int: [DiscoverSongGuardOutcome]] = [:]
     private(set) var calls: [Int] = []          // positions that reached a "script"
     private(set) var asked: [Int] = []          // every position asked, script or not
 
-    init(journal: DiscoverCopyJournalStore, events: A5Events? = nil) {
+    init(journal: DiscoverRecoveryJournal, events: A5Events? = nil) {
         self.journal = journal
         self.events = events
     }
@@ -342,8 +342,7 @@ final class DiscoverAlbumEndTests: XCTestCase {
         run.rig.cleaner.settle(txn: albumTestTxn)
         XCTAssertEqual(run.rig.songGuard.asked, [1], "an uncertain song never reaches the guard")
         XCTAssertEqual(run.rig.posts.toasts, [
-            .outcome(.refused("MusicTUI left 'Track 2' from 'Test Album' in your library because it couldn't prove it added it."),
-                     title: albumTestAlbum),
+            .refused("MusicTUI left 'Track 2' from 'Test Album' in your library because it couldn't prove it added it."),
         ])
         XCTAssertEqual(run.rig.entry()?.state, .listening, "open until the launch repeat (CH9)")
     }
@@ -427,9 +426,8 @@ final class DiscoverAlbumEndTests: XCTestCase {
 }
 
 /// A journal that can never be read.
-final class A5UnreadableJournal: DiscoverCopyJournalStore {
+final class A5UnreadableJournal: DiscoverRecoveryJournal {
     func entries() throws -> [DiscoverCopyEntry] { throw DiscoverCopyJournalError.unreadable }
-    func insert(_ entry: DiscoverCopyEntry) throws { throw DiscoverCopyJournalError.unreadable }
     func update(txn: String, _ change: (inout DiscoverCopyEntry) -> Void) throws -> DiscoverCopyEntry {
         throw DiscoverCopyJournalError.unreadable
     }

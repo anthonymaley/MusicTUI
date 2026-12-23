@@ -1,7 +1,7 @@
 // tools/music/Sources/TUI/DiscoverLegacyRecovery.swift
 //
-// What is left of Discover's temporary library copies (Option B, Phase 3 step
-// 1): the way OLD ones are finished. MusicTUI makes no new ones; a journal
+// What is left of Discover's temporary library copies (Option B, Phase 3): the
+// way OLD ones are finished. MusicTUI makes no new ones; a journal
 // written by any earlier version may still name a copy or an album container
 // that version made, songs it added, or shuffle and repeat it switched off.
 // This replays that journal at launch, watches a copy that is still playing,
@@ -48,9 +48,9 @@ struct DiscoverRecoverySeams {
 
 // MARK: - The replay
 
-/// Replays the journal: at launch (`atLaunch` true) and before
-/// every Discover play (false). It uses no gate: it deletes only what the
-/// deletion guard allows, and restores.
+/// Replays the journal. The shell runs it once, at launch (`atLaunch` true);
+/// false replays without telling him again. It deletes only what the deletion
+/// guard allows, and restores.
 ///
 /// Every entry is replayed for its state (delete, adopt, close), and then
 /// every entry whose snapshot holds a recorded shuffle or repeat, in every
@@ -96,8 +96,7 @@ struct DiscoverCopyReconciler {
         case .uncertain:
             // Never touched. He is told once, at the next launch.
             guard atLaunch, !entry.toldAtLaunch else { return }
-            post(.outcome(.refused(uncertainText(title: entry.title, copySeen: entry.copySeen)),
-                          title: entry.title))
+            post(.refused(uncertainText(title: entry.title, copySeen: entry.copySeen)))
             update(txn) { $0.toldAtLaunch = true }
 
         case .intent:
@@ -113,7 +112,7 @@ struct DiscoverCopyReconciler {
                     $0.copySeen = true
                     $0.toldAtLaunch = atLaunch
                 }
-                post(.outcome(.refused(discoverCopyLeftText(playlist: entry.title)), title: entry.title))
+                post(.refused(discoverCopyLeftText(playlist: entry.title)))
             }
 
         case .owned, .listening, .preexisting:
@@ -342,6 +341,98 @@ func composeDiscoverLegacyRecovery(_ parts: DiscoverRecoveryParts) -> DiscoverLe
         post: parts.post)
 }
 
+// MARK: - Reading a container
+
+/// READ-ONLY: "ok", then the container's track IDs in its own order, each
+/// after an ASCII 31. A missing container is an error, never an empty one.
+func discoverEntryIDsScript(hex: String) -> String {
+    """
+    set fs to (ASCII character 31)
+    \(discoverCopyLookupPreamble(hex: hex))
+    if pl is missing value then error "the container is missing"
+    set idList to persistent ID of every track of pl
+    set AppleScript's text item delimiters to fs
+    set idText to ({"ok"} & idList) as text
+    set AppleScript's text item delimiters to ""
+    return idText
+    """
+}
+
+/// nil for a failed run or anything that is not "ok" and well-formed IDs.
+func parseDiscoverEntryIDs(_ output: String?) -> [String]? {
+    guard let fields = output?.trimmingCharacters(in: .newlines).components(separatedBy: "\u{1F}"),
+          fields.first == "ok" else { return nil }
+    let ids = Array(fields.dropFirst())
+    return ids.allSatisfy(discoverCopyHexIsWellFormed) ? ids : nil
+}
+
+// MARK: - What the person is told
+
+enum DiscoverToast: Equatable {
+    /// Something was left in his library: it stays until the next state change.
+    case refused(String)
+    /// Quiet, not an error.
+    case progress(String)
+}
+
+func discoverToastPoster(status: StatusStore) -> (DiscoverToast) -> Void {
+    return { toast in
+        switch toast {
+        case .refused(let text): status.post(text, error: true, untilStateChange: true)
+        case .progress(let text): status.post(text, ttl: 60)
+        }
+    }
+}
+
+// MARK: - At launch and at exit
+
+/// Runs the replay once, off the caller so a slow Music does not delay first
+/// paint, and gives one still running at exit a bounded wait. The journal
+/// keeps what an unfinished replay had left, so the next launch takes it up.
+final class DiscoverLaunchReplay {
+    static let exitWait: TimeInterval = 2
+
+    private let replay: () -> Void
+    private let executor: (@escaping () -> Void) -> Void
+    private let condition = NSCondition()
+    private var started = false   // guarded by `condition`
+    private var finished = false  // guarded by `condition`
+
+    init(executor: @escaping (@escaping () -> Void) -> Void = { DispatchQueue.global().async(execute: $0) },
+         replay: @escaping () -> Void) {
+        self.executor = executor
+        self.replay = replay
+    }
+
+    /// Marked started before returning, so an exit on the next line waits.
+    func start() {
+        condition.lock()
+        guard !started else { condition.unlock(); return }
+        started = true
+        condition.unlock()
+        executor { [self] in
+            replay()
+            condition.lock()
+            finished = true
+            condition.broadcast()
+            condition.unlock()
+        }
+    }
+
+    /// True when the replay had finished or never started; false when it was
+    /// still running at the bound.
+    @discardableResult
+    func waitAtExit(upTo bound: TimeInterval = DiscoverLaunchReplay.exitWait) -> Bool {
+        let deadline = Date().addingTimeInterval(bound)
+        condition.lock()
+        defer { condition.unlock() }
+        while started && !finished {
+            if !condition.wait(until: deadline) { return finished }
+        }
+        return true
+    }
+}
+
 // MARK: - Production
 
 /// One AppleScript body inside `tell application "Music"`, bounded by
@@ -369,14 +460,14 @@ func makeDiscoverLegacyRecovery(backend: AppleScriptBackend, routing: RoutingCoo
     return composeDiscoverLegacyRecovery(DiscoverRecoveryParts(
         journal: journal,
         beforeSet: journal,
-        findCopies: { try routing.dataClient().catalogPlaylistOps().copies(ofCatalogPlaylist: $0) },
+        findCopies: { try routing.dataClient().catalogPlaylistCopies().copies(ofCatalogPlaylist: $0) },
         relations: { routing.dataClient().libraryRelations() },
         readEntryIDs: { hex in
-            guard discoverCopyHexIsWellFormed(hex), let out = run(discoverCopyReadScript(hex: hex, k: 1)) else { return nil }
-            return parseDiscoverCopyRead(out)?.ids
+            guard discoverCopyHexIsWellFormed(hex) else { return nil }
+            return parseDiscoverEntryIDs(run(discoverEntryIDsScript(hex: hex)))
         },
         spandacDataSelected: { discoverSpandacDataSelected(routing) },
-        modes: .live(backend: backend, run: run),
+        modes: DiscoverModeGuard.Seams(restore: { discoverModeRestore(run: run, $0) }),
         run: run,
         runProofRead: discoverLiveScriptRunner(backend: backend, timeout: DiscoverAlbumTiming.proofReadTimeout),
         runGuard: discoverLiveScriptRunner(backend: backend, timeout: DiscoverAlbumTiming.guardScriptTimeout),

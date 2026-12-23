@@ -4,8 +4,7 @@
 // phases outside the routing boundary (score step C6, ruling D4; Option B,
 // 2026-12-20, B4).
 //
-// Since Option B no new play reaches the path on Apple's own copy (kept only
-// for old journal entries; Phase 3 retires it): a `pl.` playlist, an album and
+// A `pl.` playlist, an album and
 // a rail song with SpanDAC data on the MusicTUI output are added (with his
 // yes), verified, and queued by identity on the app queue. The add and the
 // wait run after the boundary, and the play goes back into it under the
@@ -68,65 +67,21 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         let routing: RoutingCoordinator
         let status: StatusStore
         let actions: ActionRunner
-        let world: DFH6World
-        let lifecycle: DiscoverLifecycleCoordinator
-        let log: SceneLifecycleLog
         let lib: FakeAppleLibrary
         let mac: FakeSpanDACMac
         let queue: DiscoverQueueRecorder
     }
 
-    /// A lifecycle whose web-service and container seams only record, so a
-    /// test can say the old paths were or were not taken. Its copy seams are
-    /// the composed ones; toasts reach the status store as the shell's do.
-    private func recordingLifecycle(_ log: SceneLifecycleLog, world: DFH6World,
-                                    status: StatusStore) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        var seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" },
-            post: { toast in
-                switch toast {
-                case .startupCleanup: break
-                case .outcome(let outcome, let title):
-                    let m = discoverToastMessage(for: outcome, title: title)
-                    status.post(m.text, error: m.isError, untilStateChange: m.isError)
-                case .progress(let text): status.post(text, ttl: 60)
-                }
-            },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        seams.copy = world.runtime.seams
-        let coordinator = DiscoverLifecycleCoordinator(seams: seams)
-        coordinator.completeLaunchReplay()
-        return coordinator
-    }
-
-    /// `production`: the shell's own lifecycle factory (its real toast
-    /// mapping); otherwise the recording one.
     private func fixture(output: PlaybackMode = .musicApp, accepted: Bool = true, rail: String = playlistRail,
-                         production: Bool = false, api: RESTAPIBackend? = nil) -> Fixture {
+                         api: RESTAPIBackend? = nil) -> Fixture {
         let rig = SceneDataRig(output: output, accepted: accepted)
         rig.replies["slice.recommendations"] = rail
         rig.replies["slice.containerTracks"] = Self.tracksReply
         let routing = rig.coordinator()
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let log = SceneLifecycleLog()
-        let world = DFH6World(rows: rows, selected: 0, spandacDataSelected: {
-            if case .consistent(.spandacMac, _) = routing.selection { return true }
-            return false
-        })
-        let lifecycle = production ? world.lifecycle(status: status)
-                                   : recordingLifecycle(log, world: world, status: status)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: api,
-                                  lifecycle: lifecycle, routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         let lib = FakeAppleLibrary()
         for row in rows { lib.catalogue[row.id] = (row.name, "Artist", title) }
@@ -134,10 +89,8 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         let mac = FakeSpanDACMac(library: lib)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
-        log.mac = mac
         let queue = wireOptionB(scene)
-        return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,
-                       world: world, lifecycle: lifecycle, log: log, lib: lib, mac: mac, queue: queue)
+        return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions, lib: lib, mac: mac, queue: queue)
     }
 
     private func loadRails(_ f: Fixture) {
@@ -163,7 +116,6 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
 
     /// Enter on row `selected` of the drilled-in track list, run to the end.
     private func enter(_ f: Fixture, row selected: Int) {
-        f.world.player.trackK = DFH6World.copyTrack(matching: rows, selected: selected)
         _ = f.scene.handle(.home)
         for _ in 0..<selected { _ = f.scene.handle(.down) }
         _ = f.scene.handle(.enter)
@@ -183,20 +135,10 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         return done.wait(timeout: .now() + 2) == .success
     }
 
-    private func assertCopyPathUntouched(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(f.world.ops.calls, [], file: file, line: line)
-        XCTAssertEqual(f.world.requests, [], file: file, line: line)
-        XCTAssertEqual(f.world.player.calls, [], file: file, line: line)
-        XCTAssertEqual(f.world.scripts, [], file: file, line: line)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: f.world.directory.path),
-                       "the journal was written", file: file, line: line)
-        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld, file: file, line: line)
-    }
-
     // MARK: - Item 6, after Option B: which play takes which path
 
     /// The songs of `expected` were added in one batch and queued by identity,
-    /// in order, under `label`; nothing reached the copy path or a container.
+    /// in order, under `label`; no container was made.
     private func assertQueuedByIdentity(_ f: Fixture, _ expected: [String], label: String,
                                         file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [expected],
@@ -206,18 +148,14 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         XCTAssertEqual(f.status.current()?.text, "Playing \(label)", file: file, line: line)
         XCTAssertEqual(f.mac.ops("slice.libraryEnsurePlaylist").count, 0, file: file, line: line)
         XCTAssertEqual(f.lib.allSeeded, [], "a temporary playlist was built", file: file, line: line)
-        XCTAssertEqual(f.log.created, [], "the web-service create ran", file: file, line: line)
-        XCTAssertEqual(f.log.played, [], "a container played", file: file, line: line)
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0, file: file, line: line)
         XCTAssertEqual(f.rig.outputBuilt, [], file: file, line: line)
-        assertCopyPathUntouched(f, file: file, line: line)
     }
 
     /// SpanDAC data, the MusicTUI output, a playlist: from the first, a middle
     /// and the LAST row, the slice from that row is added and queued by
-    /// identity. The copy path (Apple's library copy of the playlist) is never
-    /// reached.
-    func testEnterOnAPlaylistRowQueuesTheSliceByIdentityNeverTheCopy() {
+    /// identity.
+    func testEnterOnAPlaylistRowQueuesTheSliceByIdentity() {
         for selected in [0, 2, 4] {
             let f = fixture()
             drillIn(f)
@@ -238,11 +176,8 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
 
         enter(f, row: 2)
 
-        XCTAssertEqual(f.world.requests, [], "a copy play was reserved")
-        XCTAssertEqual(f.world.ops.calls, [], "the copy was read or added")
         XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "added without consent")
         XCTAssertEqual(f.queue.plays.count, 0)
-        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld)
         XCTAssertTrue(f.status.current()?.text.contains("isn't in your library") == true,
                       f.status.current()?.text ?? "no line")
     }
@@ -256,12 +191,10 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         drain(f.actions)
 
         assertQueuedByIdentity(f, rows.map(\.id), label: title)
-        XCTAssertEqual(f.world.player.commands, [], "the copy player was driven")
     }
 
-    /// An album needs none of the legacy album wiring (this fixture's
-    /// lifecycle has none): from the first row, a middle one and the last.
-    func testAnAlbumPlaysByIdentityWithNoLegacyWiring() {
+    /// An album: from the first row, a middle one and the last.
+    func testAnAlbumPlaysByIdentity() {
         for selected in [0, 2, 4] {
             let f = fixture(rail: Self.albumRail)
             drillIn(f)
@@ -283,9 +216,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         XCTAssertEqual(f.rig.sent("slice.queue").map(\.tag), ["output:\(SceneDataRig.ipad)"])
         XCTAssertEqual(f.rig.sent("slice.queue").first?.body["ids"] as? [String], ["903", "904", "905"])
         XCTAssertNotEqual(f.status.current()?.text, DiscoverScene.albumPlayRefused("Some Album"))
-        assertCopyPathUntouched(f)
         XCTAssertEqual(f.mac.allOps, [])
-        XCTAssertEqual(f.log.created, [])
     }
 
     /// A song shown directly on a rail: added, then that one song queued by
@@ -306,15 +237,12 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
     func testAPlaylistUnderMusicTUIsOwnDataRefusesBeforeAnyPlaylistIsMade() {
         let f = fixture(accepted: false,
                         api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"))
-        let request = DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title, rows: rows, selected: 1)
 
         f.scene.playCatalogSlice(catalogIDs: ["902", "903", "904", "905"], containerTitle: title,
-                                 trackName: "Song 2", copy: request)
+                                 trackName: "Song 2", container: .playlist)
         drain(f.actions)
 
         XCTAssertEqual(f.status.current()?.text, DiscoverScene.webDataPlayRefused(title))
-        XCTAssertEqual(f.log.created, [], "a web-service container was made")
-        assertCopyPathUntouched(f)
         XCTAssertEqual(f.rig.sent.count, 0, "no SpanDAC was asked anything")
     }
 
@@ -329,45 +257,7 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
 
             XCTAssertEqual(f.rig.sent("slice.queue").map(\.tag), ["output:\(SceneDataRig.ipad)"])
             XCTAssertEqual(f.rig.sent("slice.queue").first?.body["ids"] as? [String], expected)
-            assertCopyPathUntouched(f)
-            XCTAssertEqual(f.log.created, [])
         }
-    }
-
-    /// A lifecycle with no copy seams at all: a playlist still plays, because
-    /// a new play never needs them.
-    func testAPlaylistNeedsNoCopyWiring() {
-        let rig = SceneDataRig(output: .musicApp, accepted: true)
-        rig.replies["slice.recommendations"] = Self.playlistRail
-        rig.replies["slice.containerTracks"] = Self.tracksReply
-        let status = StatusStore()
-        let actions = ActionRunner(status: status)
-        let log = SceneLifecycleLog()
-        enum Stop: Error { case stop }
-        let unwired = DiscoverLifecycleCoordinator(seams: DiscoverLifecycleCoordinator.Seams(
-            create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in })))
-        unwired.completeLaunchReplay()
-        let lib = FakeAppleLibrary()
-        for row in rows { lib.catalogue[row.id] = (row.name, "Artist", title) }
-        let mac = FakeSpanDACMac(library: lib)
-        let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: unwired, routing: rig.coordinator(), opener: SceneRecordingOpener())
-        scene.libraryAddConsent = pressesA
-        scene.libraryOps = mac.client
-        scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
-        let queue = wireOptionB(scene)
-
-        scene.playAllFromRail(playlistRow)
-        drain(actions)
-
-        XCTAssertEqual(status.current()?.text, "Playing \(title)")
-        XCTAssertEqual(queue.hexes, [rows.compactMap { lib.owned[$0.id] }])
-        XCTAssertEqual(log.created, [])
-        XCTAssertEqual(log.played, [])
-        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0)
-        XCTAssertEqual(rig.sent("slice.queue").count, 0)
     }
 
     // MARK: - Two phases (Option B's add and wait)
@@ -426,7 +316,6 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         XCTAssertEqual(f.queue.plays.count, 0, "a play reached the queue", file: file, line: line)
         XCTAssertNotNil(f.lib.owned["903"], "the add did not land", file: file, line: line)
         XCTAssertEqual(f.lib.allSeeded, [], file: file, line: line)
-        assertCopyPathUntouched(f, file: file, line: line)
     }
 
     /// (ii) An output switch commits while the add is in flight: nothing
@@ -506,74 +395,6 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
 
         XCTAssertEqual(f.status.current()?.text, sourceChangedNothingPlayed)
         XCTAssertEqual(f.mac.allOps, [])
-        assertCopyPathUntouched(f)
-    }
-
-    /// (v) A throw after `.reserved` leaves the slot free; the other phase A
-    /// answers are the score's.
-    func testPhaseAGivesTheSlotBackWhenTheReservationThrows() {
-        let f = fixture(production: true)
-        let request = DiscoverCopyRequest(playlistID: playlistID, playlistTitle: title, rows: rows, selected: 0)
-
-        // Outside a `perform` branch the real coordinator refuses to reserve.
-        XCTAssertThrowsError(try discoverCopyPhaseA(request, lifecycle: f.lifecycle,
-                                                    reservation: { try f.routing.reservationForThisBranch() }))
-        XCTAssertFalse(f.lifecycle.copyPlaySlotIsHeld, "the slot leaked")
-
-        // Inside one, it reserves; a second request then finds the slot busy.
-        var first: DiscoverCopyPhaseA?
-        XCTAssertNoThrow(try f.routing.perform(.discoverTrackPlay, expecting: nil, origin: .spandacDiscoverContainer,
-            musicApp: { path in
-                XCTAssertEqual(path, .addContainer)
-                first = try discoverCopyPhaseA(request, lifecycle: f.lifecycle,
-                                               reservation: { try f.routing.reservationForThisBranch() })
-            }, source: { _ in }, unaffected: {}))
-        XCTAssertEqual(first?.reservation,
-                       RoutingReservation(epoch: f.routing.epoch, dataEpoch: f.routing.dataEpoch,
-                                          playSerial: f.routing.playSerial))
-        XCTAssertTrue(f.lifecycle.copyPlaySlotIsHeld)
-        XCTAssertThrowsError(try discoverCopyPhaseA(request, lifecycle: f.lifecycle, reservation: { first!.reservation })) {
-            XCTAssertEqual(($0 as? ActionError)?.message, discoverCopyBusyText(playlist: title))
-        }
-        XCTAssertTrue(f.lifecycle.copyPlaySlotIsHeld, "a busy answer must not release the holder's slot")
-        f.lifecycle.cancelCopyPlay(first!.slot)
-
-        // Exiting: nothing runs and nothing is said.
-        f.lifecycle.closeAdmission()
-        XCTAssertNil(try discoverCopyPhaseA(request, lifecycle: f.lifecycle, reservation: { first!.reservation }))
-        assertCopyPathUntouched(f)
-    }
-
-    // MARK: - The gate
-
-    /// `.holds` runs the body; a moved stamp, a later play, and a re-entry
-    /// throw do not, and each is named.
-    func testTheGateMapsTheReservationCheck() throws {
-        let f = fixture(production: true)
-        var reservation: RoutingReservation?
-        try f.routing.perform(.discoverTrackPlay, expecting: nil, origin: .spandacDiscoverContainer,
-                              musicApp: { _ in reservation = try f.routing.reservationForThisBranch() },
-                              source: { _ in }, unaffected: {})
-        let gate = discoverCopyGate(routing: f.routing, reservation: try XCTUnwrap(reservation))
-        var ran = 0
-
-        XCTAssertEqual(gate { ran += 1 }, .ran)
-        XCTAssertEqual(ran, 1)
-
-        // Re-entry: the gate called from inside a branch counts as moved.
-        var inside: DiscoverCopyGateResult?
-        try f.routing.perform(.playPause, musicApp: { inside = gate { ran += 1 } }, source: { _ in }, unaffected: {})
-        XCTAssertEqual(inside, .sourceChanged)
-        XCTAssertEqual(ran, 1)
-
-        try f.routing.perform(.radioStationPlay, expecting: nil, origin: .spandacCatalogue,
-                              musicApp: { _ in }, source: { _ in }, unaffected: {})
-        XCTAssertEqual(gate { ran += 1 }, .superseded)
-
-        _ = try f.routing.switchMode(to: .source, readiness: { .ready },
-                                     pauseOutgoing: { _ in true }, dropQueue: { _ in })
-        XCTAssertEqual(gate { ran += 1 }, .sourceChanged, "a moved stamp is named before a later play")
-        XCTAssertEqual(ran, 1)
     }
 
     // MARK: - The shell's two hooks

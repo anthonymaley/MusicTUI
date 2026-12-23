@@ -293,22 +293,11 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         let web = SectionWebService()
         let scene = DiscoverScene(feed: web.feed(), status: status, actions: actions,
                                   api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                                  lifecycle: lifecycle(), routing: rig.coordinator(),
+                                  routing: rig.coordinator(),
                                   opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         wireOptionB(scene)
         return Scene(scene: scene, status: status, actions: actions, web: web)
-    }
-
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
     }
 
     private func advertisingRig(output: PlaybackMode) -> SceneDataRig {
@@ -528,17 +517,6 @@ final class BridgeDiscoverGenresTests: XCTestCase {
 
     // MARK: The scene
 
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            create: { _, _ in throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchReplay()
-        return c
-    }
-
     private func rig(_ capabilities: [String]) -> SceneDataRig {
         let rig = SceneDataRig(output: .source, accepted: true)
         rig.replies["slice.status"] = R.status(capabilities)
@@ -554,7 +532,7 @@ final class BridgeDiscoverGenresTests: XCTestCase {
         let status = StatusStore()
         let scene = DiscoverScene(feed: SectionWebService().feed(), status: status, actions: ActionRunner(status: status),
                              api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                             lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                             routing: rig.coordinator(), opener: SceneRecordingOpener())
         scene.libraryAddConsent = pressesA
         wireOptionB(scene)
         return scene

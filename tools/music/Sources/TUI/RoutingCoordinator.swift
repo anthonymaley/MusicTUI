@@ -1440,8 +1440,7 @@ final class RoutingCoordinator {
             self?.notePlayOutReply(reply)
             return reply
         }
-        return SourceAppClient(path: base.path, transport: tapped, libraryTransport: tapped,
-                               catalogPlaylistAddTransport: base.catalogPlaylistAddTransport)
+        return SourceAppClient(path: base.path, transport: tapped, libraryTransport: tapped)
     }
 
     private func notePlayOutReply(_ line: String) {
@@ -1612,6 +1611,5 @@ func macCompanionNotReadyMessage(_ readiness: SourceReadiness, then rest: String
     let sentence = rest.prefix(1).uppercased() + rest.dropFirst()
     return "\(clause). \(sentence)" + (sentence.hasSuffix(".") ? "" : ".")
 }
-
 
 extension RoutingCoordinator: ListenOrdering {}

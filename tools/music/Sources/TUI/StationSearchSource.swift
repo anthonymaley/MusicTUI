@@ -567,15 +567,10 @@ struct SourceAppClient {
     /// wraps around it, rather than one rebuilt from the path.
     let path: String
     let transport: (String, String) throws -> String
-    /// The transport for `slice.libraryAddPlaylist` alone: SpanDAC may take up to
-    /// 40 s to answer it, so it waits longer than a command does (W6).
-    let catalogPlaylistAddTransport: (String, String) throws -> String
 
     init(path: String = SourceAppStationSearch.socketPath) {
         self.path = path
         transport = SourceAppStationSearch.sendOverUnixSocket
-        catalogPlaylistAddTransport = SourceAppStationSearch.sender(
-            timeoutSeconds: spandacCatalogPlaylistAddTimeoutSeconds)
         playback = SourceAppPlayback(path: path)
         stationSearch = SourceAppStationSearch(path: path)
         control = SourceAppControl(path: path)
@@ -586,7 +581,6 @@ struct SourceAppClient {
     init(path: String, transport: @escaping (String, String) throws -> String) {
         self.path = path
         self.transport = transport
-        self.catalogPlaylistAddTransport = transport
         playback = SourceAppPlayback(path: path, transport: transport)
         stationSearch = SourceAppStationSearch(path: path, transport: transport)
         control = SourceAppControl(path: path, transport: transport)
@@ -596,11 +590,9 @@ struct SourceAppClient {
     /// The same, with the library reads and `slice.queue` on a transport of
     /// their own (a longer timeout), as the Unix client has.
     init(path: String, transport: @escaping (String, String) throws -> String,
-         libraryTransport: @escaping (String, String) throws -> String,
-         catalogPlaylistAddTransport: ((String, String) throws -> String)? = nil) {
+         libraryTransport: @escaping (String, String) throws -> String) {
         self.path = path
         self.transport = transport
-        self.catalogPlaylistAddTransport = catalogPlaylistAddTransport ?? libraryTransport
         playback = SourceAppPlayback(path: path, transport: transport)
         stationSearch = SourceAppStationSearch(path: path, transport: transport)
         control = SourceAppControl(path: path, transport: transport, libraryTransport: libraryTransport)
@@ -1936,8 +1928,7 @@ struct SourceAppControl: SourceControlling {
         try Self.historyItems(fromReply: send(["op": "slice.recentTracks", "limit": limit]))
     }
 
-    /// The raw `capabilities` of `slice.status`, as `offersCatalogPlaylist`
-    /// reads them. A status with no `capabilities` (an older contract) has none.
+    /// The raw `capabilities` of `slice.status`. A status with no `capabilities` (an older contract) has none.
     func capabilities() throws -> [String] {
         let reply = try send(["op": "slice.status"])
         return (reply["status"] as? [String: Any])?["capabilities"] as? [String] ?? []
