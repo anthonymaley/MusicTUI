@@ -1,8 +1,8 @@
 // tools/music/Sources/TUI/DiscoverCopyTransaction.swift
 //
 // One Discover "play from here" attempt on Apple's own copy of a playlist, from
-// the preflight (S0a) to the hand-over to the sequencer and back (S14), and the
-// reconcile that replays the journal (score step C2).
+// the preflight (S0a) to the hand-over to the sequencer and back (S14) (score
+// step C2). The reconcile that replays the journal is `DiscoverLegacyRecovery`'s.
 //
 // OWNERSHIP IS THE SAFETY PROPERTY. Apple gives no authorship for a library
 // playlist, so the only proof that a copy is MusicTUI's to delete is the
@@ -311,106 +311,13 @@ struct DiscoverCopyTransaction {
     }
 }
 
-/// Replays the journal: after the launch sweep (`atLaunch` true) and before
-/// every Discover play (false). It uses no gate: it deletes only what the
-/// deletion guard allows, and restores.
-///
-/// Every entry is replayed for its state (delete, adopt, close), and then
-/// every entry whose snapshot holds a recorded shuffle or repeat, in every
-/// state and whatever its delete answered, is offered to `restoreModes`. That
-/// is the one guarded restore: it holds whenever a copy the journal names may
-/// be playing, so reconcile keeps no player guard of its own.
-struct DiscoverCopyReconciler {
-    let copy: DiscoverCopySeams
-    let post: (DiscoverToast) -> Void
-    /// Album-cleanup: where an album entry goes INSTEAD of the copy replay
-    /// below (whose `intent` branch would ask `copies(ofCatalogPlaylist:)` with
-    /// an album id). nil: an album entry is left untouched, nothing deleted,
-    /// nothing told. A closed album entry is never replayed (CH9).
-    var albumReplay: ((_ entry: DiscoverCopyEntry, _ atLaunch: Bool) -> Void)? = nil
-
-    func run(atLaunch: Bool) {
-        let start = copy.now()
-        // An unreadable journal: do nothing, post nothing.
-        guard let entries = try? copy.journal.entries() else {
-            copy.log("discover copy reconcile: journal not readable; nothing done")
-            return
-        }
-        for entry in entries { reconcile(entry, atLaunch: atLaunch) }
-        let ms = Int((copy.now().timeIntervalSince(start) * 1000).rounded())
-        copy.log("discover copy reconcile: \(entries.count) entries, \(ms) ms")
-    }
-
-    private func reconcile(_ entry: DiscoverCopyEntry, atLaunch: Bool) {
-        if entry.kind == .albumContainer {
-            if entry.state != .closed { albumReplay?(entry, atLaunch) }
-        } else {
-            replay(entry, atLaunch: atLaunch)
-        }
-        if entry.priorShuffle != nil || entry.priorRepeat != nil { copy.restoreModes(entry.txn) }
-    }
-
-    private func replay(_ entry: DiscoverCopyEntry, atLaunch: Bool) {
-        let txn = entry.txn
-        switch entry.state {
-        case .closed:
-            return
-
-        case .uncertain:
-            // Never touched. He is told once, at the next launch.
-            guard atLaunch, !entry.toldAtLaunch else { return }
-            post(.outcome(.refused(uncertainText(title: entry.title, copySeen: entry.copySeen)),
-                          title: entry.title))
-            update(txn) { $0.toldAtLaunch = true }
-
-        case .intent:
-            // CH7: asking would start SpanDAC on this Mac; otherwise it waits.
-            guard copy.spandacDataSelected() else { return }
-            guard let found = try? copy.ops().copies(ofCatalogPlaylist: entry.playlistID) else { return }
-            if found.isEmpty {
-                update(txn) { $0.state = .closed }
-            } else {
-                // A copy exists and nothing proves the add made it.
-                update(txn) {
-                    $0.state = .uncertain
-                    $0.copySeen = true
-                    $0.toldAtLaunch = atLaunch
-                }
-                post(.outcome(.refused(discoverCopyLeftText(playlist: entry.title)), title: entry.title))
-            }
-
-        case .owned, .listening, .preexisting:
-            guard let hex = entry.hex else { return }
-            switch copy.deleteIfOwned(txn) {
-            case .spared:
-                update(txn) {
-                    $0.watching = true
-                    if $0.state == .owned { $0.state = .listening }
-                }
-                copy.adopt(txn, hex)
-            case .deleted, .alreadyGone, .kept:
-                if entry.state == .preexisting {
-                    update(txn) { if $0.state == .preexisting { $0.state = .closed } }
-                }
-            case .failed:
-                return   // the copy is left for the next reconcile
-            }
-        }
-    }
-
-    private func uncertainText(title: String, copySeen: Bool) -> String {
-        copySeen ? discoverCopyLeftText(playlist: title) : discoverCopyMaybeAddedText(playlist: title)
-    }
-
-    private func update(_ txn: String, _ change: (inout DiscoverCopyEntry) -> Void) {
-        let stamp = Int(copy.now().timeIntervalSince1970)
-        do {
-            try copy.journal.update(txn: txn) { entry in
-                change(&entry)
-                entry.updatedAt = stamp
-            }
-        } catch {
-            copy.log("discover copy reconcile \(txn): journal write failed: \(error)")
-        }
+extension DiscoverCopySeams {
+    /// What the journal replay may reach of these seams: never the add, never
+    /// the sequence.
+    var recovery: DiscoverRecoverySeams {
+        DiscoverRecoverySeams(journal: journal,
+                              findCopies: { [ops] in try ops().copies(ofCatalogPlaylist: $0) },
+                              deleteIfOwned: deleteIfOwned, restoreModes: restoreModes, adopt: adopt,
+                              spandacDataSelected: spandacDataSelected, now: now, log: log)
     }
 }

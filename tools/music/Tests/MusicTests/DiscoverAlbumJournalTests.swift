@@ -101,7 +101,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         let bytes = Data("{\"entries\":[],\"format\":3}".utf8)
         try bytes.write(to: f.paths.journal)
         var replayed: [String] = []
-        let reconciler = DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+        let reconciler = DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post,
                                                 albumReplay: { entry, _ in replayed.append(entry.txn) })
         reconciler.run(atLaunch: true)
         reconciler.run(atLaunch: false)
@@ -487,7 +487,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
 
         for atLaunch in [true, false] {
             var replayed: [(String, Bool)] = []
-            let reconciler = DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+            let reconciler = DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post,
                                                     albumReplay: { entry, launch in replayed.append((entry.txn, launch)) })
             reconciler.run(atLaunch: atLaunch)
             XCTAssertEqual(replayed.map(\.0), [albumTestTxn])
@@ -512,8 +512,8 @@ final class DiscoverAlbumJournalTests: XCTestCase {
             try f.journal.insert(album)
             f.deleteResult = { _ in .deleted }
             let before = try f.onDisk()
-            DiscoverCopyReconciler(copy: f.copySeams, post: f.post).run(atLaunch: true)
-            DiscoverCopyReconciler(copy: f.copySeams, post: f.post).run(atLaunch: false)
+            DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post).run(atLaunch: true)
+            DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post).run(atLaunch: false)
             XCTAssertEqual(try f.onDisk(), before, "\(state)")
             XCTAssertEqual(f.toasts, [], "\(state)")
             XCTAssertEqual(f.ops.calls, [], "\(state)")
@@ -527,7 +527,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         try f.journal.insert(albumTestEntry(state: .closed, songs: [albumTestSong(1, state: .deleted)],
                                             priorRepeat: "all"))
         var replayed: [String] = []
-        DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+        DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post,
                                albumReplay: { entry, _ in replayed.append(entry.txn) }).run(atLaunch: true)
         XCTAssertEqual(replayed, [])
         XCTAssertEqual(f.restoreCalls, [albumTestTxn], "its recorded modes are still offered back")

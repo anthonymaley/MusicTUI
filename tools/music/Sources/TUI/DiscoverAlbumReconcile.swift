@@ -61,8 +61,8 @@ func parseDiscoverAlbumFoundContainers(_ output: String?) -> [String]? {
 
 struct DiscoverAlbumReconciler {
     struct Seams {
-        var journal: DiscoverCopyJournalStore
-        var beforeSet: DiscoverBeforeSetStore
+        var journal: DiscoverRecoveryJournal
+        var beforeSet: DiscoverBeforeSetReading
         var relations: () -> SpanDACLibraryRelationsReading
         var findContainers: (_ name: String) -> [String]?     // nil = unreadable
         var readEntryIDs: (_ hex: String) -> [String]?        // the shipped K8 read(hex:k:1).ids

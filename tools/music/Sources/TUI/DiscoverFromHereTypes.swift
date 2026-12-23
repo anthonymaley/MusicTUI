@@ -159,11 +159,11 @@ enum DiscoverCopyJournalError: Error, Equatable {
 /// Every insert and update is on the disk itself (F_FULLFSYNC, then rename)
 /// before it returns, under a cross-process lock. An unreadable file is never
 /// read as empty.
-protocol DiscoverCopyJournalStore: AnyObject {
-    func entries() throws -> [DiscoverCopyEntry]                 // creation order
+///
+/// This is the CREATING half's view: `insert` records a copy about to be made.
+/// The recovery half holds a `DiscoverRecoveryJournal`, which has no insert.
+protocol DiscoverCopyJournalStore: DiscoverRecoveryJournal {
     func insert(_ entry: DiscoverCopyEntry) throws
-    @discardableResult
-    func update(txn: String, _ change: (inout DiscoverCopyEntry) -> Void) throws -> DiscoverCopyEntry
 }
 
 // MARK: K5. One play request, and what S5-S14 answer

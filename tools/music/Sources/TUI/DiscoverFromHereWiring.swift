@@ -13,6 +13,9 @@
 // playlist of the slice, the proof collector, the song guard and the cleaner,
 // composed over the copy path's ONE watcher, deletion guard and mode guard.
 // Every other case keeps the path it ships with.
+//
+// LEGACY (Option B): no production code builds this any more. The shell runs
+// `DiscoverLegacyRecovery` alone; Phase 3 step 2 removes this file's half.
 import Foundation
 
 // MARK: - Which container takes the path
@@ -92,71 +95,15 @@ struct DiscoverCopyRuntimeParts {
     var enqueue: (@escaping () -> Void) -> Void
 }
 
-/// Where the one watcher's end goes. The watcher is held weakly (it owns the
-/// closure that reaches this, not the reverse); `handleEnd` is the copy
-/// path's own end until an album composition replaces it with the dispatch
-/// by entry kind.
-private final class DiscoverEndRouter {
-    weak var watcher: DiscoverCopyWatcher?
-    var handleEnd: ((String) -> Void)?
-}
+/// S5-S14 over `player`, with the recovery core's mode guard and deleter.
+private typealias DiscoverSequenceOver = (
+    _ player: DiscoverCopyPlayerControlling, _ hex: String, _ txn: String, _ request: DiscoverCopyRequest,
+    _ gate: @escaping DiscoverCopyGate, _ progress: @escaping (DiscoverCopyStage) -> Void,
+    _ commitListening: @escaping () -> Void) -> DiscoverCopyPlayResult
 
-/// What the copy composition builds, for the album composition to share: ONE
-/// watcher, ONE deletion guard, ONE mode guard.
-private struct DiscoverCopyCore {
-    let seams: DiscoverCopySeams
-    let watcher: DiscoverCopyWatcher
-    let deleter: DiscoverCopyDeleter
-    let router: DiscoverEndRouter
-    /// The end handler's guarded restore (re-adopts a held restore's copy).
-    let restoreAtEnd: (String) -> Void
-    /// The end handler's re-adopt of a spared copy.
-    let readopt: (String, String) -> Void
-    /// S5-S14 over `player`, with this composition's mode guard and deleter.
-    let sequenceOver: (_ player: DiscoverCopyPlayerControlling, _ hex: String, _ txn: String,
-                       _ request: DiscoverCopyRequest, _ gate: @escaping DiscoverCopyGate,
-                       _ progress: @escaping (DiscoverCopyStage) -> Void,
-                       _ commitListening: @escaping () -> Void) -> DiscoverCopyPlayResult
-}
-
-private func composeDiscoverCopyCore(_ parts: DiscoverCopyRuntimeParts) -> DiscoverCopyCore {
-    let journal = parts.journal
-    let modeGuard = DiscoverModeGuard(journal: journal, seams: parts.modes)
-    let deleter = DiscoverCopyDeleter(journal: journal, run: parts.run)
-
-    // The end handler re-adopts a spared copy, and hands a held restore's
-    // copy to the watcher, so it needs the watcher it is a seam of. Held
-    // weakly: the watcher owns the closure, not the reverse.
-    let router = DiscoverEndRouter()
-    let restoreAtEnd: (String) -> Void = { [weak router] txn in
-        discoverCopySettleModes(txn: txn, modes: modeGuard,
-                                adopt: { router?.watcher?.adopt(txn: $0, hex: $1) },
-                                log: parts.log)
-    }
-    let readopt: (String, String) -> Void = { [weak router] in router?.watcher?.adopt(txn: $0, hex: $1) }
-    router.handleEnd = { txn in
-        discoverCopyHandleEnd(txn: txn, deleter: deleter, journal: journal,
-                              restoreModes: restoreAtEnd, readopt: readopt)
-    }
-    let watcher = DiscoverCopyWatcher(seams: DiscoverCopyWatcher.Seams(
-        read: { discoverCopyPlayerRead(fromScriptOutput: parts.run(discoverCopyObservationScript)) },
-        now: parts.now,
-        // The watcher owns the router (nothing else may); the router holds
-        // the watcher weakly, and its closures reach it only through itself
-        // weakly, so there is no cycle.
-        enqueueEnd: { txn in
-            parts.enqueue { router.handleEnd?(txn) }
-        }))
-    router.watcher = watcher
-    // Every other caller's one guarded restore.
-    let settle: (String) -> Void = { txn in
-        discoverCopySettleModes(txn: txn, modes: modeGuard,
-                                adopt: { watcher.adopt(txn: $0, hex: $1) }, log: parts.log)
-    }
-    let sequenceOver: (DiscoverCopyPlayerControlling, String, String, DiscoverCopyRequest,
-                       @escaping DiscoverCopyGate, @escaping (DiscoverCopyStage) -> Void,
-                       @escaping () -> Void) -> DiscoverCopyPlayResult = {
-        player, hex, txn, request, gate, progress, commitListening in
+private func discoverSequenceOver(_ parts: DiscoverCopyRuntimeParts, core: DiscoverRecoveryCore) -> DiscoverSequenceOver {
+    let modeGuard = core.modeGuard, deleter = core.deleter, settle = core.settle
+    return { player, hex, txn, request, gate, progress, commitListening in
         DiscoverCopySequencer(player: player, seams: DiscoverCopySequencer.Seams(
             now: parts.now,
             sleep: parts.sleep,
@@ -168,28 +115,32 @@ private func composeDiscoverCopyCore(_ parts: DiscoverCopyRuntimeParts) -> Disco
             progress: progress,
             log: parts.log)).run(hex: hex, request: request)
     }
+}
 
-    let seams = DiscoverCopySeams(
+/// The seams a copy play runs through, over the recovery core.
+private func discoverCopySeams(_ parts: DiscoverCopyRuntimeParts, core: DiscoverRecoveryCore,
+                               sequenceOver: @escaping DiscoverSequenceOver) -> DiscoverCopySeams {
+    let deleter = core.deleter, watcher = core.watcher
+    return DiscoverCopySeams(
         ops: parts.ops,
-        journal: journal,
+        journal: parts.journal,
         sequence: { hex, txn, request, gate, progress, commitListening in
             sequenceOver(parts.player, hex, txn, request, gate, progress, commitListening)
         },
         deleteIfOwned: { deleter.end(txn: $0) },
-        restoreModes: settle,
+        restoreModes: core.settle,
         adopt: { watcher.adopt(txn: $0, hex: $1) },
         spandacDataSelected: parts.spandacDataSelected,
         now: parts.now,
         log: parts.log)
-    return DiscoverCopyCore(seams: seams, watcher: watcher, deleter: deleter, router: router,
-                            restoreAtEnd: restoreAtEnd, readopt: readopt, sequenceOver: sequenceOver)
 }
 
 /// The seams a copy play runs through, and the watcher that ends it.
 func composeDiscoverCopyRuntime(_ parts: DiscoverCopyRuntimeParts)
     -> (seams: DiscoverCopySeams, watcher: DiscoverCopyWatcher) {
-    let core = composeDiscoverCopyCore(parts)
-    return (core.seams, core.watcher)
+    let core = composeDiscoverRecoveryCore(journal: parts.journal, modes: parts.modes, run: parts.run,
+                                           now: parts.now, log: parts.log, enqueue: parts.enqueue)
+    return (discoverCopySeams(parts, core: core, sequenceOver: discoverSequenceOver(parts, core: core)), core.watcher)
 }
 
 // MARK: - The album composition (album-cleanup W)
@@ -225,58 +176,31 @@ struct DiscoverPlayRuntime {
     let handleEnd: (_ txn: String) -> Void
 }
 
-/// The copy composition, unchanged, plus the album parts over the SAME
-/// watcher, deletion guard and mode guard. The watcher's end is dispatched by
-/// the entry's kind: an album entry goes through `discoverAlbumHandleEnd`
-/// (the container, then its songs), every other entry through
-/// `discoverCopyHandleEnd` exactly as the copy path ships. An entry whose kind
-/// cannot be read (the journal unreadable at that moment) takes the album end,
-/// which for a copy entry does what the copy end does and nothing more.
+/// The creating half, for both kinds, over the recovery: its watcher, deletion
+/// guard, mode guard, collector, cleaner and end dispatch are recovery's own.
 func composeDiscoverPlayRuntime(_ parts: DiscoverCopyRuntimeParts,
                                 album albumParts: DiscoverAlbumRuntimeParts) -> DiscoverPlayRuntime {
-    let core = composeDiscoverCopyCore(parts)
     let journal = parts.journal
-    let watcher = core.watcher
-
-    let songGuard = DiscoverOwnedSongDeleter(journal: journal, run: albumParts.runGuard, now: parts.now)
-    let cleaner = DiscoverAlbumCleaner(seams: DiscoverAlbumCleaner.Seams(
-        journal: journal,
-        beforeSet: albumParts.beforeSet,
-        guardSong: { songGuard.run(txn: $0, position: $1) },
-        enqueue: parts.enqueue,
-        post: albumParts.post,
-        now: parts.now,
-        log: parts.log))
-    let collector = DiscoverAlbumProofCollector(seams: DiscoverAlbumProofCollector.Seams(
-        journal: journal,
-        beforeSet: albumParts.beforeSet,
-        relations: albumParts.relations,
-        readEntry: { hex in parseDiscoverAlbumEntryRead(albumParts.runProofRead(discoverAlbumProofReadScript(hex: hex))) },
-        spandacDataSelected: parts.spandacDataSelected,
-        now: parts.now,
-        enqueue: parts.enqueue,
-        ownedAfterEnd: { cleaner.handToGuard(txn: $0, position: $1) },
-        settled: { cleaner.settle(txn: $0) },
-        log: parts.log))
-    let deleter = core.deleter
     let player = parts.player
-    let reconciler = DiscoverAlbumReconciler(seams: DiscoverAlbumReconciler.Seams(
+    let recovery = composeDiscoverLegacyRecovery(DiscoverRecoveryParts(
         journal: journal,
         beforeSet: albumParts.beforeSet,
+        findCopies: { try parts.ops().copies(ofCatalogPlaylist: $0) },
         relations: albumParts.relations,
-        findContainers: { name in parseDiscoverAlbumFoundContainers(parts.run(discoverAlbumFindContainerScript(name: name))) },
         // The shipped K8 read: production's player is `AppleScriptDiscoverCopyPlayer(run:)`.
         readEntryIDs: { hex in player.read(hex: hex, k: 1)?.ids },
-        deleteIfOwned: { deleter.end(txn: $0) },
-        adopt: { watcher.adopt(txn: $0, hex: $1) },
-        startProof: { collector.adopt(txn: $0) },
-        cleaner: cleaner,
         spandacDataSelected: parts.spandacDataSelected,
-        post: albumParts.post,
+        modes: parts.modes,
+        run: parts.run,
+        runProofRead: albumParts.runProofRead,
+        runGuard: albumParts.runGuard,
         now: parts.now,
-        log: parts.log))
-
-    let sequenceOver = core.sequenceOver
+        log: parts.log,
+        enqueue: parts.enqueue,
+        post: albumParts.post))
+    let core = recovery.core
+    let collector = recovery.collector
+    let sequenceOver = discoverSequenceOver(parts, core: core)
     let album = DiscoverAlbumSeams(
         library: albumParts.library,
         relations: albumParts.relations,
@@ -287,24 +211,10 @@ func composeDiscoverPlayRuntime(_ parts: DiscoverCopyRuntimeParts,
                          hex, txn, request, gate, progress, commitListening)
         },
         startProof: { collector.adopt(txn: $0) },
-        replay: { reconciler.replay($0, atLaunch: $1) })
-
-    let restoreAtEnd = core.restoreAtEnd
-    let readopt = core.readopt
-    let copyEnd = core.router.handleEnd
-    core.router.handleEnd = { txn in
-        let kind = (try? journal.entries()).map { entries in entries.first(where: { $0.txn == txn })?.kind }
-        switch kind {
-        case .some(.some(.albumContainer)), .none:
-            discoverAlbumHandleEnd(txn: txn, deleter: deleter, journal: journal,
-                                   restoreModes: restoreAtEnd, readopt: readopt, cleaner: cleaner)
-        default:
-            copyEnd?(txn)
-        }
-    }
-    let router = core.router
-    return DiscoverPlayRuntime(copy: core.seams, album: album, watcher: watcher, collector: collector,
-                               cleaner: cleaner, handleEnd: { txn in router.handleEnd?(txn) })
+        replay: recovery.replayAlbum)
+    return DiscoverPlayRuntime(copy: discoverCopySeams(parts, core: core, sequenceOver: sequenceOver),
+                               album: album, watcher: core.watcher, collector: collector,
+                               cleaner: recovery.cleaner, handleEnd: recovery.handleEnd)
 }
 
 /// The live copy parts over `journal`: one AppleScript runner bounded by the
@@ -319,10 +229,7 @@ private func discoverLiveCopyParts(backend: AppleScriptBackend, routing: Routing
     return DiscoverCopyRuntimeParts(
         journal: journal,
         ops: { routing.dataClient().catalogPlaylistOps() },
-        spandacDataSelected: {
-            if case .consistent(.spandacMac, _) = routing.selection { return true }
-            return false
-        },
+        spandacDataSelected: { discoverSpandacDataSelected(routing) },
         player: AppleScriptDiscoverCopyPlayer(run: run),
         modes: .live(backend: backend, run: run),
         run: run,
@@ -330,14 +237,6 @@ private func discoverLiveCopyParts(backend: AppleScriptBackend, routing: Routing
         sleep: { Thread.sleep(forTimeInterval: $0) },
         log: { verbose($0) },
         enqueue: enqueue)
-}
-
-/// One AppleScript body inside `tell application "Music"`, bounded by
-/// `timeout`; nil when the call failed or ran past its bound.
-private func discoverLiveScriptRunner(backend: AppleScriptBackend, timeout: TimeInterval) -> ScriptRunner {
-    return { script in
-        try? backend.runMusicBlocking(script, timeout: timeout)
-    }
 }
 
 /// The production runtime. `paths` is `.live` in the shell and a temporary

@@ -308,21 +308,19 @@ func runShell(noMouse: Bool = false) {
     // One owner for Discover containers: admission after the launch sweep,
     // protection at exit, confirmation of ownership in between
     // (docs/plans/2026-09-03-discover-lifecycle-design.md).
-    // Play from here on Apple's own copy of a playlist: the journal lives in
-    // ~/.config/music/discover-copies, and a copy he has stopped listening to
-    // is ended on the action queue, so it never interleaves with a play.
-    // A Discover album plays from here through a temporary playlist of the
-    // slice on the same runtime (album-cleanup): the songs it can prove it
-    // added leave when he stops, one action-queue item per song.
-    let discoverPlay = makeDiscoverPlayRuntime(backend: backend, routing: routing, paths: .live,
-                                               status: status, enqueue: { actions.enqueueQuiet($0) })
+    // Discover makes no temporary copies any more (Option B). Recovery alone
+    // finishes the ones an earlier version's journal names
+    // (~/.config/music/discover-copies): a copy he has stopped listening to is
+    // ended on the action queue, so it never interleaves with a play, and only
+    // songs it can prove that version added leave, one queue item per song.
+    let discoverRecovery = makeDiscoverLegacyRecovery(backend: backend, routing: routing, paths: .live,
+                                                      status: status, enqueue: { actions.enqueueQuiet($0) })
     // The consent prompt and the partial-arrival choice (Option B §1.1, D-B1):
     // a Discover play has already moved to Now when it asks, so the shell
     // draws the prompt over whichever tab shows and gives it every key.
     let addConsentPrompt = AddConsentPromptCenter()
     let discoverLifecycle = makeDiscoverLifecycleCoordinator(backend: backend, status: status,
-                                                             copy: discoverPlay.copy,
-                                                             album: discoverPlay.album)
+                                                             recovery: { discoverRecovery.run(atLaunch: $0) })
     // Computed once (env-based, no stdin response parsing — design doc sharp
     // edge #5) and threaded into every art-rendering scene.
     let kittyEnabled = kittyGraphicsSupported(env: ProcessInfo.processInfo.environment)
@@ -367,7 +365,7 @@ func runShell(noMouse: Bool = false) {
                                                                   dj: DJSeams.live(backend: backend, appQueue: appQueue,
                                                                                    handoff: liveMusicTUIHandoff(backend: backend, appQueue: appQueue,
                                                                                                                 routing: routing)),
-                                                                  watchedDiscoverHexes: { discoverPlay.watcher.watchedHexes() })]
+                                                                  watchedDiscoverHexes: { discoverRecovery.watcher.watchedHexes() })]
     // A scene hears it was left in the same call that changes the active scene
     // (digit, Tab, push, pop), never on the next loop pass: work it handed to the
     // action queue (the DJ's play) must not start in the gap on another tab.
@@ -582,9 +580,7 @@ func runShell(noMouse: Bool = false) {
     // The end watcher, the album proof collector and the album cleaner ride
     // the poller's tick; none runs a script while it has nothing to do.
     poller.onTick = {
-        discoverPlay.watcher.tick()
-        discoverPlay.collector.tick()
-        discoverPlay.cleaner.tick()
+        discoverRecovery.tick()
     }
     poller.onPoll = { outcome in
         integrations.observe(outcome)

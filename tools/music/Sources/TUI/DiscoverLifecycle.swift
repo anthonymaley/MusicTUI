@@ -389,6 +389,9 @@ final class DiscoverLifecycleCoordinator {
         /// nil when the read failed. How a container made with no identity in
         /// the ensure's reply is found (review B3: the ensure is never re-sent).
         var findPlaylistsByName: (_ name: String) -> [String]? = { _ in nil }
+        /// The journal replay, standing alone (`DiscoverLegacyRecovery.run`):
+        /// the shell wires this and neither play below.
+        var recovery: ((_ atLaunch: Bool) -> Void)? = nil
         /// Play from here on Apple's own copy of a playlist. Nil: not wired,
         /// and every reconcile call is a no-op.
         var copy: DiscoverCopySeams? = nil
@@ -819,10 +822,12 @@ final class DiscoverLifecycleCoordinator {
 
     // MARK: Apple's own copy of a playlist: play from here, in two phases
 
-    /// Replays the copy journal. A no-op when the copy path is not wired.
+    /// Replays the copy journal. A no-op when neither recovery nor the copy
+    /// path is wired.
     private func reconcileCopies(atLaunch: Bool) {
+        if let recovery = seams.recovery { return recovery(atLaunch) }
         guard let copy = seams.copy else { return }
-        DiscoverCopyReconciler(copy: copy, post: seams.post, albumReplay: seams.album?.replay)
+        DiscoverCopyReconciler(copy: copy.recovery, post: seams.post, albumReplay: seams.album?.replay)
             .run(atLaunch: atLaunch)
     }
 
@@ -1031,6 +1036,7 @@ func discoverToastPoster(status: StatusStore) -> (DiscoverToast) -> Void {
 }
 
 func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: StatusStore,
+                                      recovery: ((_ atLaunch: Bool) -> Void)? = nil,
                                       copy: DiscoverCopySeams? = nil,
                                       album: DiscoverAlbumSeams? = nil) -> DiscoverLifecycleCoordinator {
     var seams = DiscoverLifecycleCoordinator.Seams(
@@ -1081,6 +1087,7 @@ func makeDiscoverLifecycleCoordinator(backend: AppleScriptBackend, status: Statu
         findPlaylistsByName: { name in
             parseDiscoverAlbumFoundContainers(try? backend.runMusicBlocking(discoverAlbumFindContainerScript(name: name)))
         })
+    seams.recovery = recovery
     seams.copy = copy
     seams.album = album
     return DiscoverLifecycleCoordinator(seams: seams)

@@ -7,7 +7,7 @@ final class DiscoverCopyReconcileTests: XCTestCase {
     private typealias F = DFHC2Fixture
 
     private func reconcile(_ f: DFHC2Fixture, atLaunch: Bool) {
-        DiscoverCopyReconciler(copy: f.copySeams, post: f.post).run(atLaunch: atLaunch)
+        DiscoverCopyReconciler(copy: f.copySeams.recovery, post: f.post).run(atLaunch: atLaunch)
     }
 
     private func seeded(_ entries: DiscoverCopyEntry...) throws -> DFHC2Fixture {

@@ -237,12 +237,12 @@ struct DiscoverModeGuard {
         }
     }
 
-    let journal: DiscoverCopyJournalStore
+    let journal: DiscoverRecoveryJournal
     let seams: Seams
     /// A reference, so every copy of this struct that a closure captures shares it.
     private let lock = NSLock()
 
-    init(journal: DiscoverCopyJournalStore, seams: Seams) {
+    init(journal: DiscoverRecoveryJournal, seams: Seams) {
         self.journal = journal
         self.seams = seams
     }

@@ -426,7 +426,7 @@ final class WAlbumWorld {
 
     /// A relaunch's journal replay (the launch sweep's reconcile), on the real reconciler.
     func relaunchReconcile() {
-        DiscoverCopyReconciler(copy: runtime.copy, post: { [unowned self] in toasts.append($0) },
+        DiscoverCopyReconciler(copy: runtime.copy.recovery, post: { [unowned self] in toasts.append($0) },
                                albumReplay: runtime.album.replay).run(atLaunch: true)
         runQueue()
     }

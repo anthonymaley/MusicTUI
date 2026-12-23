@@ -47,8 +47,8 @@ func discoverAlbumEndToast(_ entry: DiscoverCopyEntry) -> DiscoverToast? {
 /// every item runs on the action queue.
 final class DiscoverAlbumCleaner {
     struct Seams {
-        var journal: DiscoverCopyJournalStore
-        var beforeSet: DiscoverBeforeSetStore
+        var journal: DiscoverRecoveryJournal
+        var beforeSet: DiscoverBeforeSetReading
         /// A4's `DiscoverOwnedSongDeleter.run`: the only thing that can delete a song.
         var guardSong: (_ txn: String, _ position: Int) -> DiscoverSongGuardOutcome
         var enqueue: (@escaping () -> Void) -> Void      // the action queue
@@ -230,7 +230,7 @@ final class DiscoverAlbumCleaner {
 /// then only `.deleted` / `.alreadyGone` start the song phase. `.spared`,
 /// `.kept` and `.failed` touch no song.
 @discardableResult
-func discoverAlbumHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverCopyJournalStore,
+func discoverAlbumHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverRecoveryJournal,
                             restoreModes: (String) -> Void, readopt: (String, String) -> Void,
                             cleaner: DiscoverAlbumCleaner) -> DiscoverCopyDeleteResult {
     let result = discoverCopyHandleEnd(txn: txn, deleter: deleter, journal: journal,

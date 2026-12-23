@@ -95,12 +95,10 @@ protocol SpanDACLibraryRelationsReading {
 
 // MARK: K5. B, the full before-set, in its side file beside the journal (design 4.3 S1)
 
-protocol DiscoverBeforeSetStore: AnyObject {
+/// The creating half's view; the recovery half's has no write.
+protocol DiscoverBeforeSetStore: DiscoverBeforeSetReading {
     /// Durable (the journal's lock, DurableFile.replace), 0600. Returns the file name.
     func writeBeforeSet(txn: String, ids: [String]) throws -> String
-    /// Throws DiscoverCopyJournalError.unreadable for a missing, malformed or misnamed file.
-    func readBeforeSet(file: String) throws -> Set<String>
-    func deleteBeforeSet(file: String)     // best effort
 }
 
 // MARK: K6. The song guard's answers and what the deleter made of them (A4 produces, A5 consumes)
