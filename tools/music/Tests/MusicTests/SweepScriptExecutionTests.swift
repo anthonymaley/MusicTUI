@@ -527,24 +527,37 @@ final class SweepScriptExecutionTests: XCTestCase {
     func testTheDeleteScriptRunAgainstALibrary() throws {
         let sameName = DiscoverLeftover(persistentID: "00000000000000D4", songs: 1, isCurrent: false, name: a.name)
         let library = [a, b, his, sameName]
-        XCTAssertEqual(try runDelete([a, b], library: library, current: nil), "2:0##\(his.persistentID),\(sameName.persistentID),")
+        let rest = "\(his.persistentID),\(sameName.persistentID),"
+        XCTAssertEqual(try runDelete([a, b], library: library, current: nil), "2:0:0##" + rest)
         // It began playing after he was asked.
-        XCTAssertEqual(try runDelete([a, b], library: library, current: a.persistentID, state: "paused"),
-                       "1:1##\(a.persistentID),\(his.persistentID),\(sameName.persistentID),")
-        // Renamed since the list: not the playlist he said yes to.
-        let renamed = DiscoverLeftover(persistentID: a.persistentID, songs: 12, isCurrent: false, name: "Mine now")
-        XCTAssertEqual(try runDelete([a], library: [renamed], current: nil), "0:0##\(a.persistentID),")
-        // Playing, and what is playing cannot be read.
-        XCTAssertEqual(try runDelete([a], library: [a], current: nil, state: "playing"), "deferred##\(a.persistentID),")
+        XCTAssertEqual(try runDelete([a, b], library: library, current: "\"\(a.persistentID)\"", state: "paused"),
+                       "1:0:1##\(a.persistentID)," + rest)
+        // Renamed since the list, or only its capitals: not what he said yes to.
+        for name in ["Mine now", a.name.replacingOccurrences(of: "Kid A", with: "KID A")] {
+            let renamed = DiscoverLeftover(persistentID: a.persistentID, songs: 12, isCurrent: false, name: name)
+            XCTAssertEqual(try runDelete([a], library: [renamed], current: nil), "0:0:0##\(a.persistentID),", name)
+        }
+        // Playing, and what is playing cannot be read: an error, or an empty
+        // or missing answer without one.
+        for unreadable in [nil, "\"\"", "missing value"] {
+            for state in ["playing", "paused"] {
+                XCTAssertEqual(try runDelete([a], library: [a], current: unreadable, state: state),
+                               "deferred##\(a.persistentID),", "\(unreadable ?? "error") \(state)")
+            }
+        }
         XCTAssertEqual(try runDelete([a], library: [a], current: nil, state: "something new"), "deferred##\(a.persistentID),")
     }
 
+    /// `current` is the AppleScript value the current playlist's ID reads as;
+    /// nil makes the read fail.
     private func runDelete(_ items: [DiscoverLeftover], library: [DiscoverLeftover], current: String?,
                            state: String = "stopped") throws -> String {
         var script = discoverLeftoverDeleteScript(items)
-        let which = #"\(every user playlist whose persistent ID is ("[0-9A-F]{16}") and name is ("(?:\\.|[^"\\])*")\)"#
-        script = script.replacingOccurrences(of: "count of " + which, with: "my countOf($1, $2)", options: .regularExpression)
-        script = script.replacingOccurrences(of: "delete " + which, with: "my deleteIt($1, $2)", options: .regularExpression)
+        let id = #"user playlist whose persistent ID is ("[0-9A-F]{16}")\)"#
+        for (term, handler) in [(#"count of \(every "#, "my countOf($1)"), (#"name of \(first "#, "my nameOf($1)"),
+                                (#"delete \(first "#, "my deleteIt($1)")] {
+            script = script.replacingOccurrences(of: term + id, with: handler, options: .regularExpression)
+        }
         script = script.replacingOccurrences(of: "player state as text", with: "my stateRead()")
         script = script.replacingOccurrences(of: "persistent ID of current playlist", with: "my currentRead()")
         XCTAssertFalse(script.contains("user playlist") || script.contains("persistent ID"), "a Music term is left")
@@ -555,21 +568,27 @@ final class SweepScriptExecutionTests: XCTestCase {
             return "\(state)"
         end stateRead
         on currentRead()
-            \(current.map { "return \"\($0)\"" } ?? "error \"unreadable\" number -1728")
+            \(current.map { "return \($0)" } ?? "error \"unreadable\" number -1728")
         end currentRead
-        on countOf(i, n)
+        on countOf(i)
             global lib
             set c to 0
             repeat with x in lib
-                if (item 1 of x) is i and (item 2 of x) is n then set c to c + 1
+                if (item 1 of x) is i then set c to c + 1
             end repeat
             return c
         end countOf
-        on deleteIt(i, n)
+        on nameOf(i)
+            global lib
+            repeat with x in lib
+                if (item 1 of x) is i then return item 2 of x
+            end repeat
+        end nameOf
+        on deleteIt(i)
             global lib
             set out to {}
             repeat with x in lib
-                if not ((item 1 of x) is i and (item 2 of x) is n) then set end of out to (contents of x)
+                if (item 1 of x) is not i then set end of out to (contents of x)
             end repeat
             set lib to out
         end deleteIt

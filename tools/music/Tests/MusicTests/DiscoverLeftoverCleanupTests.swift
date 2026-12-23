@@ -12,13 +12,13 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
 
     private func listing(_ items: [DiscoverLeftover]) -> String {
         (["ok"] + items.map { [$0.persistentID, "\($0.songs)", $0.isCurrent ? "1" : "0", $0.name]
-            .joined(separator: String(asFieldSep)) }).joined(separator: "\n") + "\n"
+            .joined(separator: String(asFieldSep)) }).map { $0 + "\u{1E}" }.joined() + "\n"
     }
 
     private struct Ran { var scripts: [String] = []; var asked: [String] = []; var said: [String] = [] }
 
     private func cleanup(_ list: String?, answer: String? = nil, interactive: Bool = true,
-                         entries: [DiscoverCopyEntry]? = [], deleted: String? = "1:0") -> Ran {
+                         entries: [DiscoverCopyEntry]? = [], deleted: String? = "1:0:0") -> Ran {
         var ran = Ran()
         DiscoverLeftoverCleanup(
             run: { script in
@@ -36,16 +36,16 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
 
     func testOnlyAYesDeletesAndOnlyWhatWasListed() {
         for answer in ["y", "Y", " yes \n"] {
-            let r = cleanup(listing([a, b]), answer: answer, deleted: "2:0")
+            let r = cleanup(listing([a, b]), answer: answer, deleted: "2:0:0")
             XCTAssertEqual(r.scripts, [discoverLeftoverListScript(), discoverLeftoverDeleteScript([a, b])], answer)
-            XCTAssertEqual(r.said.last, "Deleted 2 playlists.")
+            XCTAssertEqual(r.said.last, "Deleted 2 Discover playlists.")
             XCTAssertTrue(r.said.contains("  \(a.name) (12 songs)"))
             XCTAssertTrue(r.said.contains("  \(b.name) (1 song)"))
         }
         for answer in ["", "n", "no", "yep", "yellow", nil] {
             let r = cleanup(listing([a, b]), answer: answer)
             XCTAssertEqual(r.scripts, [discoverLeftoverListScript()], "\(answer ?? "end of input")")
-            XCTAssertEqual(r.said.last, "Kept. Nothing was deleted.")
+            XCTAssertEqual(r.said.last, "Kept. No Discover playlists were deleted.")
         }
     }
 
@@ -54,17 +54,19 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
         XCTAssertEqual(r.asked, [])
         XCTAssertEqual(r.scripts, [discoverLeftoverListScript()])
         XCTAssertTrue(r.said.contains("  \(a.name) (12 songs)"))
-        XCTAssertTrue(r.said.last!.hasPrefix("Nothing was deleted."))
+        XCTAssertTrue(r.said.last!.hasPrefix("No Discover playlists were deleted."))
     }
 
     func testNothingFoundSaysNothing() {
-        let r = cleanup("ok")
+        let r = cleanup("ok\u{1E}\n")
         XCTAssertEqual(r.said, [])
         XCTAssertEqual(r.asked, [])
     }
 
     func testAFailedOrDeferredOrOddReadDeletesNothing() {
-        for list in [nil, "deferred", "", "ok\nrubbish", "ok\nXYZ\u{1F}1\u{1F}0\u{1F}\(a.name)"] {
+        let whole = listing([a, b])
+        for list in [nil, "deferred", "", "ok", "ok\u{1E}rubbish\u{1E}", "ok\u{1E}XYZ\u{1F}1\u{1F}0\u{1F}\(a.name)\u{1E}",
+                     String(whole.dropLast(6))] {
             let r = cleanup(list, answer: "y")
             XCTAssertEqual(r.scripts.count, 1)
             XCTAssertEqual(r.asked, [])
@@ -91,7 +93,7 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
         let r = cleanup(listing([a]), answer: "y", entries: nil)
         XCTAssertEqual(r.scripts.count, 1)
         XCTAssertEqual(r.asked, [])
-        XCTAssertTrue(r.said.last!.contains("nothing was deleted"))
+        XCTAssertTrue(r.said.last!.contains("none of them were deleted"))
     }
 
     func testThePlayingOneAndAnOrdinaryNameAreNotOffered() {
@@ -108,13 +110,19 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
     }
 
     func testTheResultIsWhatWasMeasured() {
-        XCTAssertEqual(DiscoverLeftoverCleanup.result("1:0", asked: 1), "Deleted 1 playlist.")
-        XCTAssertEqual(DiscoverLeftoverCleanup.result("1:1", asked: 3),
-                       "Deleted 1 playlist. 1 still there. 1 had already gone or changed name.")
-        for raw in [nil, "unknown", "", "2:0:1", "5:0"] {
+        XCTAssertEqual(DiscoverLeftoverCleanup.result("1:0:0", asked: 1), "Deleted 1 Discover playlist.")
+        XCTAssertEqual(DiscoverLeftoverCleanup.result("1:1:1", asked: 4),
+                       "Deleted 1 Discover playlist. Left 1 that is now playing or paused. 1 still there. "
+                       + "1 had already gone or changed name.")
+        for raw in [nil, "unknown", "", "2:0", "5:0:0"] {
             XCTAssertTrue(DiscoverLeftoverCleanup.result(raw, asked: 2).hasPrefix("Couldn't tell"), raw ?? "nil")
         }
-        XCTAssertTrue(DiscoverLeftoverCleanup.result("deferred", asked: 1).contains("nothing was deleted"))
+        XCTAssertTrue(DiscoverLeftoverCleanup.result("deferred", asked: 1).contains("no Discover playlists were deleted"))
+    }
+
+    func testANameWithLineBreaksIsReadWhole() {
+        let odd = DiscoverLeftover(persistentID: b.persistentID, songs: 2, isCurrent: false, name: "__discover__ one\ntwo\r")
+        XCTAssertEqual(parseDiscoverLeftovers(listing([odd, a])), .found([odd, a]))
     }
 
     // MARK: The scripts
@@ -130,8 +138,15 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
         XCTAssertFalse(script.contains("starts with"))
         XCTAssertFalse(script.contains("track"))
         for line in script.components(separatedBy: "\n") where line.contains("delete ") {
-            XCTAssertTrue(line.contains("whose persistent ID is \"") && line.contains("and name is \""), line)
+            XCTAssertTrue(line.contains("whose persistent ID is \""), line)
         }
+    }
+
+    /// Inside a tell to Music, `character id 31` compiles and then fails at run
+    /// time (-1728), which the compile test below cannot see.
+    func testNeitherScriptUsesCharacterID() {
+        XCTAssertFalse(discoverLeftoverListScript().contains("character id"))
+        XCTAssertFalse(discoverLeftoverDeleteScript([a, b]).contains("character id"))
     }
 
     func testBothScriptsCompile() throws {
