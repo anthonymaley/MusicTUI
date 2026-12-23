@@ -9,7 +9,10 @@ Launch: `music`
 
 ## Features
 
-- Playback, album art, an Up Next queue, and keyboard controls.
+- Playback, album art, an Up Next queue, and keyboard controls. Jump to tracks in supported non-library playlists already playing in Music.app, with Shuffle off.
+- MusicTUI won’t add catalog songs to your library for playback without your permission. Catalog playback needs both MusicKit tokens. Exit code 7 means a song needs permission to be added or its library membership could not be checked. Follow the printed command. `--add-to-library` only works for a confirmed missing song.
+- With the user's own MusicKit credentials, Discover supports browsing and station playback. It refuses song, album and playlist playback, including songs already in the library. Discover catalog search, ownership-based playback and the add confirmation prompt require Companion as the data source, coming soon.
+- Makes no temporary Discover playlists. `music playlist cleanup` deletes eligible playlists by name, without confirmation, for the prefixes `__temp__` and `__album__ ` (with a trailing space). It asks separately before deleting eligible old `__discover__ ` playlists in an interactive terminal.
 - Browse the local music library, playlists, and radio favorites.
 - Route playback to AirPlay speakers and set per-speaker volume.
 - Venue EQ presets with Accessibility permission; MusicTUI moves Music's Equalizer window out of view without bringing Music forward (it may appear briefly or on another display).
@@ -19,7 +22,9 @@ Launch: `music`
 ## Setup
 
 Requires macOS 14+ and Music.app. Homebrew pours a prebuilt binary on macOS 15+ (Apple Silicon and Intel); on macOS 14 it builds from source, which needs Swift 5.9+.
-Playback, AirPlay, local library browsing, and local library search do not require an Apple Developer account. Music.app/MusicKit catalog and personalized API features may require developer-token setup and an Apple Music user token. SpanDAC capabilities and authentication differ; consult the repository documentation.
+Playback, AirPlay, local library browsing, and local library search do not require an Apple Developer account. Music.app/MusicKit catalog search requires a developer token; catalog song playback and personalized discovery also require an Apple Music user token.
+
+MusicTUI Companion (coming soon) is an optional app for Mac, iPhone and iPad. It will add catalog access without a developer key, listening on Mac without adding songs, automatic USB DAC sample-rate switching on Mac, and playback on a paired iPhone or iPad. Catalog DJ mixes will require Companion data and a paired iPhone or iPad. See https://musictui.com/features/#companion and https://musictui.com/guide/#commands for planned controls and limits.
 
 ## Links
 
