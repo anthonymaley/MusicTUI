@@ -172,8 +172,7 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
 
     // MARK: Nothing deletes by the name
 
-    /// No source both matches the Discover name prefix and deletes, and the
-    /// lifecycle coordinator holds no delete at all.
+    /// No source both matches the Discover name prefix and deletes.
     func testNoSourceDeletesByTheDiscoverName() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

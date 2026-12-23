@@ -113,7 +113,6 @@ enum DiscoverAlbumTiming {
 /// Every variable an album-cleanup script may assign (CHOSEN). Two-word camelCase,
 /// so none can be a Music.app or AppleScript term.
 let discoverAlbumScriptVariables: Set<String> = [
-    "beforeIDList", "beforeIDText",                                        // B-script
     "fieldSep", "songHits", "hitCount", "songRef", "titleText", "artistText",
     "lengthText", "addedValue", "addedText", "cloudText",                  // P-read
     "userLists", "liveHolds", "plRef", "plSmart", "plIDText", "plNameText",

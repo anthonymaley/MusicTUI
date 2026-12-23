@@ -98,6 +98,8 @@ final class WAlbumWorld {
     var tweakNewRow: ((_ catalogueID: String, _ row: inout WLibraryRow) -> Void)?
     /// Hexes whose P-read answers nothing (a failed call).
     var proofReadFails: Set<String> = []
+    /// The container's IDs read, but its first track's name does not.
+    var firstTrackUnreadable = false
     /// Told the 1-based index of every relations read, before it is answered.
     var beforeRelationsRead: ((Int) -> Void)?
     var relationsCallCount = 0
@@ -262,7 +264,10 @@ final class WAlbumWorld {
         for hex in containerHexes {
             if script == discoverEntryIDsScript(hex: hex) {
                 note("entries:" + hex)
-                return lists.first { $0.hex == hex }.map { (["ok"] + $0.tracks).joined(separator: "\u{1F}") }
+                guard !firstTrackUnreadable, let list = lists.first(where: { $0.hex == hex }),
+                      let first = list.tracks.first.flatMap(row) else { return nil }
+                return [list.tracks.joined(separator: "\u{1F}"), first.title, first.artist, "\(first.durationMS)"]
+                    .joined(separator: "\u{1E}")
             }
             for delete in [true, false] where script == discoverCopyEndScript(hex: hex, delete: delete) {
                 note((delete ? "end:delete:" : "end:check:") + hex)
@@ -345,13 +350,18 @@ final class WAlbumWorld {
         }
     }
 
+    /// How far the earlier version got: playing; its write of the track IDs
+    /// failed, so it removed the container and played nothing; or it was closed
+    /// before the answer to the send came back.
+    enum Reached { case playing, idsNotRecorded, sentOnly }
+
     /// What the earlier version recorded, step by step, playing the album from
     /// row `selected`: the relations read (R1), his library (B), R2, the send,
     /// the container and its track IDs. It then watched the container and
-    /// started the proof, which these same parts still do. With
-    /// `idsRecorded` false its write of the track IDs failed, so it removed
-    /// the container again and played nothing.
-    func play(from selected: Int = 0, idsRecorded: Bool = true) throws {
+    /// started the proof, which these same parts still do. His shuffle and
+    /// repeat were recorded and switched off before it played.
+    func play(from selected: Int = 0, reached: Reached = .playing) throws {
+        let idsRecorded = reached == .playing
         if beforeIDs.isEmpty { beforeIDs = Set(tracks.map(\.hex)) }
         let slice = Array(rows[selected...])
         let ids = slice.map(\.id)
@@ -377,17 +387,20 @@ final class WAlbumWorld {
                 p4FirstSeenAt: nil, uncertainReason: nil, keptReason: nil, keptPlaylist: nil, deletedAt: nil)
         }
         var entry = DiscoverCopyEntry(
-            txn: txn, playlistID: albumTestAlbumID, title: albumTestAlbum, state: idsRecorded ? .listening : .owned,
-            hex: container.hex, copiesRead: 0, watching: idsRecorded, copySeen: false, toldAtLaunch: false,
-            priorShuffle: nil, priorRepeat: nil, createdAt: Int(sentAt), updatedAt: Int(sentAt),
+            txn: txn, playlistID: albumTestAlbumID, title: albumTestAlbum,
+            state: idsRecorded ? .listening : reached == .sentOnly ? .intent : .owned,
+            hex: reached == .sentOnly ? nil : container.hex, copiesRead: 0, watching: idsRecorded, copySeen: false, toldAtLaunch: false,
+            priorShuffle: idsRecorded ? true : nil, priorRepeat: idsRecorded ? RepeatMode.all.rawValue : nil,
+            createdAt: Int(sentAt), updatedAt: Int(sentAt),
             kind: .albumContainer, containerName: name, beforeFile: beforeFile, songs: songs)
         entry.writeSentAt = sentAt
         if idsRecorded {
             entry.entryIDs = container.tracks
-        } else {
+        } else if reached == .idsNotRecorded {
             entry.listeningEnded = true
         }
         try seedDiscoverJournal([entry], at: paths)
+        if reached == .sentOnly { return }
         if idsRecorded {
             player = WPlayer(state: "playing", playlist: container.hex, track: container.tracks.first)
             recovery.watcher.adopt(txn: txn, hex: container.hex)
@@ -456,6 +469,13 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         world.advance(60)
     }
 
+    private func assertHisModesAreBack(_ world: WAlbumWorld, line: UInt = #line) {
+        XCTAssertEqual(world.shuffle, true, line: line)
+        XCTAssertEqual(world.songRepeat, .all, line: line)
+        XCTAssertNil(world.entry()?.priorShuffle, "the record is cleared", line: line)
+        XCTAssertNil(world.entry()?.priorRepeat, line: line)
+    }
+
     // MARK: (a) ordinary
 
     /// Four new rows; the relations appear at fake 41 s; every song is
@@ -478,6 +498,8 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         world.advance(20)
         XCTAssertEqual(world.songStates(), [.owned, .owned, .owned, .owned])
         XCTAssertEqual(world.guardScripts, [], "nothing is deleted while he listens")
+        XCTAssertEqual(world.shuffle, false, "his modes stay off while it plays")
+        XCTAssertEqual(world.entry()?.priorShuffle, true)
 
         let itemsBefore = world.items.count
         world.stop()
@@ -494,12 +516,14 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entry()?.state, .closed)
         XCTAssertEqual(world.toastTexts.last, discoverAlbumAllRemovedText(album: albumTestAlbum))
         XCTAssertFalse(FileManager.default.fileExists(atPath: beforeFile), "B's side file goes on close")
+        assertHisModesAreBack(world)
     }
 
     // MARK: (b) design test 5
 
-    /// R2 reads a relation for song 2 (he added it between R1 and R2): it is
-    /// `preexisting`, the play goes on, and no song-guard script ever names it.
+    /// The earlier version recorded song 2 as `preexisting` (he added it
+    /// between its two relation reads; that decision is the seed's here, not
+    /// recovery's). Recovery never sends a song-guard script that names it.
     func testASongWithARelationAtR2IsPreexistingAndNoGuardScriptNamesIt() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
         var his: String?
@@ -530,7 +554,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     func testAFailedRecorderWriteLeavesEverySongUncertainAndTold() throws {
         let world = WAlbumWorld(rows: wAlbumRows())
 
-        try world.play(idsRecorded: false)
+        try world.play(reached: .idsNotRecorded)
 
         XCTAssertEqual(world.lists.map(\.hex), [], "the container was deleted")
         XCTAssertEqual(world.entry()?.containerGone, true)
@@ -762,6 +786,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         XCTAssertEqual(world.guardScripts.map(\.hex), ours, "each song once, in album order")
         XCTAssertEqual(Set(world.tracks.map(\.hex)), world.beforeIDs, "only his own songs are left")
         XCTAssertEqual(world.entry()?.state, .closed)
+        assertHisModesAreBack(world)
         let scripts = world.scripts.count
         world.relaunch()
         XCTAssertEqual(world.scripts.count, scripts, "a finished album is never looked at again")
@@ -789,6 +814,42 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
         XCTAssertEqual(world.entry()?.state, .closed)
         world.relaunch()
         XCTAssertEqual(world.toastTexts.count, 2, "never told again")
+    }
+
+    // MARK: (i) it was closed before the answer to its send came back
+
+    /// The container is found by its name, its track IDs are read, and every
+    /// song is proved and removed.
+    func testAnUnansweredSendIsFoundByNameProvedAndFinished() throws {
+        let world = WAlbumWorld(rows: wAlbumRows())
+        try world.play(reached: .sentOnly)
+        let ours = try XCTUnwrap(world.lists.first?.tracks)
+
+        world.relaunch()
+        XCTAssertEqual(world.entryHexes(), ours)
+        world.advance(60)
+
+        XCTAssertEqual(world.lists.map(\.hex), [], "the container is gone")
+        XCTAssertEqual(world.songStates(), [.deleted, .deleted, .deleted, .deleted])
+        XCTAssertEqual(Set(world.tracks.map(\.hex)), world.beforeIDs)
+        XCTAssertEqual(world.entry()?.state, .closed)
+    }
+
+    /// The same, but the container's first track cannot be read: its IDs are
+    /// not evidence, so no song is proved and every one stays.
+    func testAHalfReadableContainerProvesNothingAndEverySongStays() throws {
+        let world = WAlbumWorld(rows: wAlbumRows())
+        try world.play(reached: .sentOnly)
+        let ours = try XCTUnwrap(world.lists.first?.tracks)
+        world.firstTrackUnreadable = true
+
+        world.relaunch()
+        XCTAssertNil(world.entry()?.entryIDs)
+        world.advance(60)
+
+        XCTAssertEqual(world.guardScripts, [], "no song reached the guard")
+        XCTAssertEqual(world.songStates(), [.uncertain, .uncertain, .uncertain, .uncertain])
+        for hex in ours { XCTAssertNotNil(world.row(hex)) }
     }
 
     // MARK: The composition's own seams

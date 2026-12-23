@@ -211,7 +211,6 @@ struct DiscoverModeGuard {
     struct Seams {
         /// One Music.app operation that looks, decides, sets and reads back.
         var restore: (DiscoverModeRestoreRequest) -> DiscoverModeRestoreAnswer
-
     }
 
     let journal: DiscoverRecoveryJournal

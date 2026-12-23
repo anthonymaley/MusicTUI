@@ -343,27 +343,36 @@ func composeDiscoverLegacyRecovery(_ parts: DiscoverRecoveryParts) -> DiscoverLe
 
 // MARK: - Reading a container
 
-/// READ-ONLY: "ok", then the container's track IDs in its own order, each
-/// after an ASCII 31. A missing container is an error, never an empty one.
+/// READ-ONLY, and as strict as the read that recorded these IDs when the album
+/// played: the track IDs in the container's own order joined by ASCII 31, then
+/// ASCII 30, the first track's name, ASCII 30, its artist, ASCII 30, its length
+/// in whole milliseconds (empty when it has none). A missing container, or a
+/// first track whose name or artist cannot be read, is an error: the IDs are
+/// evidence a deletion rests on, so a half-readable container gives none.
 func discoverEntryIDsScript(hex: String) -> String {
     """
     set fs to (ASCII character 31)
+    set rs to (ASCII character 30)
     \(discoverCopyLookupPreamble(hex: hex))
     if pl is missing value then error "the container is missing"
     set idList to persistent ID of every track of pl
     set AppleScript's text item delimiters to fs
-    set idText to ({"ok"} & idList) as text
+    set idText to idList as text
     set AppleScript's text item delimiters to ""
-    return idText
+    set t to track 1 of pl
+    set lengthText to ""
+    try
+        set lengthText to (round ((duration of t) * 1000) rounding as taught in school) as text
+    end try
+    return idText & rs & (name of t) & rs & (artist of t) & rs & lengthText
     """
 }
 
-/// nil for a failed run or anything that is not "ok" and well-formed IDs.
+/// The IDs of an answer with exactly its four ASCII-30 fields; nil for a failed
+/// run or anything else. The caller checks each ID's form.
 func parseDiscoverEntryIDs(_ output: String?) -> [String]? {
-    guard let fields = output?.trimmingCharacters(in: .newlines).components(separatedBy: "\u{1F}"),
-          fields.first == "ok" else { return nil }
-    let ids = Array(fields.dropFirst())
-    return ids.allSatisfy(discoverCopyHexIsWellFormed) ? ids : nil
+    guard let fields = output?.components(separatedBy: "\u{1E}"), fields.count == 4 else { return nil }
+    return fields[0].isEmpty ? [] : fields[0].components(separatedBy: "\u{1F}")
 }
 
 // MARK: - What the person is told

@@ -205,6 +205,20 @@ final class DiscoverFromHereRoutingTests: XCTestCase {
         }
     }
 
+    /// The last row of a container is a one-row slice; only a container kind
+    /// keeps it off the single-song path. A playlist with no catalogue id and a
+    /// lone song have none.
+    func testOnlyAnAlbumAndACataloguePlaylistHaveAContainerKind() {
+        func playlist(_ id: String) -> DiscoverItem {
+            DiscoverItem(id: id, name: "N", subtitle: nil, url: nil, artworkURL: nil, detail: .playlist(description: nil))
+        }
+        XCTAssertEqual(DiscoverScene.playKind(of: playlist("pl.u-abc")), .playlist)
+        XCTAssertNil(DiscoverScene.playKind(of: playlist("p.library")))
+        XCTAssertNil(DiscoverScene.playKind(of: rows[0]))
+        let album = DiscoverItem(id: "1", name: "N", subtitle: nil, url: nil, artworkURL: nil, detail: .album(trackCount: nil, year: nil, genre: nil))
+        XCTAssertEqual(DiscoverScene.playKind(of: album), .album)
+    }
+
     /// A SpanDAC output is not a refused path: an album's slice is queued on
     /// the output as before, and no library op is sent.
     func testAnAlbumOnASpanDACOutputStillQueuesOnTheOutput() {

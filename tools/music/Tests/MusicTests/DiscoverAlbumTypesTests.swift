@@ -1,7 +1,7 @@
 import XCTest
 @testable import music
 
-/// Album-cleanup shared types (score step A0): the request builder, the
+/// Album-cleanup shared types (score step A0): the
 /// journal types' wire shape, the AppleScript name gate and the wordings.
 /// Pure: nothing here touches a file, a socket or Music.app.
 final class DiscoverAlbumTypesTests: XCTestCase {

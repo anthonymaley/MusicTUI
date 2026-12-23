@@ -12,7 +12,7 @@
 //
 // It is checked AT THE MUTATION BOUNDARY: every function that can write to the
 // library (`RESTAPIBackend.addToLibrary/createPlaylist/addTracksToPlaylist`,
-// the Companion client's `add`, `ensurePlaylist` and `addCatalogPlaylist`, the
+// the Companion client's `add` and `ensurePlaylist`, the
 // AppleScript `duplicateLibraryTrack` and `createEmptyPlaylistViaAppleScript`)
 // takes one and calls `consume(for:)` before it acts. A mismatch throws and
 // nothing is written.
@@ -641,8 +641,8 @@ final class LibraryAddConsent: Equatable, CustomStringConvertible {
 ///
 /// REQUIRED since Phase 2 (2026-12-20, the release gate review B3 set for
 /// v3.31.0): `SpanDACLibraryAdd.canAdd` demands it, and every Companion write
-/// boundary (`slice.libraryAdd`, `slice.libraryEnsurePlaylist`,
-/// `slice.libraryAddPlaylist`) refuses with `updateCompanionToAddFromHere`
+/// boundary (`slice.libraryAdd`, `slice.libraryEnsurePlaylist`)
+/// refuses with `updateCompanionToAddFromHere`
 /// and sends nothing to a Companion that has not advertised it. The consent
 /// object always travels with a write. Explicit `music add` through
 /// MusicTUI's own path (Music.app / the web API) is unaffected.

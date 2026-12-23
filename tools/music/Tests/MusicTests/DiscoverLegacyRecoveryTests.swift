@@ -61,6 +61,7 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
     private var copiesFound: [CatalogPlaylistCopy] = []
     private var spandacSelected = true
     private var queued: [() -> Void] = []
+    private var clock = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("music-recovery-\(UUID().uuidString)")
@@ -87,7 +88,7 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
             spandacDataSelected: { [unowned self] in spandacSelected },
             modes: DiscoverModeGuard.Seams(restore: { discoverModeRestore(run: run, $0) }),
             run: run, runProofRead: run, runGuard: run,
-            now: Date.init, log: { _ in },
+            now: { [unowned self] in clock }, log: { _ in },
             enqueue: { [unowned self] in queued.append($0) },
             post: { [unowned self] in toasts.append($0) }))
     }
@@ -146,6 +147,55 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
         answer = { $0 == discoverCopyEndScript(hex: hex, delete: true) ? "deleted" : nil }
         recovery.handleEnd("ours")
         XCTAssertEqual(try onDisk().map(\.state), [.closed])
+    }
+
+    /// He restarts the leftover playlist after its end was queued and before
+    /// it ran: spared, watched again, and his shuffle and repeat stay as they
+    /// are until it really ends. Then it goes and both go back, once.
+    func testHeRestartsItBeforeTheQueuedEndRunsAndHisModesWaitForTheRealEnd() throws {
+        let hex = "00000000000000A1"
+        try seedDiscoverJournal([F.entry("ours", .listening, hex: hex, watching: true, priorShuffle: true,
+                                         priorRepeat: "all")], at: DiscoverCopyPaths(directory: directory))
+        var playing = true
+        var deleted = 0, modeSets = 0
+        answer = { script in
+            if script == discoverCopyObservationScript { return playing ? "playing|\(hex)|T1" : "stopped||" }
+            if script == discoverCopyEndScript(hex: hex, delete: true) {
+                if playing { return "spared" }
+                deleted += 1
+                return "deleted"
+            }
+            guard script.contains("shuffleNow") else { return nil }
+            if playing { return "held|\(hex)" }
+            modeSets += 1
+            return "set|true,all"
+        }
+        let recovery = recovery()
+        func endIsSeen() {
+            playing = false
+            recovery.tick()
+            clock += DiscoverCopyTiming.endEvidenceGap
+            recovery.tick()
+        }
+        recovery.run(atLaunch: true)
+        XCTAssertEqual(recovery.watcher.watchedHexes(), [hex], "still playing at launch")
+
+        endIsSeen()
+        XCTAssertEqual(queued.count, 1, "the end is queued, not yet run")
+        playing = true
+        queued.removeFirst()()
+        XCTAssertEqual([deleted, modeSets], [0, 0], "spared, and nothing set while it plays")
+        XCTAssertEqual(try onDisk().first?.priorShuffle, true)
+        XCTAssertNil(try onDisk().first?.restorePending, "an ordinary record stays ordinary")
+        XCTAssertEqual(recovery.watcher.watchedHexes(), [hex], "watched again")
+
+        endIsSeen()
+        XCTAssertEqual(queued.count, 1)
+        queued.removeFirst()()
+        XCTAssertEqual([deleted, modeSets], [1, 1])
+        XCTAssertEqual(try onDisk().map(\.state), [.closed])
+        XCTAssertNil(try onDisk().first?.priorShuffle)
+        XCTAssertNil(try onDisk().first?.priorRepeat)
     }
 
     /// An add whose answer an older version never saw: asked about read-only,

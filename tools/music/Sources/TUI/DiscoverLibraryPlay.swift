@@ -13,8 +13,8 @@
 //      container order, go to the app queue (`persistentIDQueueSource`) or,
 //      on the Mac DAC route, to `MacRouteSongPlay`. No temporary playlist is
 //      made for any of them, so Up Next jumps work through the app queue at
-//      once. The legacy Discover copy machinery and its journal recovery stay
-//      for old entries (Phase 3 retires them); new plays never reach them.
+//      once. Only the recovery of what an earlier version left behind
+//      remains of the old copies (`DiscoverLegacyRecovery`).
 import Foundation
 
 // MARK: - Membership for a play

@@ -155,10 +155,9 @@ final class DiscoverDataRouteTests: XCTestCase {
                      detail: .playlist(description: nil))
     }
 
-    /// A playlist whose id is not a `pl.` one keeps the container path on the
-    /// MusicTUI output with SpanDAC data. A `pl.` playlist there plays on
-    /// Apple's own copy instead, and an album refuses (both in
-    /// `DiscoverFromHereRoutingTests`). This row was an album until 3.18.1.
+    /// A playlist whose id is not a `pl.` one has no container kind of
+    /// its own (`DiscoverScene.playKind`). A `pl.` playlist and an album are
+    /// in `DiscoverFromHereRoutingTests`. This row was an album until 3.18.1.
     private var containerRow: DiscoverItem {
         DiscoverItem(id: "p.boom-bap", name: "Boom Bap", subtitle: nil, url: nil, artworkURL: nil,
                      detail: .playlist(description: nil))

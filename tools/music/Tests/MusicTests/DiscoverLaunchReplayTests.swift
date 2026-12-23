@@ -47,21 +47,38 @@ final class DiscoverLaunchReplayTests: XCTestCase {
 
     private let hex = "AAAAAAAAAAAAAAAA"
 
-    func testTheEntryIDScriptOnlyReadsAndRefusesAMissingContainer() {
+    func testTheEntryIDScriptOnlyReadsAndNeedsTheContainerAndItsFirstTrack() {
         let script = discoverEntryIDsScript(hex: hex)
         XCTAssertTrue(script.contains(discoverCopyLookupPreamble(hex: hex)))
         XCTAssertTrue(script.contains("if pl is missing value then error"))
-        XCTAssertTrue(script.contains("(ASCII character 31)"))
+        // Outside any `try`: an unreadable name or artist fails the whole read.
+        XCTAssertTrue(script.hasSuffix("return idText & rs & (name of t) & rs & (artist of t) & rs & lengthText"))
         for word in ["delete", "make new", "duplicate", "play ", "whose", "tell application", "character id"] {
             XCTAssertFalse(script.contains(word), word)
         }
+        XCTAssertTrue(appleScriptAssignedNames(script).isDisjoint(with: discoverAppleScriptReservedNames))
+    }
+
+    /// Compiled only, inside the `tell` the backend wraps it in. Never run.
+    func testTheEntryIDScriptCompiles() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/osacompile")
+        p.arguments = ["-o", "/dev/null", "-e",
+                       "tell application \"Music\"\n\(discoverEntryIDsScript(hex: hex))\nend tell"]
+        let err = Pipe()
+        p.standardError = err
+        try p.run()
+        let data = err.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        XCTAssertEqual(p.terminationStatus, 0, String(decoding: data, as: UTF8.self))
     }
 
     func testEntryIDsAreReadInOrderAndAnythingUnclearIsUnreadable() {
-        let fs = "\u{1F}", one = "00000000000000A1", two = "00000000000000B2"
-        XCTAssertEqual(parseDiscoverEntryIDs("ok\(fs)\(two)\(fs)\(one)\n"), [two, one])
-        XCTAssertEqual(parseDiscoverEntryIDs("ok\n"), [], "an empty container is read, not unreadable")
-        for bad in [nil, "", "\n", one, "ok\(fs)", "ok\(fs)\(one)\(fs)abc", "OK\(fs)\(one)"] as [String?] {
+        let fs = "\u{1F}", rs = "\u{1E}", one = "00000000000000A1", two = "00000000000000B2"
+        XCTAssertEqual(parseDiscoverEntryIDs("\(two)\(fs)\(one)\(rs)Song\(rs)Artist\(rs)200000"), [two, one])
+        XCTAssertEqual(parseDiscoverEntryIDs("\(one)\(rs)\(rs)\(rs)"), [one], "a length may be missing")
+        for bad in [nil, "", one, "\(two)\(fs)\(one)", "\(one)\(rs)Song\(rs)Artist",
+                    "\(one)\(rs)a\(rs)b\(rs)1\(rs)2"] as [String?] {
             XCTAssertNil(parseDiscoverEntryIDs(bad), String(describing: bad))
         }
     }
