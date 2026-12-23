@@ -61,9 +61,11 @@ Apple restricts native MusicKit tokens to signed app bundles distributed under a
 - **14-day free trial:** starts automatically on first launch of Companion on your Mac with no account, email, or credit card. When a trial ends without a licence, the free **MusicTUI** CLI and TUI keep working forever and fall back cleanly to the local MusicTUI output.
 - **Offline-friendly:** activation verifies once online (with self-serve deactivation across up to 3 Macs); an activated Mac is never hard-locked for being offline.
 
-With **MusicTUI Companion** paired from the TUI's **Output** tab, you get:
+Companion on Mac will provide catalog access without your own developer key and automatic USB DAC sample-rate switching. A paired iPhone or iPad will let you play music through that device and its connected DAC.
 
-- **Catalog search & Discover without a developer key** — search the Apple Music catalog, browse For You rails and charts, and play catalog/Discover content without adding tracks to your library when playing on a paired **MusicTUI Companion** iPhone/iPad output. *(Playing catalog content through the local **MusicTUI** output can add tracks that are not already matched in your library; Discover playlists use a no-song-add copy path, and Discover album cleanup removes only tracks it can prove it added, keeping any loved or playlisted songs.)*
+With **MusicTUI Companion** (coming soon) paired from the TUI's **Output** tab, you get:
+
+- **Catalog search & Discover without a developer key** — search the Apple Music catalog, browse For You rails and charts, and play catalog/Discover content without adding tracks to your library when playing on a paired **MusicTUI Companion** iPhone/iPad output.
 - **Per-song USB DAC sample-rate switching on Mac** — choose **MusicTUI Companion on this Mac** with a USB DAC connected, and MusicTUI plays through Apple's Music app while Companion switches your DAC's hardware sample rate to match each song as it starts (`96 kHz · own rate`, or `converted to 192 kHz: DAC limit`), restoring your DAC rate when you leave.
 - **iPhone & iPad DAC endpoints** — control native Apple Music playback on a paired iPhone or iPad connected to a DAC over mutually authenticated local TLS (`TLS 1.2 ECDHE-PSK`) — requires MusicTUI Companion on this Mac first — and sync completed library plays back to Music.app via `music sync-plays`.
 - **Catalog artist mixes in the Apple Music DJ** — ask the Now-tab DJ for an artist mix across up to 25 albums on macOS 26+ (on-device `FoundationModels`, no cloud API key; requires Companion data and Companion output, not MusicTUI or the Mac DAC route).
@@ -138,6 +140,8 @@ Mouse support (SGR 1006: click tabs, select/activate list rows, wheel scroll, cl
 
 Three-column layout: album art, playback metadata + live **control grid** (Shuffle / Order / Repeat / Genius), and a right pane toggling between **Up Next** (or a pinned playlist) and **synchronized lyrics** via LRCLIB (`y`, zero auth, cached locally with static fallback). Below sits the **Apple Music DJ** box (on-device `FoundationModels` on macOS 26+ with Apple Intelligence enabled): press `↓` past the bottom row to focus it and enter a request with full cursor editing (`←`/`→`, `Home`/`End`, `Ctrl-A`/`E`/`U`/`K`/`W`). The DJ supports **single & multi-genre mixes** (1–5 genres, e.g. *"jazz, fusion, rock"*), **specific album mixes** (e.g. *"mix radiohead in rainbows and king of limbs"*), **era/decade mixes** (*"90s trip hop"*), **mood mixes** (*"chill late night jazz"*), **unheard genre mixes**, and **single & multi-artist catalog mixes** (catalog artist mixes require Companion data and Companion output).
 
+With Shuffle off, you can jump forward or backward in Up Next when Apple’s Music app is already playing a supported playlist with songs outside your library.
+
 | Key | Action |
 |-----|--------|
 | `↑` / `↓`, `PgUp`/`PgDn`/`Home`/`End` | Navigate the track pane, control rows, or move into the DJ box |
@@ -176,7 +180,9 @@ Select **MusicTUI** (local `Music.app` + AirPlay speakers), the **Mac USB DAC ro
 
 ### Discover Tab & Catalog Search
 
-Browse Apple's For You rails (with **Recently Played** hoisted to the top on the web feed), **Recently Added**, **Recent Stations**, and storefront Top charts three levels deep (`←`/`Esc` back, `→` drill in, `Enter` open/play, `p` play playlist/album, `r` refresh). Press `/` on Discover to search the full Apple Music catalog grouped into Artists, Albums, and Songs (requires MusicTUI Companion as data source; playback and library-cleanup details in [docs/guide.md](docs/guide.md)).
+With web data today, Discover lets you browse and play stations. It refuses to play songs, albums and playlists, even if every song is in your library. Browse For You, Recently Added, Recent Stations and Top charts. Use `→` to drill in, `←` or `Esc` to go back, `Enter` to open a list or play a station and `r` to refresh. Discover no longer creates temporary playlists.
+
+**Coming with MusicTUI Companion.** With Companion as the data source, `/` will search artists, albums and songs. On MusicTUI output, Discover and search will play library songs without asking and prompt before adding missing songs from a song, album or playlist. See [Playing without adding](docs/guide.md#playing-without-adding).
 
 ### Radio Tab
 
@@ -188,9 +194,13 @@ Three sub-views — **Favorites · Live · Personal** — switched with `[`/`]`.
 
 ## CLI Reference
 
+MusicTUI won't add catalog songs to your library for playback without your permission.
+
+With a developer token and an Apple Music user token, `music play` can play catalog songs today. If a song is missing from your library, it exits with code 7 and prints the command to approve adding that song with `--add-to-library`. If it can't check membership, it exits with code 7 even with the flag and prints `music add --id ID` instead.
+
 > **Transport tip:** play/pause, next, and previous live on your Mac's media keys (⏯ ⏭ ⏮). The CLI is for everything media keys can't express: *what* to play, *where*, *how loud*, and scripting/automation.
 
-### Playback, Speakers & Volume (zero auth)
+### Playback, Speakers & Volume (zero auth for local playback)
 
 | Command | What it does |
 |---------|-------------|
@@ -252,7 +262,7 @@ Library search (`--library`) and local playlist operations work with zero auth. 
 | `music playlist share "Mix" --imessage "+1234567890"` / `--email "a@b.com"` | Share a playlist | Free / REST API |
 | `music playlist create-from "Song" "Artist" ... --name "Mix"` | Build a playlist from title/artist pairs | Free (library) / REST API (catalog) |
 | `music playlist temp "Song" "Artist" ...` | Temporary playlist (hidden from Playlists rail; AppleScript) | Free *(refused when Companion data is active)* |
-| `music playlist cleanup` | Clean up leftover temporary playlists; lists old Discover ones and asks before deleting them (AppleScript) | Free (zero auth) |
+| `music playlist cleanup` | Deletes `__temp__` and `__album__ ` playlists by prefix without asking, even yours (space required after `__album__`). Spares playing or paused playlists. Lists eligible `__discover__ ` leftovers. Only an interactive terminal offers to delete them after confirmation. | Free (zero auth) |
 | `music add [3] --to "House"` / `music remove ["House"\|all]` | Add/remove current track or search result #N | Free (library) / REST API (catalog) |
 | `music discover [--all]` | For You rails, Recently Played, Recently Added, Recent Stations, charts | Companion or REST API |
 | `music discover --recent` | Recently Played rail only | REST API *(refused on Companion CLI)* |
@@ -310,7 +320,7 @@ Enable the zero-token **status line** in `~/.claude/settings.json` (after `scrip
 | Library search (`--library`), local playlist create/add/delete/remove, radio favorites & URLs | Yes | Yes | Yes |
 | On-device DJ: unheard genre mixes from your library (macOS 26+) | Yes | Yes | Yes |
 | Full catalog search, Discover feed, radio catalog search, `similar <title>`, recent & rotation | — | Yes *(no dev key; CLI search songs/albums)* | Yes |
-| Library-clean catalog/Discover playback (no library adds) | — | Yes *(on paired iPhone/iPad Companion output)* | — |
+| Library-clean catalog/Discover playback (no library adds) | — | Yes *(MusicTUI Companion, coming soon, on paired iPhone/iPad or via Listen on this Mac)* | — |
 | Per-song Mac USB DAC sample-rate switching & iPhone/iPad DAC endpoints | — | Yes *(iOS/iPadOS requires Mac Companion)* | — |
 | On-device DJ: catalog artist mixes (macOS 26+) | — | Yes *(requires Companion data + output)* | — |
 | Bare `music similar`, `discover --recent`, `suggest`, `new-releases`, `mix`, catalog playlist adds via REST | — | — | Yes |
@@ -333,7 +343,7 @@ Credentials are stored as owner-only plain files under `~/.config/music/` (`0700
 
 ## Documentation & Developers
 
-- **[docs/guide.md](docs/guide.md)**: complete behavioral reference — data source vs. output, Companion CLI rules, Mac USB DAC route details and known limits, Discover cleanup semantics, bounded playback, and gotchas.
+- **[docs/guide.md](docs/guide.md)**: complete behavioral reference — data source vs. output, Companion CLI rules, Mac USB DAC route details and known limits, Discover playback and library consent, bounded playback, and gotchas.
 - **[ARCHITECTURE.md](ARCHITECTURE.md)**: three-transport design (AppleScript, Companion TLS 1.2 ECDHE-PSK, REST), TUI scene model, on-device DJ, rejected alternatives, and current rough edges.
 - **[docs/platform-notes.md](docs/platform-notes.md)**: measured macOS `Music.app` findings — Apple Event timings, the `-1728` non-library track bug, prerelease tracks, and undocumented station endpoints.
 - **[CONTRIBUTING.md](CONTRIBUTING.md)**: build, test, and the rule that a green suite is not a working playback change.

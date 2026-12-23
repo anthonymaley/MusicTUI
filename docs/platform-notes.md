@@ -385,37 +385,36 @@ the join key, and it is unrecoverable once that playlist is gone.
 Matching on name is not an escape. The same probe found five separate rows titled
 "Hand In Glove" in one library.
 
-The conclusion this project reached: delete only containers you created and can
-prove you created, by their own name prefix, and leave library rows alone. If
-cleanup matters, it belongs in an explicit command that lists what it will remove
-and asks first, not in an automatic sweep claiming an authorship the platform
-cannot establish.
+A playlist name alone cannot prove who created it. For old Discover copies,
+MusicTUI relies on its recovery records or asks before deleting a playlist.
+Deleting a playlist leaves its library songs in place.
 
-## Playing catalog content from a browse surface grows the library permanently
+## Discover playback and your library
 
-Measured 2026-08-27, and a direct consequence of the two notes above.
+The temporary playlist method tested on 2026-08-27 added catalog songs to
+the library. Deleting the playlist left those songs behind.
 
-MusicTUI's Discover tab plays a catalog album by creating a temporary playlist
-from catalog ids and playing that. The temporary playlist is removed afterwards.
-The songs are not, and cannot safely be.
+MusicTUI won't add catalog songs to your library for playback without your permission.
 
-So playing an album from Discover adds it to your library and it stays there. A
-four track EP adds four songs and one album. This is documented rather than
-hidden because it is the actual price of playing catalog content on a platform
-with no write free play verb, and a user deserves to know that pressing play
-touches their library.
+With web data today, Discover supports browsing and station playback only.
+It refuses songs, albums and playlists even if you own every track. The
+web API’s `relate=library` returns a REST library ID. AppleScript needs a
+persistent ID, and Discover cannot reliably translate between them.
 
-Update: with SpanDAC as the data source and MusicTUI as the output, play from
-here on a Discover album now plays through a temporary playlist and afterwards
-removes only the songs MusicTUI can prove it added. A song you loved or put in
-one of your playlists stays, and MusicTUI names what it kept. Without a current
-SpanDAC it asks you to update SpanDAC and plays nothing. On the web data source,
-a Discover play that would build a temporary playlist refuses: it says so, plays
-nothing and adds nothing to the library. Play from here on a Discover playlist,
-with SpanDAC data and the MusicTUI output, plays from Apple's own copy of that
-playlist and adds none of its songs to the library; the copy is removed when
-listening ends, and if MusicTUI cannot be sure it added the copy, it leaves it
-and says so by name.
+With MusicTUI Companion (coming soon) as the data source and MusicTUI as
+the output, Discover and its `/` search play owned songs by verified
+persistent ID without asking. They use MusicTUI’s queue or the Mac DAC
+route and ask before adding confirmed missing songs. Those songs stay in
+your library.
+
+Discover no longer creates temporary playlists. In an interactive terminal,
+`music playlist cleanup` lists eligible `__discover__ ` playlists and asks
+before deleting them by persistent ID and exact name. Without a terminal
+it only lists them. Open recovery records are left to legacy recovery.
+
+Cleanup deletes playlists starting with `__temp__` or `__album__ ` (with
+the space) without asking, even ones you made. Playing or paused playlists
+are protected across all three prefixes.
 
 ## `play playlist` is bounded, `play track N of playlist` is not
 
@@ -453,11 +452,10 @@ One workaround exists and is worth knowing about: `play playlist "X"`, then
 whole way and lands on any chosen track silently. It costs one Apple Event per
 step, it requires sequential non-shuffled playback, and on a setup where
 transport control travels over AirPlay that is a lot of control traffic to start
-one song. MusicTUI later adopted guarded paused stepping specifically for
-Discover "play from here" (`DiscoverCopySequencer`) and in-playlist native Up
-Next jumps (`NativePlaylistJump`), where collapsing `current playlist` to
-`Library` would otherwise trigger temporary-playlist cleanup or fail on
-non-library tracks.
+one song. MusicTUI uses guarded paused stepping for native playlist jumps
+in Up Next (`NativePlaylistJump`). This keeps the playlist active even when
+the selected song is outside the library. With Companion data (coming soon),
+Discover uses MusicTUI’s own queue for library songs on local output.
 
 ## Autoplay decides whether a bounded play stays bounded
 
