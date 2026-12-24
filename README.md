@@ -50,7 +50,7 @@ An optional [Claude Code plugin](#claude-code-plugin-optional) adds natural-lang
 brew install anthonymaley/musictui/musictui
 ```
 
-That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew pours a prebuilt binary on macOS 15+ (Apple Silicon and Intel) with no toolchain required. On macOS 14 it builds from source (Swift 5.9+ / Command Line Tools).
+That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+, with no toolchain required. On Intel Macs and macOS 14 it builds from source (Swift 5.9+ / Command Line Tools).
 
 Everything in Tier 1 works with no Apple Developer account once Automation permission is granted for your terminal (and Accessibility permission if you use `music eq` or Genius Shuffle).
 
@@ -352,7 +352,7 @@ Credentials are stored as owner-only plain files under `~/.config/music/` (`0700
 
 ## Requirements & Credits
 
-- **macOS 14+** (macOS 15+ for prebuilt Homebrew bottles; macOS 26+ with Apple Intelligence for the on-device DJ)
+- **macOS 14+** (Apple Silicon and macOS 15+ for prebuilt Homebrew bottles; macOS 26+ with Apple Intelligence for the on-device DJ)
 - **Apple Music** + **Automation permission** (`System Settings → Privacy & Security → Automation`), plus **Accessibility permission** for `music eq` and Genius Shuffle
 - **AirPods** must be connected via Bluetooth to appear as an output device
 - **Swift 5.9+** (only when building from source)
