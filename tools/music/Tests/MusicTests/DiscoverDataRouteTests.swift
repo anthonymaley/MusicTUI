@@ -111,46 +111,9 @@ final class SceneRecordingOpener: Opener {
     func open(_ url: String) throws { lock.lock(); _opened.append(url); lock.unlock() }
 }
 
-/// Counts what reached the Discover lifecycle's seams.
-final class SceneLifecycleLog {
-    private let lock = NSLock()
-    private var _created: [[String]] = []
-    private var _played: [[String]] = []
-    var created: [[String]] { lock.lock(); defer { lock.unlock() }; return _created }
-    var played: [[String]] { lock.lock(); defer { lock.unlock() }; return _played }
-    func create(_ ids: [String]) { lock.lock(); _created.append(ids); lock.unlock() }
-    func play(_ scripts: [String]) { lock.lock(); _played.append(scripts); lock.unlock() }
-    /// The fake SpanDAC whose playlists and library the container's read-back
-    /// and identity check see.
-    private var _mac: FakeSpanDACMac?
-    var mac: FakeSpanDACMac? {
-        get { lock.lock(); defer { lock.unlock() }; return _mac }
-        set { lock.lock(); _mac = newValue; lock.unlock() }
-    }
-}
-
 final class DiscoverDataRouteTests: XCTestCase {
 
     private let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
-
-    private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            // SpanDAC data: the container SpanDAC made is ready and confirmed.
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
 
     private struct Scene {
         let scene: DiscoverScene
@@ -158,7 +121,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         let status: StatusStore
         let actions: ActionRunner
         let opener: SceneRecordingOpener
-        let log: SceneLifecycleLog
     }
 
     /// No web-service feed and no REST backend: SpanDAC data needs no key.
@@ -167,10 +129,11 @@ final class DiscoverDataRouteTests: XCTestCase {
         let status = StatusStore()
         let actions = ActionRunner(status: status)
         let opener = SceneRecordingOpener()
-        let log = SceneLifecycleLog()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle(log), routing: routing, opener: opener)
-        return Scene(scene: scene, routing: routing, status: status, actions: actions, opener: opener, log: log)
+                                  routing: routing, opener: opener)
+        scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
+        return Scene(scene: scene, routing: routing, status: status, actions: actions, opener: opener)
     }
 
     private func loadRails(_ s: Scene) {
@@ -192,10 +155,9 @@ final class DiscoverDataRouteTests: XCTestCase {
                      detail: .playlist(description: nil))
     }
 
-    /// A playlist whose id is not a `pl.` one keeps the container path on the
-    /// MusicTUI output with SpanDAC data. A `pl.` playlist there plays on
-    /// Apple's own copy instead, and an album refuses (both in
-    /// `DiscoverFromHereRoutingTests`). This row was an album until 3.18.1.
+    /// A playlist whose id is not a `pl.` one has no container kind of
+    /// its own (`DiscoverScene.playKind`). A `pl.` playlist and an album are
+    /// in `DiscoverFromHereRoutingTests`. This row was an album until 3.18.1.
     private var containerRow: DiscoverItem {
         DiscoverItem(id: "p.boom-bap", name: "Boom Bap", subtitle: nil, url: nil, artworkURL: nil,
                      detail: .playlist(description: nil))
@@ -278,37 +240,36 @@ final class DiscoverDataRouteTests: XCTestCase {
 
     /// A Discover container that is neither an album nor a `pl.` playlist, or
     /// its play-from-here slice, on the MusicTUI output with SpanDAC data
-    /// takes the container path (step 10): the
-    /// lifecycle has SpanDAC on this Mac ensure the container under its minted
-    /// name, then plays it by the persistent ID SpanDAC returned. Nothing is
-    /// created by the web service, and nothing is queued on any SpanDAC. A
-    /// play with no read to stamp still refuses: it would be a guess.
-    func testDiscoverPlayOnMusicTUIOutputGoesThroughTheLifecycle() {
+    /// (Option B, B4): its songs are added through SpanDAC on this Mac (with
+    /// his yes) and queued by identity on the app queue. No container is
+    /// ensured, nothing is created by the web service, and nothing is queued
+    /// on any SpanDAC. A play with no read to stamp still refuses: it would be
+    /// a guess.
+    func testDiscoverPlayOnMusicTUIOutputAddsAndQueuesByIdentity() {
         let rig = SceneDataRig(output: .musicApp, accepted: true)
-        let mac = FakeSpanDACMac(library: FakeAppleLibrary())
+        let lib = FakeAppleLibrary()
+        lib.catalogue["901"] = ("T1", "A", "Boom Bap")
+        lib.catalogue["902"] = ("T2", "A", "Boom Bap")
+        let mac = FakeSpanDACMac(library: lib)
         let s = scene(rig)
         s.scene.libraryOps = mac.client
-        s.log.mac = mac
+        s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
+        let queue = wireOptionB(s.scene)
         loadRails(s)
 
         s.scene.playAllFromRail(containerRow)
         drain(s.actions)
 
-        let ensures = mac.ops("slice.libraryEnsurePlaylist")
-        XCTAssertEqual(ensures.count, 1, "ensured by SpanDAC on this Mac")
-        XCTAssertEqual(ensures.first?["ids"] as? [String], ["901", "902"])
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured")
+        XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901", "902"])
         XCTAssertEqual(rig.sent("slice.containerTracks").map(\.tag), ["mac-data"])
-        let name = ensures.first?["name"] as? String ?? ""
-        XCTAssertTrue(name.hasPrefix(discoverPlaylistPrefix) && name.hasSuffix(discoverPlaylistNameSeparator + "Boom Bap"),
-                      name)
-        XCTAssertEqual(s.log.played, [discoverPlayScripts(persistentID: "0000000000000F01", disableShuffle: false)],
-                       "played by the persistent ID SpanDAC returned")
-        XCTAssertEqual(s.log.created, [], "the web-service container path ran with SpanDAC data")
+        XCTAssertEqual(queue.hexes, [[lib.owned["901"]!, lib.owned["902"]!]], "queued by identity, in order")
+        XCTAssertEqual(s.status.current()?.text, "Playing Boom Bap")
 
         s.scene.playCatalogSlice(catalogIDs: ["901", "902"], containerTitle: "Boom Bap", trackName: "T1")
         drain(s.actions)
         XCTAssertEqual(s.status.current()?.text, pickASpanDACOutput)
-        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 1)
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 1)
 
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
@@ -331,7 +292,6 @@ final class DiscoverDataRouteTests: XCTestCase {
 
         XCTAssertEqual(s.status.current()?.text, sourceChangedNothingPlayed)
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
-        XCTAssertEqual(s.log.created, [])
     }
 
     /// On a SpanDAC output with SpanDAC data, a Discover play still queues on
@@ -371,7 +331,6 @@ final class DiscoverDataRouteTests: XCTestCase {
         let s = scene(rig)
         s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         s.scene.libraryOps = mac.client
-        s.log.mac = mac
         loadRails(s)
 
         _ = s.scene.handle(.enter)
@@ -383,6 +342,51 @@ final class DiscoverDataRouteTests: XCTestCase {
         XCTAssertEqual(rig.sent("slice.containerTracks").count, 0)
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
+    }
+
+    // MARK: R1 sweep: with no consent, no play surface writes
+
+    /// R1: Enter on a rail song not in the library, with nobody saying yes:
+    /// nothing is added, nothing plays, and the line says why.
+    func testR1WithoutConsentARailSongAddsNothingAndPlaysNothing() {
+        let rig = SceneDataRig(output: .musicApp, accepted: true)
+        rig.replies["slice.recommendations"] = Self.songRail
+        let lib = FakeAppleLibrary()
+        lib.catalogue["777"] = ("Rail Song", "Rail Artist", "Some Album")
+        let mac = FakeSpanDACMac(library: lib)
+        let s = scene(rig)
+        s.scene.libraryAddConsent = nil
+        s.scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
+        s.scene.libraryOps = mac.client
+        loadRails(s)
+
+        _ = s.scene.handle(.enter)
+        drain(s.actions)
+
+        XCTAssertEqual(s.status.current()?.text,
+                       libraryConsentRequiredLine(.addSongs(title: "Rail Song", ids: ["777"])))
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0)
+        XCTAssertEqual(lib.allSeeded, [], "played")
+        XCTAssertEqual(rig.sent("slice.queue").count, 0)
+    }
+
+    /// R1: p on a Discover container with SpanDAC data on the MusicTUI output,
+    /// no consent: no temporary container is ensured (which would add every
+    /// song), nothing plays.
+    func testR1WithoutConsentAContainerEnsuresNothing() {
+        let rig = SceneDataRig(output: .musicApp, accepted: true)
+        let mac = FakeSpanDACMac(library: FakeAppleLibrary())
+        let s = scene(rig)
+        s.scene.libraryAddConsent = nil
+        s.scene.libraryOps = mac.client
+        loadRails(s)
+
+        s.scene.playAllFromRail(containerRow)
+        drain(s.actions)
+
+        XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "a container was ensured without consent")
+        XCTAssertEqual(mac.ops("slice.libraryAdd").count, 0)
     }
 
     /// On a SpanDAC output, the one song is queued on the OUTPUT, alone.

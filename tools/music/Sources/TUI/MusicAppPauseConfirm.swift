@@ -38,6 +38,9 @@ struct MusicAppPauseUnconfirmed: Error, Equatable {
 /// 1. No process: absence, true, and no session is opened.
 /// 2. Otherwise pause through the session (a failure is not a verdict) and read
 ///    the state through the same session; true only for paused or stopped.
+///    Music.app fades out and still reads `playing` for a moment after a pause
+///    it obeyed (290 and 525 ms, measured 2026-12-22), so a state that is not
+///    paused is read again until `musicAppPauseSettleSeconds` has passed.
 /// 3. If the process goes after step 1 (no session) or between the pause and
 ///    the read (the read fails), success needs an independent re-check that no
 ///    Music.app process exists. Anything else throws: uncertainty never reads
@@ -46,7 +49,9 @@ struct MusicAppPauseUnconfirmed: Error, Equatable {
 /// A throw or false makes the coordinator refuse the switch with its existing
 /// "Couldn't confirm Music.app paused; still using it".
 func confirmMusicAppNotPlaying(session: () -> MusicAppPauseSession?,
-                               isRunning: () -> Bool) throws -> Bool {
+                               isRunning: () -> Bool,
+                               now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                               sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) throws -> Bool {
     guard isRunning() else { return true }
     guard let session = session() else {
         guard !isRunning() else {
@@ -55,15 +60,25 @@ func confirmMusicAppNotPlaying(session: () -> MusicAppPauseSession?,
         return true
     }
     try? session.pause()
-    let state: MusicAppPlayerState
-    do {
-        state = try session.playerState()
-    } catch {
-        guard !isRunning() else { throw error }
-        return true
+    let deadline = now() + musicAppPauseSettleSeconds
+    while true {
+        let state: MusicAppPlayerState
+        do {
+            state = try session.playerState()
+        } catch {
+            guard !isRunning() else { throw error }
+            return true
+        }
+        if state == .paused || state == .stopped { return true }
+        guard now() < deadline else { return false }
+        sleep(musicAppPausePollSeconds)
     }
-    return state == .paused || state == .stopped
 }
+
+/// How long a pause may take to show in `player state` before it counts as
+/// not confirmed: about four times the longest fade measured.
+let musicAppPauseSettleSeconds: TimeInterval = 2
+let musicAppPausePollSeconds: TimeInterval = 0.05
 
 /// Maps a four-character `ePlS` code to a state; nil for anything else.
 func musicAppPlayerState(fourCharCode code: String) -> MusicAppPlayerState? {

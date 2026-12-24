@@ -49,6 +49,11 @@ struct CLIBridgeEnv {
     /// Plays a SpanDAC CATALOGUE song on the MusicTUI output (column 4).
     /// Refuses until a later step replaces `liveCLIMusicTUICataloguePlay()`.
     var cataloguePlay: CLIMusicTUICataloguePlaying = liveCLIMusicTUICataloguePlay()
+    /// The listening session (Option B §2.2): the transport verbs go to
+    /// Companion's engine while its record holds (`cliListenRedirect`). Nil
+    /// (every test env that predates it) redirects nothing; the coordinator's
+    /// own gate still refuses a Music.app play while a record holds.
+    var listen: ListenSessionController?
 
     /// The production composition: `~/.config/music/mode.json` and
     /// `data.json` beside it, both read ONCE by the coordinator (the output
@@ -68,9 +73,11 @@ struct CLIBridgeEnv {
         let starter = CLIAnnouncingStarter(liveMacSpanDACStarter(), err: err)
         let routing = RoutingCoordinator.live(store: store, surface: .cli, starter: starter)
         routing.outputLock?.onWaiting { err(cliOutputLockWaitingProgress) }
-        return CLIBridgeEnv(routing: routing, modeStore: store, cache: ResultCache(),
-                            out: { print($0) }, err: err,
-                            sleep: { Thread.sleep(forTimeInterval: $0) })
+        var env = CLIBridgeEnv(routing: routing, modeStore: store, cache: ResultCache(),
+                               out: { print($0) }, err: err,
+                               sleep: { Thread.sleep(forTimeInterval: $0) })
+        env.listen = ListenSessionController.live(routing: routing, surface: .cli)
+        return env
     }
 
     /// The same env with stdout replaced, seams and all.
@@ -79,6 +86,7 @@ struct CLIBridgeEnv {
                                 out: out, err: err, sleep: sleep)
         copy.libraryPlay = libraryPlay
         copy.cataloguePlay = cataloguePlay
+        copy.listen = listen
         return copy
     }
 }
@@ -214,11 +222,21 @@ final class CLIBridgeSession {
 /// for anything that is not a choose-and-play, and for every column but 4,
 /// where the bodies keep deciding by the cached row as they ship.
 func cliDispatch(_ action: MusicTUIAction, json: Bool, env: CLIBridgeEnv,
+                 listenFirst: (() throws -> Bool)? = nil,
                  origin: () throws -> PlayOrigin? = { nil },
                  handOff: (() throws -> Bool)? = nil,
                  musicApp: () throws -> Void,
                  musicTUI: ((MusicTUIPlayPath) throws -> Void)? = nil,
                  bridge: (CLIBridgeSession) throws -> Void) throws {
+    // Listening on this Mac (Option B §2.2), before any hand-off or route: a
+    // verb's own listen body when it has one (`--listen-on-mac`, seek), else
+    // the transport verbs and `now` go to Companion's engine while the
+    // record holds. True ends the command; its failure was printed.
+    if let listenFirst {
+        if try listenFirst() { return }
+    } else if try cliListenRedirect(action, json: json, env: env) {
+        return
+    }
     do {
         // A hand-off to a process that owns the player (the Mac DAC route's runner:
         // `music skip` / `music back`), decided BEFORE the output lock is taken: under
@@ -335,6 +353,9 @@ private func cliUnderOutputLock<T>(expecting mode: PlaybackMode, env: CLIBridgeE
             guard now == mode else {
                 throw ActionError(message: OutputLock.cliModeChangedMessage(now: now))
             }
+            // A listening session that started after this command routed
+            // (another process, under this same lock) holds MusicTUI now.
+            if let why = env.routing.listenRefusal() { throw ActionError(message: why) }
             do {
                 return try body()
             } catch {

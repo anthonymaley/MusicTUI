@@ -19,8 +19,11 @@
 import Foundation
 
 struct DJBoxModel {
-    /// Shown dim inside the box while it is empty and not focused.
-    static let placeholder = "Make a request"
+    /// Shown dim inside the box while it is empty and not focused; cut with an
+    /// ellipsis where the box is narrower.
+    static let placeholder = "Ask Virtual DJ\u{2026} e.g. \"jazz, fusion, rock\" or \"90s chill\""
+    /// Set into the box's top border.
+    static let label = "Virtual DJ"
     static let caret = "\u{258F}"
     static let maxTextLength = 400
 

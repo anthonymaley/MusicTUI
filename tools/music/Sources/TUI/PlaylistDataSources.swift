@@ -143,8 +143,7 @@ func parsePlaylistTracksResult(_ result: String) -> (count: Int, lines: [String]
 ///
 /// Legacy cleanup, deliberately left on the old SPARE RULE: nothing in Sources/
 /// creates a `__queue__ ` playlist any more, so this collects containers from
-/// versions that did. The paused-container leak fixed in `discoverSweepScript`
-/// below is not worth porting here, because no path feeds this prefix.
+/// versions that did.
 ///
 /// §20.12: the ENUMERATION is another matter and is now fixed. This was still a
 /// `delete pp` while iterating the collection it mutated, so a launch carrying
@@ -182,163 +181,9 @@ func sweepQueuePlaylists(backend: AppleScriptBackend) {
     _ = try? backend.runMusicBlocking(legacyQueueSweepScript())
 }
 
-/// Player states in which the current playlist is NOT in use and may be swept.
-///
-/// Music's `player state` has five values (sdef, read 2026-08-31): stopped,
-/// playing, paused, fast forwarding, rewinding. Naming the two idle ones rather
-/// than the three active ones is what makes a scrub safe, and it puts any state
-/// Apple adds later on the spare side by construction.
-let sweepablePlayerStates = ["paused", "stopped"]
-
 /// Substituted when `player state` cannot be read, so an unreadable state
-/// spares rather than sweeps. Must not itself be a sweepable state; a test
-/// pins that.
+/// spares rather than sweeps. Must be an in-use state; a test pins that.
 let unreadablePlayerStateFallback = "playing"
-
-/// True when the current playlist must be spared from a temp-container sweep.
-///
-/// NOT the live path — the guard that runs is the AppleScript in
-/// `discoverSweepScript()`. Both derive from `sweepablePlayerStates` and a test
-/// pins that the generated script keys on the same literals, so the two cannot
-/// drift. This mirrors `nowPlayingReadyState` (PlaybackCommands.swift), the
-/// shape adopted after twin-drift produced two shipped bugs.
-///
-/// The asymmetry is deliberate: a spared container costs one leftover row that
-/// the next sweep collects, while a wrongly swept one reverts live playback to
-/// the library. So everything unrecognised spares.
-func shouldSpareCurrentPlaylist(playerState: String?) -> Bool {
-    guard let state = playerState else { return true }
-    return !sweepablePlayerStates.contains(state)
-}
-
-/// The capture condition of `discoverSweepScript`, as a pure decision: a
-/// name is captured for deletion when it carries the Discover prefix, is not
-/// the kept (current, active) playlist, and is not protected by this session.
-///
-/// NOT the live path, and deliberately a twin of the CAPTURE CONDITION ONLY.
-/// The preamble's state read and unreadable-context deferral are pinned by the
-/// whole-script execution tests, which remain the authority for that
-/// behaviour; mirroring them here would be a second copy of a guard, which is
-/// the drift shape this repo has shipped two bugs from. A test asserts the
-/// emitted script keys on the same prefix and the same escaped list.
-func discoverCaptureDecision(name: String, keepName: String, protected: [String]) -> Bool {
-    name.hasPrefix(discoverPlaylistPrefix) && name != keepName && !protected.contains(name)
-}
-
-/// The names this session is still bringing up, or could not confirm as its
-/// own, baked into the sweep as a literal list (Discover lifecycle design
-/// §3.5). An EMPTY list emits today's script byte for byte: no variable line,
-/// no empty list, no extra clause. That exact form is the regression pin, so
-/// a syntactically equivalent empty-list form would break it on purpose.
-private func discoverProtectedNamesPreamble(_ names: [String]) -> String {
-    guard !names.isEmpty else { return "" }
-    let list = names.map { "\"\(escapeAppleScriptString($0))\"" }.joined(separator: ", ")
-    return "set protectedNames to {\(list)}\n"
-}
-
-private func discoverProtectedNamesClause(_ names: [String]) -> String {
-    names.isEmpty ? "" : " and (protectedNames does not contain nm)"
-}
-
-/// The Discover container sweep, as text. Pure, so it can be pinned by tests.
-/// Run at TUI launch and exit by `DiscoverLifecycleCoordinator`, sparing the
-/// current playlist only while playback is actually active — playing,
-/// scrubbing, or in a state we could not read. A paused or stopped container
-/// is collected, which is the whole point: `current playlist` outlives a
-/// pause, so the old spare-the-current rule never released one.
-///
-/// Containers only, by design: this script never says `track` or `song` and
-/// never can reach a library row — it enumerates `every user playlist` and
-/// `delete`s whichever ones it named, nothing else. See DiscoverPlay.swift's
-/// module doc for why a sweep that could reach a track is unsafe: Apple
-/// exposes no authorship for a library row, so any such cleanup risks deleting
-/// music the user added themselves. The songs a Discover play adds stay,
-/// permanently — only the container it created is ever removed, and only by
-/// the name this app gave it. A test pins that invariant.
-///
-/// `current playlist` outlives both a pause and a Music.app restart (measured
-/// 2026-08-31), so reading it unconditionally — as this script used to — spared
-/// a paused container permanently and leaked one row per paused Discover play.
-/// The state guard is what scopes "in use" to actual playback.
-///
-/// Deleting the current playlist while PAUSED is safe, measured 2026-08-31 over
-/// a hand-built container: player state stayed `paused`, the current track and
-/// player position both survived byte-identical, play resumed that same track,
-/// and the source library rows were untouched. What it does cost is context —
-/// `current playlist` reverts to the library, so what follows the paused track
-/// is library order rather than the rest of the container.
-/// §20.12: an ACTIVE state with an unreadable context now defers.
-///
-/// The state read falls back to `playing`, which fails toward sparing — but the
-/// identity needed to spare with was then read in a bare `try`. If
-/// `name of current playlist` threw, `keepName` stayed empty and the sweep
-/// captured and deleted EVERY Discover container, including the one playing.
-/// Measured in the harness: `state: "playing"`, unreadable context, both
-/// containers gone. The state was recognised; the identity was not, and the
-/// documented asymmetry above says a wrongly swept container reverts live
-/// playback to the library. The album cleanup already deferred here; this did
-/// not. Paused is untouched: it is sweepable and never needs a readable
-/// context, so only a NON-sweepable state with an unreadable one defers.
-///
-/// §20.11: snapshot, then delete — the same correction the album sweeps got.
-///
-/// This loop used to `delete pp` while enumerating `every user playlist`, the
-/// live collection the deletion mutated, so one pass collected roughly HALF the
-/// matching containers (measured 2026-09-02 on a real library: four stale
-/// containers, one run, two removed). It converged over repeated runs, which is
-/// exactly why it never presented as a symptom — the TUI sweeps at both launch
-/// and exit, so a leftover was usually collected on a later pass.
-///
-/// It was deliberately held back from the album wave to keep that correction
-/// narrow, and because the Discover lifecycle has its own **deliberately
-/// different sparing rule**: `sweepablePlayerStates` means a PAUSED container
-/// is collected here, where the album cleanup spares it. That rule is untouched
-/// — only the enumeration is fixed. `keepName` is still set solely in a
-/// non-sweepable state, so the paused-collect behaviour is preserved, and the
-/// nine tests pinning the sparing truth table still hold.
-///
-/// Discover lifecycle design §3.5: `protectedNames` are this session's own
-/// in-flight or unconfirmed containers, which the exit sweep must never
-/// collect whatever state Music reports. They are excluded in the capture
-/// condition, alongside `keepName`; an empty list emits the pre-existing
-/// script unchanged, byte for byte.
-func discoverSweepScript(protectedNames: [String] = []) -> String {
-    let activeGuard = sweepablePlayerStates
-        .map { "playerStateText is not \"\($0)\"" }
-        .joined(separator: " and ")
-    let protectedPreamble = discoverProtectedNamesPreamble(protectedNames)
-    let protectedClause = discoverProtectedNamesClause(protectedNames)
-    return """
-        \(protectedPreamble)set keepName to ""
-        set contextReadable to true
-        set playerStateText to "\(unreadablePlayerStateFallback)"
-        try
-            set playerStateText to player state as text
-        end try
-        if \(activeGuard) then
-            set contextReadable to false
-            try
-                set keepName to name of current playlist
-                set contextReadable to true
-            end try
-        end if
-        if not contextReadable then return
-        set eligibleNames to {}
-        repeat with pp in (every user playlist)
-            try
-                set nm to name of pp
-                if (nm starts with "\(discoverPlaylistPrefix)") and (nm is not keepName)\(protectedClause) and (eligibleNames does not contain nm) then
-                    set end of eligibleNames to nm
-                end if
-            end try
-        end repeat
-        repeat with nm in eligibleNames
-            try
-                delete (every user playlist whose name is nm)
-            end try
-        end repeat
-        """
-}
 
 /// The `__temp__` prefix. Within this module it is the single owner of that
 /// string: EMITTED by the two creation sites (`DiscoveryCommands.swift`,
@@ -354,8 +199,8 @@ func discoverSweepScript(protectedNames: [String] = []) -> String {
 /// "Manual" names the lifecycle: these containers are created only on the
 /// user's own commands (`music playlist temp`, the shuffled `discover`
 /// selection) and collected only by `music playlist cleanup`, never by an
-/// automatic sweep. The `__discover__ ` and `__album__ ` kinds are the
-/// automatically swept ones. (Renamed from `tempPlaylistCreationPrefix` on
+/// automatic sweep. The `__album__ ` kind is the automatically swept one;
+/// `__discover__ ` is deleted only by its journal or on the person's yes. (Renamed from `tempPlaylistCreationPrefix` on
 /// 2026-09-06, when the cleanup sweep started reading it: a name that said
 /// "creation" invited a maintainer hunting for delete ownership to dismiss it.)
 ///

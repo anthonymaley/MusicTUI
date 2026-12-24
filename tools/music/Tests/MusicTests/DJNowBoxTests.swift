@@ -431,27 +431,27 @@ final class DJNowBoxTests: XCTestCase {
 
     // MARK: - The box on screen
 
-    func testTheBoxShowsMakeARequestWhileUnfocusedAndClearsItWhenFocused() {
+    func testTheBoxShowsItsPlaceholderWhileUnfocusedAndClearsItWhenFocused() {
         let f = fixture(output: .source)
         let before = screen(f)
-        XCTAssertTrue(before.contains("Make a request"), "the placeholder is not drawn")
+        XCTAssertTrue(before.contains(DJBoxModel.placeholder), "the placeholder is not drawn")
         XCTAssertTrue(before.contains("\u{256D}") && before.contains("\u{2570}"), "the box has no border")
 
         focus(f)
         let focused = screen(f)
-        XCTAssertFalse(focused.contains("Make a request"), "the placeholder stayed while focused")
+        XCTAssertFalse(focused.contains(DJBoxModel.placeholder), "the placeholder stayed while focused")
         XCTAssertTrue(focused.contains(DJBoxModel.caret), "no cursor while focused")
 
         _ = f.scene.handle(.escape)
-        XCTAssertTrue(screen(f).contains("Make a request"), "the placeholder did not come back")
+        XCTAssertTrue(screen(f).contains(DJBoxModel.placeholder), "the placeholder did not come back")
     }
 
     func testTheBoxIsAsWideAsTheContentAndSitsBelowTheRest() {
         let f = fixture(output: .source)
         let out = f.scene.render(frame: frame, snapshot: snap)
         let rule = plain(out).split(separator: "\u{256D}").last.map { String($0) } ?? ""
-        let bars = rule.prefix(while: { $0 == "\u{2500}" }).count
-        XCTAssertEqual(bars, frame.width - 4 - 2, "the box is not the content's width")
+        let run = String(rule.prefix(while: { $0 != "\u{256E}" }))
+        XCTAssertEqual(terminalDisplayWidth(run), frame.width - 4 - 2, "the box is not the content's width")
         // Its top border is at the bottom of the body, under everything else.
         let boxRow: Int? = out.range(of: "\u{256D}").flatMap { range in
             let head = String(out[out.startIndex..<range.lowerBound])
@@ -460,6 +460,68 @@ final class DJNowBoxTests: XCTestCase {
             return last.flatMap { Range($0.range(at: 1), in: head) }.flatMap { Int(head[$0]) }
         }
         XCTAssertEqual(boxRow, frame.bodyY + frame.bodyHeight - 4, "the box is not at the bottom of the body")
+    }
+
+    // MARK: - The Virtual DJ label and placeholder
+
+    /// Plain text written at each screen row, in the order it was written.
+    private func rows(_ out: String) -> [Int: String] {
+        var result: [Int: String] = [:]
+        let parts = out.components(separatedBy: "\u{1B}[")
+        var row: Int? = nil
+        for (i, part) in parts.enumerated() {
+            var text = part
+            if i > 0, let m = part.range(of: "^[0-9;?]*[A-Za-z]", options: .regularExpression) {
+                let code = String(part[m])
+                if code.hasSuffix("H") { row = Int(code.dropLast().split(separator: ";").first ?? "") }
+                text = String(part[m.upperBound...])
+            }
+            if let r = row, !text.isEmpty { result[r, default: ""] += text }
+        }
+        return result
+    }
+
+    private func topBorder(_ out: String) -> String? {
+        // The DJ box is the lowest box on the tab.
+        rows(out).filter { $0.value.contains("\u{256D}") }.max(by: { $0.key < $1.key })?.value
+    }
+
+    func testTheTopBorderCarriesTheVirtualDJLabelAtTheMinimumAndAWideWidth() {
+        // 30 columns is the narrowest frame the box is drawn in (djBoxRows).
+        for width in [30, 31, 40, 120, 200] {
+            let f = fixture(output: .source)
+            let wide = shellLayout(width: width, height: 40)
+            let out = f.scene.render(frame: wide, snapshot: snap)
+            guard let top = topBorder(out) else { return XCTFail("no box at width \(width)") }
+            XCTAssertTrue(top.hasPrefix("\u{256D}\u{2500} Virtual DJ \u{2500}"), "width \(width): \(top)")
+            XCTAssertTrue(top.hasSuffix("\u{256E}"), "width \(width): the label broke the corner: \(top)")
+            XCTAssertEqual(terminalDisplayWidth(top), width - 4, "width \(width): the border is not the box's width")
+        }
+    }
+
+    func testThePlaceholderIsCutWithAnEllipsisAtTheMinimumWidthAndWholeWhenWide() {
+        let f = fixture(output: .source)
+        let narrow = shellLayout(width: 30, height: 40)
+        let out = plain(f.scene.render(frame: narrow, snapshot: snap))
+        XCTAssertFalse(out.contains(DJBoxModel.placeholder), "the whole placeholder cannot fit 30 columns")
+        // Box 26 cells, 22 inside the borders: 21 of the placeholder, then "…".
+        let cut = String(DJBoxModel.placeholder.prefix(21)) + "\u{2026}"
+        XCTAssertTrue(out.contains("\u{2502} \(cut) \u{2502}"), out)
+
+        let g = fixture(output: .source)
+        let wideOut = plain(g.scene.render(frame: shellLayout(width: 120, height: 40), snapshot: snap))
+        XCTAssertTrue(wideOut.contains("Ask Virtual DJ\u{2026} e.g. \"jazz, fusion, rock\" or \"90s chill\""), wideOut)
+    }
+
+    func testTheLabelStaysWhileFocusedAndThePlaceholderGoes() {
+        let f = fixture(output: .source)
+        focus(f)
+        let out = f.scene.render(frame: frame, snapshot: snap)
+        XCTAssertTrue(topBorder(out)?.contains("Virtual DJ") ?? false)
+        XCTAssertFalse(plain(out).contains(DJBoxModel.placeholder))
+        type(f, "jazz")
+        XCTAssertTrue(screen(f).contains("jazz"))
+        XCTAssertFalse(screen(f).contains(DJBoxModel.placeholder))
     }
 
     func testTheFooterSaysHowToUseTheBox() {
@@ -2207,27 +2269,11 @@ final class NowBoxFocusTests: XCTestCase {
 
     // MARK: - Discover's `d`
 
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let log = SceneLifecycleLog()
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { _ in nil },
-            readTracksByPersistentID: { _ in throw Stop.stop })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
-
     func testDOnDiscoverNoLongerOpensAnythingAndItsFooterNoLongerOffersARequest() {
         let rig = SceneDataRig(output: .source, accepted: true)
         let status = StatusStore()
         let scene = DiscoverScene(feed: nil, status: status, actions: ActionRunner(status: status), api: nil,
-                                  lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                                  routing: rig.coordinator(), opener: SceneRecordingOpener())
         let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && Date() < deadline { _ = scene.tick(snapshot: idle); usleep(2_000) }
@@ -2241,7 +2287,7 @@ final class NowBoxFocusTests: XCTestCase {
         XCTAssertEqual(scene.footerHint, footer)
         XCTAssertFalse(footer.lowercased().contains("request"), footer)
         let out = scene.render(frame: frame, snapshot: idle)
-        XCTAssertFalse(out.contains("Make a request"))
+        XCTAssertFalse(out.contains(DJBoxModel.placeholder))
         XCTAssertFalse(out.contains("Apple Music DJ"))
         // A letter typed after it is not text anywhere.
         XCTAssertEqual(scene.handle(.char("x")), .none)
@@ -2251,7 +2297,7 @@ final class NowBoxFocusTests: XCTestCase {
         let rig = SceneDataRig(output: .source, accepted: true)
         let status = StatusStore()
         let scene = DiscoverScene(feed: nil, status: status, actions: ActionRunner(status: status), api: nil,
-                                  lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                                  routing: rig.coordinator(), opener: SceneRecordingOpener())
         let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
         let deadline = Date().addingTimeInterval(5)
         while scene.rails.isEmpty && Date() < deadline { _ = scene.tick(snapshot: idle); usleep(2_000) }

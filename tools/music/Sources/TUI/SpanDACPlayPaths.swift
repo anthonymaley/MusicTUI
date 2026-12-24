@@ -98,11 +98,75 @@ struct RefusingHandoff: MusicTUIHandoff {
 /// Adds a SpanDAC CATALOGUE row (search result, link, history row, Discover
 /// track) to the library so it can play on the MusicTUI output, and makes or
 /// finds a library playlist for a Discover container's tracks.
+///
+/// **R1 (2026-12-20).** The two `send…` requirements are TRANSPORT ONLY and
+/// are called from nowhere but the consent-checking wrappers in the extension
+/// below (`add`, `addBatch`, `ensurePlaylist`); a source-scan test
+/// pins that. So every conformer, the real client and every test fake alike,
+/// is reached only after the consent was checked and spent.
 protocol SpanDACLibraryAdding {
+    /// Whether a WRITE may be sent: the library ops are served AND the
+    /// Companion validates the consent object on its own side
+    /// (`library.consent_v1`, required since Phase 2).
     var canAdd: Bool { get }
-    func add(catalogueIDs: [String]) throws
+    /// Whether the library READS (lookup, relations) are served, whatever the
+    /// consent capability: what owned songs need to play by identity. A
+    /// conformer that does not say defaults to `canAdd`.
+    var offersLibraryReads: Bool { get }
+    /// The capabilities the last `slice.status` read named, when this
+    /// conformer read one (`offersLibraryReads` / `canAdd` read it); nil when
+    /// none was read. The prompt asks it whether Companion listens on this
+    /// Mac (`output.listen_mac`) without reading the status again.
+    var advertisedCapabilities: [String]? { get }
     func lookup(catalogueIDs: [String]) throws -> [String: String?]
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?)
+    /// Transport for `slice.libraryAdd`. Call `add(catalogueIDs:consent:)`.
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws
+    /// Transport for `slice.libraryEnsurePlaylist`. Call
+    /// `ensurePlaylist(name:catalogueIDs:consent:)`.
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                            consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?)
+}
+
+extension SpanDACLibraryAdding {
+    var offersLibraryReads: Bool { canAdd }
+    var advertisedCapabilities: [String]? { nil }
+
+    /// Whether a write may go: from the capabilities already read when there
+    /// were any (no second status read), else `canAdd`.
+    var consentValidated: Bool {
+        advertisedCapabilities.map {
+            spandacLibraryOpNames.allSatisfy($0.contains) && $0.contains(companionLibraryConsentCapability)
+        } ?? canAdd
+    }
+
+    /// Adds catalogue songs to the library. A WRITE: `consent` is checked and
+    /// spent first; a mismatch throws `LibraryAddConsentError` and sends nothing.
+    /// `storefront`: the writer's, when known (checked against the consent's).
+    func add(catalogueIDs: [String], consent: LibraryAddConsent, storefront: String? = nil) throws {
+        try consent.consume(for: .addSongs(catalogueIDs, storefront: storefront))
+        try sendLibraryAdd(catalogueIDs: catalogueIDs, consent: consent)
+    }
+
+    /// ONE batch of a consented add that is split across several writes
+    /// (Companion takes at most `companionMaxIDsPerCall` ids a call). A WRITE:
+    /// `consent.consumeBatch` checks the fence and that every id is agreed to
+    /// and not sent in an earlier batch, and records the batch, before
+    /// anything is sent; a mismatch throws and sends nothing.
+    func addBatch(catalogueIDs: [String], consent: LibraryAddConsent, storefront: String? = nil) throws {
+        guard catalogueIDs.count <= companionMaxIDsPerCall else {
+            throw LibraryAddConsentError.tooMany(max: companionMaxIDsPerCall, attempted: catalogueIDs.count)
+        }
+        try consent.consumeBatch(for: .addSongs(catalogueIDs, storefront: storefront))
+        try sendLibraryAdd(catalogueIDs: catalogueIDs, consent: consent)
+    }
+
+    /// Ensures a library playlist with exactly this name, seeded with these
+    /// catalogue songs (which adds them). A WRITE, checked like `add`.
+    func ensurePlaylist(name: String, catalogueIDs: [String],
+                        consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
+        try consent.consume(for: .createPlaylist(name, ids: catalogueIDs))
+        return try sendEnsurePlaylist(name: name, catalogueIDs: catalogueIDs, consent: consent)
+    }
 }
 
 /// Refuses every call and reports no capability to add. The seeded default
@@ -113,9 +177,10 @@ struct RefusingLibraryAdding: SpanDACLibraryAdding {
         var errorDescription: String? { pickASpanDACOutput }
     }
     var canAdd: Bool { false }
-    func add(catalogueIDs: [String]) throws { throw Refused() }
     func lookup(catalogueIDs: [String]) throws -> [String: String?] { throw Refused() }
-    func ensurePlaylist(name: String, catalogueIDs: [String]) throws -> (created: Bool, id: String, alias: String?) {
+    func sendLibraryAdd(catalogueIDs: [String], consent: LibraryAddConsent) throws { throw Refused() }
+    func sendEnsurePlaylist(name: String, catalogueIDs: [String],
+                            consent: LibraryAddConsent) throws -> (created: Bool, id: String, alias: String?) {
         throw Refused()
     }
 }

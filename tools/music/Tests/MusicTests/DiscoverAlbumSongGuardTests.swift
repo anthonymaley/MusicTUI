@@ -25,9 +25,8 @@ private final class A4ScriptRunner {
     var deletingScripts: Int { scripts.filter { $0.contains("\ndelete songRef\n") }.count }
 }
 
-private final class A4UnreadableJournal: DiscoverCopyJournalStore {
+private final class A4UnreadableJournal: DiscoverRecoveryJournal {
     func entries() throws -> [DiscoverCopyEntry] { throw DiscoverCopyJournalError.unreadable }
-    func insert(_ entry: DiscoverCopyEntry) throws { throw DiscoverCopyJournalError.unreadable }
     func update(txn: String, _ change: (inout DiscoverCopyEntry) -> Void) throws -> DiscoverCopyEntry {
         throw DiscoverCopyJournalError.unreadable
     }
@@ -67,7 +66,7 @@ private func a4Index(_ needle: String, in script: String, file: StaticString = #
 final class DiscoverAlbumSongGuardTests: XCTestCase {
     private let hex = albumTestHex(2)
 
-    private func deleter(_ journal: DiscoverCopyJournalStore, _ runner: A4ScriptRunner) -> DiscoverOwnedSongDeleter {
+    private func deleter(_ journal: DiscoverRecoveryJournal, _ runner: A4ScriptRunner) -> DiscoverOwnedSongDeleter {
         DiscoverOwnedSongDeleter(journal: journal, run: runner.run, now: { a4Now })
     }
 

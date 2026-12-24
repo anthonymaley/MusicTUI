@@ -44,7 +44,7 @@ extension SourceAppClient {
     }
 
     /// The Mac's own SpanDAC over its Unix socket. With `licence` nil this is
-    /// `SourceAppClient()` itself. Otherwise the same three transports, each
+    /// `SourceAppClient()` itself. Otherwise the same two transports, each
     /// with its own timeout as the default client has them, every one wrapped
     /// so `licence` sees each reply; the bytes and errors are unchanged. It
     /// never starts SpanDAC.
@@ -55,9 +55,6 @@ extension SourceAppClient {
             transport: observingLicence(SourceAppStationSearch.sendOverUnixSocket, cache: licence),
             libraryTransport: observingLicence(
                 SourceAppStationSearch.sender(timeoutSeconds: SourceAppControl.libraryReadTimeoutSeconds),
-                cache: licence),
-            catalogPlaylistAddTransport: observingLicence(
-                SourceAppStationSearch.sender(timeoutSeconds: spandacCatalogPlaylistAddTimeoutSeconds),
                 cache: licence))
     }
 

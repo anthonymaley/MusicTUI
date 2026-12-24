@@ -24,6 +24,9 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         super.tearDown()
     }
 
+    /// Entries an earlier version wrote.
+    private func seed(_ entries: DiscoverCopyEntry...) throws { try seedDiscoverJournal(entries, at: paths) }
+
     private func store() -> FileDiscoverCopyJournalStore { FileDiscoverCopyJournalStore(paths: paths) }
 
     private func copyEntry(_ txn: String, _ state: DiscoverCopyState, hex: String? = nil) -> DiscoverCopyEntry {
@@ -48,12 +51,6 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         XCTAssertThrowsError(try body(), file: file, line: line) { error in
             XCTAssertEqual(error as? DiscoverCopyJournalError, expected, file: file, line: line)
         }
-    }
-
-    private func mode(_ url: URL) -> mode_t {
-        var info = stat()
-        XCTAssertEqual(lstat(url.path, &info), 0)
-        return info.st_mode & 0o777
     }
 
     // MARK: Design test 17: formats
@@ -92,7 +89,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         for text in bodies {
             try writeRaw(text)
             assertThrows(.tooNew) { _ = try self.store().entries() }
-            assertThrows(.tooNew) { try self.store().insert(self.copyEntry("B", .intent)) }
+            assertThrows(.tooNew) { try self.store().update(txn: "B") { $0.watching = true } }
         }
 
         let f = DFHC2Fixture()
@@ -101,7 +98,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         let bytes = Data("{\"entries\":[],\"format\":3}".utf8)
         try bytes.write(to: f.paths.journal)
         var replayed: [String] = []
-        let reconciler = DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+        let reconciler = DiscoverCopyReconciler(copy: f.seams, post: f.post,
                                                 albumReplay: { entry, _ in replayed.append(entry.txn) })
         reconciler.run(atLaunch: true)
         reconciler.run(atLaunch: false)
@@ -113,18 +110,11 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: f.paths.journal), bytes)
     }
 
-    func testCopyOnlyIsWrittenAsFormatOneAndAnAlbumEntryMakesItFormatTwo() throws {
-        let journal = store()
-        try journal.insert(copyEntry("A", .intent))
-        XCTAssertEqual(try formatOnDisk(), 1)
-
-        try journal.insert(albumTestEntry())
-        XCTAssertEqual(try formatOnDisk(), 2)
+    func testAFileWithAnAlbumEntryStaysFormatTwoWhenItIsWritten() throws {
+        try seed(copyEntry("A", .intent), albumTestEntry())
         XCTAssertEqual(try store().entries().map(\.txn), ["A", albumTestTxn])
         XCTAssertEqual(try store().entries()[1], albumTestEntry())
-
-        // A format-2 file reads, and stays format 2 on the next write.
-        try journal.update(txn: "A") { $0.state = .closed }
+        try store().update(txn: "A") { $0.state = .closed }
         XCTAssertEqual(try formatOnDisk(), 2)
 
         XCTAssertEqual(discoverCopyJournalWriteFormat([]), 1)
@@ -135,16 +125,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         XCTAssertEqual(discoverCopyJournalWriteFormat([copyEntry("A", .intent), albumTestEntry()]), 2)
     }
 
-    func testOnceTheAlbumEntryIsPrunedTheFileGoesBackToFormatOne() throws {
-        let journal = store()
-        try journal.insert(albumTestEntry(state: .closed, songs: [albumTestSong(1, state: .deleted)]))
-        XCTAssertEqual(try formatOnDisk(), 2)
-        for n in 1...20 { try journal.insert(copyEntry("c\(n)", .closed)) }
-        XCTAssertFalse(try journal.entries().contains(where: { $0.kind == .albumContainer }))
-        XCTAssertEqual(try formatOnDisk(), 1)
-    }
-
-    // MARK: Design test 17: invariants on insert, update and read
+    // MARK: Design test 17: invariants on update and read
 
     /// Each one breaks exactly one new invariant.
     private func brokenEntries() -> [(String, DiscoverCopyEntry)] {
@@ -191,22 +172,9 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         return cases
     }
 
-    func testEachNewInvariantIsEnforcedOnInsert() throws {
-        let journal = store()
-        try journal.insert(copyEntry("seed", .intent))
-        let before = try Data(contentsOf: paths.journal)
-        for (label, bad) in brokenEntries() {
-            XCTAssertFalse(discoverCopyEntryHoldsInvariants(bad), label)
-            XCTAssertThrowsError(try journal.insert(bad), label) { error in
-                XCTAssertEqual(error as? DiscoverCopyJournalError, .writeFailed("invariant"), label)
-            }
-        }
-        XCTAssertEqual(try Data(contentsOf: paths.journal), before)
-    }
-
     func testEachNewInvariantIsEnforcedOnUpdate() throws {
         let journal = store()
-        try journal.insert(albumTestEntry())
+        try seed(albumTestEntry())
         let before = try Data(contentsOf: paths.journal)
         for (label, bad) in brokenEntries() {
             XCTAssertThrowsError(try journal.update(txn: albumTestTxn) { $0 = bad }, label) { error in
@@ -227,7 +195,7 @@ final class DiscoverAlbumJournalTests: XCTestCase {
                 XCTAssertThrowsError(try store().entries(), label) { error in
                     XCTAssertEqual(error as? DiscoverCopyJournalError, .unreadable, label)
                 }
-                XCTAssertThrowsError(try store().insert(copyEntry("B", .intent)), label)
+                XCTAssertThrowsError(try store().update(txn: albumTestTxn) { $0.watching = true }, label)
                 XCTAssertEqual(try Data(contentsOf: paths.journal), bytes, label)
             }
         }
@@ -246,20 +214,8 @@ final class DiscoverAlbumJournalTests: XCTestCase {
             albumTestSong(8, state: .owned, entryHex: "FFFFFFFFFFFFFFFF", alias: "-1"),
         ]
         let entry = albumTestEntry(state: .listening, hex: "0000000000001234", songs: songs, watching: true)
-        try store().insert(entry)
+        try seed(entry)
         XCTAssertEqual(try store().entries(), [entry])
-    }
-
-    func testAnAlbumEntryWithANonTerminalSongIsNeverPruned() throws {
-        let album = albumTestEntry(state: .listening, hex: "0000000000001234",
-                                   songs: [albumTestSong(1, state: .owned), albumTestSong(2, state: .pending)])
-        let journal = store()
-        try journal.insert(album)
-        for n in 1...30 { try journal.insert(copyEntry("c\(n)", .closed)) }
-        let kept = try journal.entries()
-        XCTAssertEqual(kept.first, album)
-        XCTAssertEqual(kept.filter { $0.state == .closed }.count, discoverCopyJournalClosedKept)
-        XCTAssertEqual(discoverCopyJournalPruned([album] + (1...30).map { copyEntry("c\($0)", .closed) }).first, album)
     }
 
     // MARK: Design test 18: the mode guard holds on the album container
@@ -282,35 +238,19 @@ final class DiscoverAlbumJournalTests: XCTestCase {
 
     // MARK: The before-set side file (K5, CH25)
 
-    func testTheBeforeSetRoundTripsAndIsOnTheDiskPrivatelyBeforeItReturns() throws {
+    func testABeforeSetAnEarlierVersionWroteIsRead() throws {
         let ids = ["0000000000000001", "00000000000000AB", "FFFFFFFFFFFFFFFF"]
-        let file = try store().writeBeforeSet(txn: albumTestTxn, ids: ids)
-        XCTAssertEqual(file, "before-\(albumTestTxn).json")
-
-        let url = paths.directory.appendingPathComponent(file)
-        XCTAssertEqual(mode(paths.directory), 0o700)
-        XCTAssertEqual(mode(url), 0o600)
-        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
-        XCTAssertEqual(object["format"] as? Int, 1)
-        XCTAssertEqual(object["txn"] as? String, albumTestTxn)
-        XCTAssertEqual(object["ids"] as? [String], ids)
-
-        // A second store on the same paths reads it.
+        let file = try seedDiscoverBeforeSet(txn: albumTestTxn, ids: ids, at: paths)
         XCTAssertEqual(try store().readBeforeSet(file: file), Set(ids))
+        XCTAssertEqual(try store().readBeforeSet(
+            file: seedDiscoverBeforeSet(txn: albumTestTxn, ids: [], at: paths)), [])
         // The journal itself is untouched by it.
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.journal.path))
-        let leftovers = try FileManager.default.contentsOfDirectory(atPath: paths.directory.path)
-        XCTAssertEqual(leftovers.sorted(), [file, "lock"])
-    }
-
-    func testAnEmptyBeforeSetRoundTrips() throws {
-        let file = try store().writeBeforeSet(txn: albumTestTxn, ids: [])
-        XCTAssertEqual(try store().readBeforeSet(file: file), [])
     }
 
     func testAMisnamedFileIsUnreadableAndNeverOpened() throws {
         // A real file at a path outside the pattern must still be refused.
-        _ = try store().writeBeforeSet(txn: albumTestTxn, ids: ["0000000000000001"])
+        _ = try seedDiscoverBeforeSet(txn: albumTestTxn, ids: ["0000000000000001"], at: paths)
         let names = [
             "journal.json",
             "lock",
@@ -351,35 +291,11 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         }
     }
 
-    func testABadTxnOrIdWritesNothing() throws {
-        assertThrows(.writeFailed("before-set name")) {
-            _ = try self.store().writeBeforeSet(txn: "../x", ids: [])
-        }
-        assertThrows(.writeFailed("before-set name")) {
-            _ = try self.store().writeBeforeSet(txn: albumTestTxn.lowercased(), ids: [])
-        }
-        assertThrows(.writeFailed("before-set id")) {
-            _ = try self.store().writeBeforeSet(txn: albumTestTxn, ids: ["0000000000000001", "nope"])
-        }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.directory.path))
-    }
-
-    func testTheWriteTakesTheJournalsLock() throws {
-        try store().insert(copyEntry("A", .intent))
-        guard case .success(let held) = PlaySyncLock.acquire(paths.lock, waitingUpTo: 0) else {
-            return XCTFail("could not take the lock")
-        }
-        assertThrows(.busy) { _ = try self.store().writeBeforeSet(txn: albumTestTxn, ids: []) }
-        held.release()
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: paths.directory.appendingPathComponent("before-\(albumTestTxn).json").path))
-    }
-
     func testDeleteRemovesTheFileAndNeverTouchesAMisnamedOne() throws {
-        let file = try store().writeBeforeSet(txn: albumTestTxn, ids: [])
+        let file = try seedDiscoverBeforeSet(txn: albumTestTxn, ids: [], at: paths)
         store().deleteBeforeSet(file: "journal.json")
         store().deleteBeforeSet(file: "lock")
-        try store().insert(copyEntry("A", .intent))
+        try seed(copyEntry("A", .intent))
         store().deleteBeforeSet(file: "journal.json")
         XCTAssertTrue(FileManager.default.fileExists(atPath: paths.journal.path))
         store().deleteBeforeSet(file: file)
@@ -481,13 +397,13 @@ final class DiscoverAlbumJournalTests: XCTestCase {
         let f = F()
         let album = albumTestEntry(state: .intent, priorShuffle: true)
         let copy = F.entry("copy", .intent)
-        try f.journal.insert(album)
-        try f.journal.insert(copy)
+        try f.seed(album)
+        try f.seed(copy)
         f.ops.copiesResults = [.success([])]
 
         for atLaunch in [true, false] {
             var replayed: [(String, Bool)] = []
-            let reconciler = DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+            let reconciler = DiscoverCopyReconciler(copy: f.seams, post: f.post,
                                                     albumReplay: { entry, launch in replayed.append((entry.txn, launch)) })
             reconciler.run(atLaunch: atLaunch)
             XCTAssertEqual(replayed.map(\.0), [albumTestTxn])
@@ -509,11 +425,11 @@ final class DiscoverAlbumJournalTests: XCTestCase {
             let f = F()
             let hex: String? = state == .intent ? nil : containerHex
             let album = albumTestEntry(state: state, hex: hex, watching: state == .listening)
-            try f.journal.insert(album)
+            try f.seed(album)
             f.deleteResult = { _ in .deleted }
             let before = try f.onDisk()
-            DiscoverCopyReconciler(copy: f.copySeams, post: f.post).run(atLaunch: true)
-            DiscoverCopyReconciler(copy: f.copySeams, post: f.post).run(atLaunch: false)
+            DiscoverCopyReconciler(copy: f.seams, post: f.post).run(atLaunch: true)
+            DiscoverCopyReconciler(copy: f.seams, post: f.post).run(atLaunch: false)
             XCTAssertEqual(try f.onDisk(), before, "\(state)")
             XCTAssertEqual(f.toasts, [], "\(state)")
             XCTAssertEqual(f.ops.calls, [], "\(state)")
@@ -524,10 +440,10 @@ final class DiscoverAlbumJournalTests: XCTestCase {
 
     func testAClosedAlbumEntryIsNotReplayed() throws {
         let f = F()
-        try f.journal.insert(albumTestEntry(state: .closed, songs: [albumTestSong(1, state: .deleted)],
+        try f.seed(albumTestEntry(state: .closed, songs: [albumTestSong(1, state: .deleted)],
                                             priorRepeat: "all"))
         var replayed: [String] = []
-        DiscoverCopyReconciler(copy: f.copySeams, post: f.post,
+        DiscoverCopyReconciler(copy: f.seams, post: f.post,
                                albumReplay: { entry, _ in replayed.append(entry.txn) }).run(atLaunch: true)
         XCTAssertEqual(replayed, [])
         XCTAssertEqual(f.restoreCalls, [albumTestTxn], "its recorded modes are still offered back")

@@ -58,11 +58,35 @@ final class AppQueueStore {
     private var queue: AppQueue?
     private var _confirmer: PlayConfirmer?
     private var _macRoute: MacRoutePlayer?
+    private var _offRouteSoundGate: ((() throws -> Void) throws -> Void)?
     private var _generation = 0
     /// Monotonic identity bumped ONLY when a queue is set or cleared (not on
     /// `step`/`jump`), so conditional jumps can distinguish the same queue from
     /// a newly replaced queue that happens to share track metadata.
     private var _queueID = 0
+
+    /// C-B3 / G-I4: the final off-route sound mutation (an AppQueue or
+    /// hand-off play, the poller's auto-advance) runs through this: under the
+    /// shared output lock with the listening session checked fresh
+    /// (`RoutingCoordinator.underOutputLockWithNoListenSession`). It throws
+    /// (and nothing plays) while a session holds. Nil (every test that
+    /// predates it) runs the play as before. The Mac DAC route never uses it:
+    /// its transition takes the lock itself and checks the record there.
+    var offRouteSoundGate: ((() throws -> Void) throws -> Void)? {
+        get { lock.lock(); defer { lock.unlock() }; return _offRouteSoundGate }
+        set { lock.lock(); _offRouteSoundGate = newValue; lock.unlock() }
+    }
+
+    /// Runs `play` through the gate (or straight, without one); a refusal is
+    /// `.notStarted` with its reason.
+    func offRoutePlay(_ play: () -> Bool) -> QueuePlayOutcome {
+        guard let gate = offRouteSoundGate else { return play() ? .played : .failed }
+        var played = false
+        do { try gate { played = play() } } catch {
+            return .notStarted((error as? ActionError)?.message ?? error.localizedDescription)
+        }
+        return played ? .played : .failed
+    }
 
     /// The Mac route's player (`MacRoutePlayer.swift`), when the shell composed
     /// one: queue-entry plays ask it whether they are on the Mac DAC route and,
@@ -136,6 +160,47 @@ final class AppQueueStore {
         return (q.playlistName, q.currentSourcePosition)
     }
 
+    /// What `stepIfMatching` did.
+    enum ConditionalStep: Equatable {
+        /// Stepped: play `position` of `playlist`; the queue's generation is now
+        /// `generation`.
+        case moved(playlist: String, position: Int, generation: Int)
+        /// The queue is the expected one, and the step falls off its end.
+        /// Nothing changed.
+        case atEnd
+        /// The queue is not the expected one (replaced, cleared, stepped or
+        /// jumped since): nothing changed.
+        case stale
+    }
+
+    /// `step(delta)`, but only if the queue is still `queueID` at
+    /// `generation`, checked and applied under one lock acquisition (review
+    /// round 2, I1): the poller's natural-end advance can never step a queue
+    /// that a new play set, or a Skip or jump moved, after the evidence it
+    /// acts on was read.
+    func stepIfMatching(queueID: Int, generation: Int, by delta: Int) -> ConditionalStep {
+        lock.lock(); defer { lock.unlock() }
+        guard _queueID == queueID, _generation == generation, var q = queue else { return .stale }
+        let next = q.currentIndex + delta
+        guard next >= 1, next <= q.tracks.count else { return .atEnd }
+        q.currentIndex = next
+        queue = q
+        _generation += 1
+        return .moved(playlist: q.playlistName, position: q.currentSourcePosition, generation: _generation)
+    }
+
+    /// `clear()`, but only if the queue is still `queueID` at `generation`
+    /// (one lock acquisition). True when it cleared.
+    @discardableResult
+    func clearIfMatching(queueID: Int, generation: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard _queueID == queueID, _generation == generation else { return false }
+        queue = nil
+        _generation += 1
+        _queueID += 1
+        return true
+    }
+
     /// Atomically validate queue identity and slot track identity before jumping
     /// under a single lock acquisition. Returns nil without mutating the queue if
     /// the queue was cleared, replaced (even with identical track metadata), or
@@ -181,7 +246,7 @@ func playQueueEntry(backend: AppleScriptBackend, appQueue: AppQueueStore, playli
                           subject: RouteSubject(current: appQueue.read()),
                           isCurrent: { appQueue.generation == generation })
     }
-    return playQueueTrack(backend: backend, playlist: playlist, position: position) ? .played : .failed
+    return appQueue.offRoutePlay { playQueueTrack(backend: backend, playlist: playlist, position: position) }
 }
 
 /// `playQueueTrack` for a play the PERSON started (honest "Playing",

@@ -47,7 +47,7 @@ final class CLIInventoryTests: XCTestCase {
     }
 
     /// Command groups: they only select a subcommand (their default included).
-    private let groups: Set<String> = ["Speaker", "Playlist", "Radio", "Auth", "Scrobble"]
+    private let groups: Set<String> = ["Speaker", "Playlist", "Radio", "Auth", "Scrobble", "OutputCommand"]
 
     /// Section 2, mirrored. Owner "—" means no Part 1 step changes the row.
     private let inventory: [Row] = [
@@ -117,6 +117,13 @@ final class CLIInventoryTests: XCTestCase {
         Row(invocation: "rotation", command: "Rotation", letter: .served, enforcement: .route(.rotation), owner: "S8, P9 (D9 pass: served)"),
 
         // Named exceptions: run as shipped.
+        // Option B Phase 2: listening on this Mac is MusicTUI Companion's own
+        // listen engine, fenced by its own record under the output lock; it
+        // has no matrix row (`music play --listen-on-mac` is the play rows).
+        Row(invocation: "output (status)", command: "OutputStatus", letter: .exception,
+            enforcement: .noMatrixRow("listening on this Mac: reads its own record and Companion's listen status"), owner: "Option B Phase 2"),
+        Row(invocation: "output return", command: "OutputReturn", letter: .exception,
+            enforcement: .noMatrixRow("listening on this Mac: stops Companion's listen engine and restores the saved output"), owner: "Option B Phase 2"),
         Row(invocation: "add --id X / add <query> / add N (non-SpanDAC row)", command: "Add", letter: .exception, enforcement: .route(.addToLibrary), owner: "—"),
         Row(invocation: "playlist create", command: "PlaylistCreate", letter: .exception, enforcement: .route(.playlistWrite), owner: "—"),
         Row(invocation: "playlist delete", command: "PlaylistDelete", letter: .exception, enforcement: .route(.playlistWrite), owner: "—"),
@@ -327,8 +334,9 @@ final class CLIInventoryTests: XCTestCase {
         XCTAssertEqual(count(.migration), 0)
         // Mac route P5: `__run-queue`, an internal E row beside `__watch-container` (+1 row).
         // Phase 1.4: `scrobble status|auth|off|discord` (+4 opt-in local config E rows).
-        XCTAssertEqual(count(.exception), 23)
-        XCTAssertEqual(inventory.count, 70)
+        // Option B Phase 2: `output` and `output return` (+2 E rows).
+        XCTAssertEqual(count(.exception), 25)
+        XCTAssertEqual(inventory.count, 72)
         XCTAssertEqual(migrationActions, [], "Part B retired every migration exception")
     }
 

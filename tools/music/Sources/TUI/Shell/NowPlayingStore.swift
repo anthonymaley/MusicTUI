@@ -18,6 +18,7 @@ struct NowPlayingSnapshot {
     var history: [(track: String, artist: String)]
     var surrounding: [TrackListEntry]      // playback-context window (current playlist/album)
     var contextName: String = ""           // name of the current playlist/album
+    var contextPlaylistID: String? = nil   // uppercase persistent ID of Music.app's native current playlist, when readable
     var artLines: [String] = []            // current track album art, rendered
     var artPath: String? = nil             // current track album art, raw file (kitty path; nil when unset/cleared)
     var queueEnded: Bool = false           // show the continuation card menu
@@ -60,6 +61,7 @@ extension NowPlayingSnapshot: Equatable {
             && a.history.elementsEqual(b.history, by: { $0.track == $1.track && $0.artist == $1.artist })
             && a.surrounding == b.surrounding
             && a.contextName == b.contextName
+            && a.contextPlaylistID == b.contextPlaylistID
             && a.artLines == b.artLines
             && a.artPath == b.artPath
             && a.queueEnded == b.queueEnded

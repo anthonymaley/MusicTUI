@@ -161,13 +161,13 @@ func discoverLiveContainerHexes(_ entries: [DiscoverCopyEntry], excluding txn: S
 
 /// One guard item: one song of one album entry, on the action queue.
 struct DiscoverOwnedSongDeleter {
-    private let journal: DiscoverCopyJournalStore
+    private let journal: DiscoverRecoveryJournal
     private let run: ScriptRunner
     private let now: () -> Date
 
     /// `run` is the runner W gives it, bounded by `guardScriptTimeout`; nil is
     /// a failed or timed-out call.
-    init(journal: DiscoverCopyJournalStore, run: @escaping ScriptRunner, now: @escaping () -> Date) {
+    init(journal: DiscoverRecoveryJournal, run: @escaping ScriptRunner, now: @escaping () -> Date) {
         self.journal = journal
         self.run = run
         self.now = now

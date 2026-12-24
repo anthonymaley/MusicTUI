@@ -14,36 +14,14 @@ import Foundation
 //   song (directly on a rail)  -> plays that one song. There is no container
 //                                 to play on from (rails are heterogeneous).
 //
-// Catalog albums and playlists cannot be played without first adding them to the
-// library: music:// does nothing on a non-station URL, and the REST API has no
-// play verb. So `p` on an album/playlist row creates a temp playlist and plays
-// it, bounded, from the top, through `DiscoverLifecycleCoordinator`
-// (DiscoverLifecycle.swift), which also owns both sweeps — the songs stay in
-// the library permanently (no per-track authorship is exposed to sweep them
-// back out); only the temp playlist CONTAINER is ever swept, and only by the
-// name this app gave it. `→` still never plays — see
+// On the MusicTUI output an album, playlist or song plays by identity: what he
+// owns at once, anything else only after his yes to adding it (Option B;
+// `route` below). No temporary playlist is ever made. On MusicTUI's own data
+// every such play refuses (N3); a SpanDAC output queues on its own player.
+//
+// "Play from here" is the same play over a shorter id list: discoverPlaySlice
+// cuts the container from the selected row to its end. `→` never plays; see
 // discoverRightArrowActivates.
-//
-// ALBUMS, since 3.18.1: on the MusicTUI output every one of those routes adds
-// the album's songs to his library for good, so an album refused there and
-// played nothing (`catalogueAlbumTitle`). Since album-cleanup, with SpanDAC
-// data on the MusicTUI output, Enter on an album's song and `p` on an album
-// row play from that row to the album's end through a temporary playlist of
-// the slice (`discoverAlbumRequest`, `DiscoverAlbumTransaction`); the songs
-// it can prove it added leave his library when he stops, unless he loves one
-// or adds it to a playlist first. The LAST row is a one-row slice and takes
-// the same path, never the single-song add. On MusicTUI's own data every
-// such play refuses (N3); a SpanDAC output queues on its own player, as
-// before. Playlists are unchanged.
-//
-// "Play from here" (2026-08-30) is the SAME transaction over a shorter id
-// list: discoverPlaySlice cuts the container from the selected row to its end,
-// so the bounded `play playlist` form starts where the user pointed. It also
-// turns shuffle off first, because `play playlist` honours Music's
-// `shuffle enabled` (measured, six trials) and would otherwise start on some
-// other track entirely. `p` deliberately does NOT do that: the guard is scoped
-// to Enter, so "play all" never reaches out and clears a setting the user
-// turned on somewhere else.
 final class DiscoverScene: Scene {
     let id: SceneID = .discover
     let tabTitle = "Discover"
@@ -55,11 +33,8 @@ final class DiscoverScene: Scene {
     // makeArtworkAPI() already use — in practice `feed` is also nil whenever
     // `api` is, since both require the same two tokens, but each play path
     // guards `api` independently rather than assuming that correlation holds.
-    // The play itself goes through the shell's one lifecycle coordinator, so
-    // it is admitted only after the launch sweep and protected at exit.
     private let actions: ActionRunner
     private let api: RESTAPIBackend?
-    private let lifecycle: DiscoverLifecycleCoordinator
 
     private var stack: [DiscoverFrameState] = [DiscoverFrameState(level: .root, cursor: DiscoverCursor())]
     // Readable, not private, so the feed binding is observable from a test.
@@ -211,15 +186,64 @@ final class DiscoverScene: Scene {
     /// reads `routing.selection` itself and never infers data from the output.
     private let routing: RoutingCoordinator
 
-    /// Plays a single Discover track on the MusicTUI output with SpanDAC data:
-    /// SpanDAC on this Mac adds it, then exactly that song plays (C-ADD). Held
-    /// for the scene's life so an add whose outcome was unknown is reconciled
-    /// on the person's next Enter. Internal so a test can hand in fakes.
+    /// The seams a Discover play on the MusicTUI output uses (Option B): its
+    /// AppleScript runner (the batched library check, the AirPlay names for
+    /// the prompt) and the Mac DAC route's player. Internal so a test can hand
+    /// in fakes.
     var cataloguePlayer = SpanDACCataloguePlayer(seams: .live(backend: AppleScriptBackend(), showsProgress: false))
 
     /// SpanDAC's library ops. Nil in production: SpanDAC on this Mac, over the
     /// data client's own socket. A test hands in a fake.
     var libraryOps: SpanDACLibraryAdding?
+
+    /// R1 (2026-12-20): a TEST's stand-in for the person answering the consent
+    /// prompt. Asked, synchronously and after the routing boundary, only when
+    /// a play would add songs, with exactly the songs it would add; it answers
+    /// a consent minted for that request or nil (Cancel). NIL IN PRODUCTION:
+    /// the shell's `promptCenter` asks instead, off the boundary.
+    var libraryAddConsent: ((LibraryAddConsentRequest) -> LibraryAddConsent?)?
+
+    /// The shell's prompt (Option B §1.1): the consent prompt and the
+    /// partial-arrival choice draw over whichever tab shows. Nil (a test that
+    /// sets no seam): a play that needs a yes refuses with
+    /// `libraryConsentRequiredLine` and adds nothing.
+    var promptCenter: AddConsentPromptCenter?
+
+    /// A TEST's stand-in for the partial-arrival choice (D-B1). Nil in
+    /// production: `promptCenter` asks.
+    var arrivalChoice: ((ArrivalPrompt) -> ArrivalChoice)?
+
+    /// Membership for a play. Nil in production: Companion's relations read
+    /// over the same transport as `libraryOps` (`discoverLibraryMembership`).
+    var membershipSource: LibraryMembership?
+
+    /// Plays verified songs on the app queue off the Mac DAC route. Set by the
+    /// shell; nil refuses ("Couldn't play").
+    var queuePlayer: DiscoverQueuePlaying?
+
+    /// The write-ahead record of adds on their way. Nil: the one beside
+    /// mode.json (`RoutingCoordinator.pendingLibraryAddsStore`).
+    var pendingAdds: PendingLibraryAddsStore?
+
+    /// Where a play's add, wait and identity check run (review I1): a
+    /// background worker off the action queue. Tests that drive a whole play
+    /// through the action queue hand in an inline one (`wireOptionB`).
+    var libraryWorker = LibraryPlayWorker()
+
+    /// The wait's monotonic clock and policy (tests hand in a fake clock).
+    var arrivalClock = LibraryArrivalClock.live
+    var arrivalPolicy = LibraryArrivalPolicy()
+
+    /// The output's name for the prompt, given whether the Mac DAC route is
+    /// on. Nil: read live (`livePromptOutputName`).
+    var promptOutputName: ((Bool) -> String)?
+
+    /// Listening on this Mac without adding (Option B §2.2, §2.3). Set by the
+    /// shell. When Companion advertises `output.listen_mac`, the prompt gains
+    /// [Enter]; while a session holds, a Discover play replaces what it plays
+    /// (it adds nothing) instead of reaching MusicTUI's paused player. Nil:
+    /// Phase 1's prompt, and no redirect.
+    var listenSession: ListenSessionController?
 
     /// Where a list of rows came from: the data epoch it was read under, and
     /// whether SpanDAC on this Mac served it.
@@ -236,7 +260,7 @@ final class DiscoverScene: Scene {
     /// Where Discover's data comes from is asked of `routing`, never inferred
     /// from the output.
     init(feed: DiscoverFeedReading?, status: StatusStore, actions: ActionRunner, api: RESTAPIBackend?,
-         lifecycle: DiscoverLifecycleCoordinator, routing: RoutingCoordinator,
+         routing: RoutingCoordinator,
          opener: Opener = SystemOpener(),
          kittyEnabled: Bool = false) {
         self.routing = routing
@@ -244,7 +268,6 @@ final class DiscoverScene: Scene {
         self.status = status
         self.actions = actions
         self.api = api
-        self.lifecycle = lifecycle
         self.opener = opener
         self.kittyEnabled = kittyEnabled
     }
@@ -628,15 +651,10 @@ final class DiscoverScene: Scene {
             status.post("Couldn't tell which track to play from.", error: true, untilStateChange: true)
             return .redraw
         }
-        // A catalogue playlist or a Discover album carries the FULL rows and
-        // the cursor too: with SpanDAC data on the MusicTUI output a playlist
-        // plays on Apple's own copy and an album through a temporary playlist
-        // of the slice, positioned at this row. Everything else ignores it.
         playCatalogSlice(catalogIDs: ids, containerTitle: container.name,
                          trackName: trackRows[cursorIndex].name, trackArtist: trackRows[cursorIndex].subtitle,
                          read: tracksRead,
-                         copy: discoverCopyRequest(container: container, rows: trackRows, selected: cursorIndex)
-                             ?? discoverAlbumRequest(container: container, rows: trackRows, selected: cursorIndex),
+                         container: Self.playKind(of: container),
                          albumTitle: Self.catalogueAlbumTitle(container),
                          searchOrigin: current.searchOrigin,
                          nowRows: Self.nowRows(Array(trackRows[cursorIndex...]),
@@ -652,7 +670,7 @@ final class DiscoverScene: Scene {
     }
 
     /// `read` is where the song's row was read (the rails, or a search);
-    /// `searchOrigin` marks a search result for the coordinator.
+    /// `searchOrigin` marks a search result (the planner's surface).
     private func playRailSong(_ item: DiscoverItem, read: RowsRead?, searchOrigin: Bool,
                               nowRows: [MusicRow]? = nil) -> SceneAction {
         // See `playFromHere` for why this door reads the selection.
@@ -677,7 +695,7 @@ final class DiscoverScene: Scene {
     /// only a drill-in populates `trackRows`, and a track row inside a
     /// drill-in has no play action of its own (see the module doc) — so this
     /// fetches the container's own tracks first, off the input loop, then
-    /// hands off to the lifecycle coordinator the same way `refresh`/`drillIn`
+    /// hands off to `route` the same way `refresh`/`drillIn`
     /// dispatch off the input loop for their own fetches.
     // Internal, not private, so the routing binding is reachable from a test.
     func playAllFromRail(_ item: DiscoverItem) {
@@ -685,7 +703,7 @@ final class DiscoverScene: Scene {
     }
 
     /// `read` is where the container's row was read (the rails, or a
-    /// search); `searchOrigin` marks a search album for the coordinator.
+    /// search); `searchOrigin` marks a search album (the planner's surface).
     private func playAllFromRail(_ item: DiscoverItem, read rowRead: RowsRead?, searchOrigin: Bool) {
         // See `playFromHere` for why this door reads the selection.
         guard api != nil || !shippedPathNeedsTheSignIn else {
@@ -696,6 +714,9 @@ final class DiscoverScene: Scene {
         // The output epoch at the keypress: a play pressed for one output
         // never runs on another. The rail row's own read gives the data half.
         let keypressEpoch = routing.epoch
+        // B6 / C-B3: the listening-session fence at the keypress, carried
+        // through the delayed tracks read and both prompt callbacks.
+        let keypressListenFence = listenSession?.refresh().fence
         let railRead = rowRead
         actions.run("Play") {
             // Two decisions, in order, neither nested in the other: which feed
@@ -714,15 +735,18 @@ final class DiscoverScene: Scene {
             }
             let catalogIDs = tracks.map { $0.id }
             try require(!catalogIDs.isEmpty, "'\(title)': no tracks to play.")
-            try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: false,
+            // D3 (Anthony, 2026-12-20): a whole album or playlist always
+            // plays in its own order, so Music's shuffle goes off, as it does
+            // for a play from a chosen row.
+            try self.route(.discoverPlayAll, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: title,
                        bridgeToast: "Playing '\(title)' on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: (epoch: keypressEpoch, dataEpoch: read.dataEpoch),
                        origin: Self.origin(of: read, singleTrack: false),
-                       copy: discoverCopyRequest(container: item, rows: tracks, selected: 0)
-                           ?? discoverAlbumRequest(container: item, rows: tracks, selected: 0),
+                       container: Self.playKind(of: item),
                        albumTitle: Self.catalogueAlbumTitle(item), searchOrigin: searchOrigin,
-                       nowRows: Self.nowRows(tracks, album: Self.catalogueAlbumTitle(item)))
+                       nowRows: Self.nowRows(tracks, album: Self.catalogueAlbumTitle(item)),
+                       listenFence: keypressListenFence)
         }
     }
 
@@ -742,19 +766,26 @@ final class DiscoverScene: Scene {
 
     /// The container's title when it is a Discover (catalogue) album, else nil.
     ///
-    /// Every route that puts a catalogue album in front of Music.app adds its
-    /// songs to his library and keeps them: a user playlist made from catalogue
-    /// ids adds its tracks, and deleting the playlist leaves them (probe P-C,
-    /// 2026-10-03, one run per arm). The one route with a cleanup is the album
-    /// play from here with SpanDAC data on the MusicTUI output: it always
-    /// carries an album request, so it takes phase A and never reaches a
-    /// refusal keyed on this title. Every other branch that would add refuses
-    /// with `albumPlayRefused` (owner's ruling, 3.18.1); on MusicTUI's own data
-    /// N3's sentence refuses first. A SpanDAC output, which queues on its own
-    /// player and sends no library op, is unchanged.
+    /// Since Option B (2026-12-20) an album with SpanDAC data on the MusicTUI
+    /// output plays by identity on the app queue (or the Mac DAC route), after
+    /// his yes to adding the songs not in his library. The title still marks an album: the
+    /// single-song `.add` branch refuses one with `albumPlayRefused` (a belt:
+    /// an album's last row carries its container and takes `.addContainer`), and
+    /// on MusicTUI's own data N3's sentence refuses first. A SpanDAC output,
+    /// which queues on its own player and sends no library op, is unchanged.
     static func catalogueAlbumTitle(_ container: DiscoverItem) -> String? {
         if case .album = container.detail { return container.name }
         return nil
+    }
+
+    /// The kind of container a play is cut from; nil for a lone song. A
+    /// playlist needs a catalogue id, as the shipped copy request did.
+    static func playKind(of container: DiscoverItem) -> PlaybackItemKind? {
+        switch container.kind {
+        case .album: return .album
+        case .playlist: return container.id.hasPrefix("pl.") ? .playlist : nil
+        default: return nil
+        }
     }
 
     /// Said instead of adding a Discover album to his library (CHOSEN wording).
@@ -775,20 +806,20 @@ final class DiscoverScene: Scene {
     /// earlier read to stamp and no origin, so a play that needs an origin (a
     /// SpanDAC row on the MusicTUI output) refuses rather than guessing.
     ///
-    /// `copy` is set only for a catalogue playlist or a Discover album. With
+    /// `container` is set only for a catalogue playlist or a Discover album. With
     /// one, the origin is the container's whatever the slice's length: the
     /// LAST row of a playlist or an album is a one-row slice, and must not go
     /// down the single-song add path.
     ///
     /// `albumTitle` is set only for a Discover album (`catalogueAlbumTitle`):
-    /// every branch that would add to the library without the album request's
-    /// clean-up refuses instead.
+    /// the single-song branch refuses one.
     func playCatalogSlice(catalogIDs: [String], containerTitle: String, trackName: String,
                           trackArtist: String? = nil, read: RowsRead? = nil,
-                          copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
+                          container: PlaybackItemKind? = nil, albumTitle: String? = nil,
                           searchOrigin: Bool = false, nowRows: [MusicRow]? = nil) {
         let expecting = read.map { (epoch: routing.epoch, dataEpoch: $0.dataEpoch) }
-        let origin = read.map { Self.origin(of: $0, singleTrack: copy == nil && catalogIDs.count == 1) }
+        let origin = read.map { Self.origin(of: $0, singleTrack: container == nil && catalogIDs.count == 1) }
+        let keypressListenFence = listenSession?.refresh().fence
         actions.run("Play") {
             try self.route(.discoverTrackPlay, catalogIDs: catalogIDs, disableShuffle: true,
                        musicAppTitle: containerTitle,
@@ -796,8 +827,9 @@ final class DiscoverScene: Scene {
                            ? "Playing \(trackName) on \(companionShortName)."
                            : "Playing \(trackName) on \(companionShortName) — \(catalogIDs.count) tracks.",
                        expecting: expecting, origin: origin,
-                       track: (title: trackName, artist: trackArtist), copy: copy,
-                       albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows)
+                       track: (title: trackName, artist: trackArtist), container: container,
+                       albumTitle: albumTitle, searchOrigin: searchOrigin, nowRows: nowRows,
+                       listenFence: keypressListenFence)
         }
     }
 
@@ -819,108 +851,109 @@ final class DiscoverScene: Scene {
     /// race the coordinator exists to close.
     ///
     /// `expecting` is the read's stamp: checked inside the coordinator's
-    /// boundary before any branch runs, so the lifecycle is never asked to
-    /// play a list whose output or data source has moved (C-EPOCH).
+    /// boundary before any branch runs, so nothing plays a list whose output or data source has moved (C-EPOCH).
     ///
     /// `track` is the single track's own title and artist, which the SpanDAC
     /// add path needs to find the row the add made; nil for a container.
     ///
     /// `albumTitle` set: a Discover album. `.shipped` refuses every play (N3).
-    /// `.addContainer` with an album request takes phase A, like a playlist's
-    /// copy request; without one (unreachable for an album) it refuses, as
-    /// does `.add`'s single-song add, before any of it runs. The
-    /// SpanDAC-output branch is unchanged.
+    /// `.add` and `.addContainer` (Option B, B4): membership, then the
+    /// planner; what he owns plays by identity inside the boundary; songs not
+    /// in his library are added only with his yes (`consent`, or the prompt,
+    /// which re-runs this play with the consent it minted), and the add and
+    /// the wait run after the boundary, the play going back in under the
+    /// reservation. No temporary playlist. The SpanDAC-output branch is unchanged.
+    ///
+    /// `consent`: the prompt's [A] for exactly the songs it named.
     private func route(_ action: MusicTUIAction, catalogIDs: [String], disableShuffle: Bool,
                        musicAppTitle: String, bridgeToast: String,
                        expecting: (epoch: Int, dataEpoch: Int)?, origin: PlayOrigin?,
                        track: (title: String, artist: String?)? = nil,
-                       copy: DiscoverCopyRequest? = nil, albumTitle: String? = nil,
-                       searchOrigin: Bool = false, nowRows: [MusicRow]? = nil) throws {
-        let lifecycle = self.lifecycle
+                       container: PlaybackItemKind? = nil, albumTitle: String? = nil,
+                       searchOrigin: Bool = false, nowRows: [MusicRow]? = nil,
+                       consent given: LibraryAddConsent? = nil, listenFence: Int? = nil) throws {
         let routing = self.routing
         let status = self.status
+        // S1: while listening on this Mac, every play refuses; and a play
+        // made under another session fence (one started, or came and went,
+        // since the keypress) refuses too (B6), before anything else.
+        if let listen = listenSession {
+            let read = listen.refresh()
+            if read.holds { throw ActionError(message: listenOutputTabRefusal) }
+            if let listenFence, read.fence != listenFence { throw ActionError(message: listenChangedSinceLine) }
+        }
         let player = self.cataloguePlayer
         let injectedOps = self.libraryOps
+        let askConsent = self.libraryAddConsent
         func libraryOps() -> SpanDACLibraryAdding {
             injectedOps ?? routing.dataClient().libraryWrites()
         }
-        // A catalogue playlist with SpanDAC data on the MusicTUI output plays
-        // in two phases. Phase A, inside the boundary, only reserves; this is
-        // what it captured, for phase B below.
-        var phaseA: DiscoverCopyPhaseA?
+        // What the boundary decided, for the work after it: the label, the
+        // kind, whether the route is on, and the reservation the branch took.
+        // The prompt's fence is minted from THAT reservation after the
+        // boundary (review B3, I1): a switch or any newer play between the
+        // branch and the [A] replay's write supersedes the yes.
+        var phaseA: (label: String, kind: PlaybackItemKind, routeOn: Bool, reservation: RoutingReservation)?
+        // The [A] path re-runs this same play with the minted consent.
+        let replay: (LibraryAddConsent) throws -> Void = { [weak self] consent in
+            try self?.route(action, catalogIDs: catalogIDs, disableShuffle: disableShuffle,
+                            musicAppTitle: musicAppTitle, bridgeToast: bridgeToast, expecting: expecting,
+                            origin: origin, track: track, container: container, albumTitle: albumTitle,
+                            searchOrigin: searchOrigin, nowRows: nowRows, consent: consent,
+                            listenFence: listenFence)
+        }
         do {
-            // `searchOrigin`: a search play refuses on the MusicTUI output
-            // inside the coordinator, before any body below runs.
-            try routing.perform(action, expecting: expecting, origin: origin, searchOrigin: searchOrigin,
+            // A search play routes as any Discover play (D4); `searchOrigin`
+            // only names its surface for the planner below.
+            // A replay of a prompted play is refused before admission when
+            // another play was admitted since the prompt: admitting it would
+            // itself supersede that newer play's reservation.
+            try routing.perform(action, expecting: expecting,
+                                expectingPlaySerial: given?.fence?.replayAfterPlaySerial,
+                                origin: origin,
                 musicApp: { path in
-                    // A Discover album: each branch below that adds to the
-                    // library refuses first, before any mutation.
-                    func refuseAnAlbum() throws {
-                        if let albumTitle { throw ActionError(message: Self.albumPlayRefused(albumTitle)) }
-                    }
                     switch path {
                     case .shipped:
                         // MusicTUI's own data: every Discover play here would
                         // build a temporary playlist from catalogue ids, which
                         // adds its songs to the library and keeps them (N3,
                         // CH28). Refuses before anything else, albums too.
+                        //
+                        // DELIBERATE BOUNDARY (review I6, 2026-12-20): songs he
+                        // already owns refuse here too; they are NOT routed
+                        // through membership and the planner. On web data the
+                        // only membership read is the web API's `relate=library`,
+                        // which proves ownership with a LIBRARY id, not the
+                        // persistent ID every Option B play goes by, and nothing
+                        // on this path can resolve one to the other without a
+                        // title match (never proof). Companion's data is the
+                        // supported route. Pinned by DiscoverWebDataRefusalTests.
                         throw ActionError(message: Self.webDataPlayRefused(musicAppTitle))
-                    case .addContainer:
-                        // The Mac DAC route (P9): an album (the one container with
-                        // an album request) is added through SpanDAC and played one
-                        // song at a time through the rate-aware transition, with no
-                        // temporary playlist. Anything else, or off the route, is
-                        // exactly what it was.
-                        if albumTitle != nil, copy != nil, let routePlay = player.seams.route, routePlay.isOn() {
-                            switch player.playAlbumOnRoute(title: musicAppTitle, catalogueIDs: catalogIDs,
-                                                           library: libraryOps(), route: routePlay) {
-                            case .playing(let title, _):
-                                status.post("Playing \(title)")
-                            case .refused(let why):
-                                throw ActionError(message: why)
-                            case .outcomeUnknown(let title):
-                                throw ActionError(message: Self.addOutcomeUnknown(title))
+                    case .add, .addContainer:
+                        // Option B (B4): a Discover song, album, playlist or
+                        // play-from-here slice with Companion's data, on any
+                        // MusicTUI output. Membership first; what he owns
+                        // plays by identity; what he doesn't is added only
+                        // with his yes; no temporary playlist either way.
+                        if path == .add {
+                            // An album's LAST row carries its container
+                            // and takes `.addContainer`; this is a belt.
+                            if let albumTitle { throw ActionError(message: Self.albumPlayRefused(albumTitle)) }
+                            guard catalogIDs.count == 1, track != nil else {
+                                throw ActionError(message: pickASpanDACOutput)
                             }
-                            return
                         }
-                        if let copy {
-                            // PHASE A, for a playlist's copy or an album's
-                            // temporary playlist alike. No socket, no
-                            // AppleScript, no wait: the one copy-play slot and
-                            // the reservation, while the boundary is held, so
-                            // they are one instant.
-                            phaseA = try discoverCopyPhaseA(copy, lifecycle: lifecycle,
-                                                            reservation: { try routing.reservationForThisBranch() })
-                            return
-                        }
-                        // A belt: an album always carries its request.
-                        try refuseAnAlbum()
-                        // A Discover container with SpanDAC data: SpanDAC on
-                        // this Mac makes it, and it plays by the identity
-                        // SpanDAC returned. The web-service container path is
-                        // never used for SpanDAC data (no fallback on either
-                        // axis), and the lifecycle posts its own outcome.
-                        _ = lifecycle.requestSpanDACPlay(title: musicAppTitle, catalogIDs: catalogIDs,
-                                                         disableShuffle: disableShuffle,
-                                                         library: libraryOps(),
-                                                         currentStamp: { routing.musicTUISpanDACStamp })
-                    case .add:
-                        // One Discover track with SpanDAC data: added through
-                        // SpanDAC on this Mac, then exactly that song plays.
-                        // An album's LAST row carries its album request and
-                        // takes `.addContainer`; this refusal is a belt.
-                        try refuseAnAlbum()
-                        guard catalogIDs.count == 1, let track else { throw ActionError(message: pickASpanDACOutput) }
-                        let song = SpanDACCatalogueSong(catalogueID: catalogIDs[0], title: track.title,
-                                                        artist: track.artist, album: nil)
-                        switch player.play(song, library: libraryOps()) {
-                        case .playing(let title, let note):
-                            status.post(note.map { "Playing \(title). \($0)" } ?? "Playing \(title)")
-                        case .refused(let why):
-                            throw ActionError(message: why)
-                        case .outcomeUnknown(let title):
-                            throw ActionError(message: Self.addOutcomeUnknown(title))
-                        }
+                        // Inside the boundary only what is cheap: the label, the
+                        // kind, whether the Mac DAC route is on, and the
+                        // reservation. Companion's capability and membership
+                        // reads, the record and the check of what he owns run
+                        // after it (review I1), so a slow read never holds
+                        // the coordinator's lock.
+                        let label = path == .add ? (track?.title ?? musicAppTitle) : musicAppTitle
+                        let kind: PlaybackItemKind = path == .add ? .song
+                            : (albumTitle != nil || container == .album ? .album : .playlist)
+                        phaseA = (label, kind, player.seams.route?.isOn() ?? false,
+                                  try routing.reservationForThisBranch())
                     case .handoff, .stationURL:
                         throw ActionError(message: pickASpanDACOutput)
                     }
@@ -941,21 +974,364 @@ final class DiscoverScene: Scene {
                 },
                 unaffected: {})
         } catch let error as SourceAppError {
-            if let phaseA { lifecycle.cancelCopyPlay(phaseA.slot) }
             // ActionRunner reduces anything that is not an ActionError to
             // "Play failed.", which would hide the 100-song bound and
             // "unresolvable" alike.
             throw ActionError(message: error.message)
-        } catch {
-            if let phaseA { lifecycle.cancelCopyPlay(phaseA.slot) }
-            throw error
         }
-        // PHASE B. The boundary is free again: the add, every wait and every
-        // Music.app read run here, on this thread, and go back into the
-        // boundary only through the gate. The lifecycle posts its own outcome.
-        if let phaseA {
-            _ = lifecycle.runCopyPlay(phaseA.slot,
-                                      gate: discoverCopyGate(routing: routing, reservation: phaseA.reservation))
+        // Outside the boundary from here on.
+        guard let phaseA else { return }
+        let ops = libraryOps()
+        // Reads only here: what he owns plays by identity from any Companion
+        // that serves the lookups. A WRITE needs library.consent_v1 too
+        // (required since Phase 2), checked before the add below.
+        guard ops.offersLibraryReads else { throw ActionError(message: updateSpanDACToPlayOnMusicTUI) }
+        let membership = self.membershipSource ?? discoverLibraryMembership(ops: ops)
+        let store = self.pendingAdds ?? routing.pendingLibraryAddsStore
+        let pending: Set<String>
+        do { pending = try store.unverifiedSubmittedIDs() } catch {
+            throw ActionError(message: error.localizedDescription)
+        }
+        let decision = decideDiscoverMusicAppPlay(
+            title: phaseA.label, ids: catalogIDs, statuses: membership.membership(of: catalogIDs),
+            pending: pending, surface: searchOrigin ? .searchRow : .discoverRail, kind: phaseA.kind,
+            output: phaseA.routeOn ? .macDACRoute : .musicAppAirPlay)
+        // Nothing acts on reads made for a play that is no longer the current
+        // one: a switch says so, a newer play speaks for itself.
+        switch routing.reservationCheck(phaseA.reservation) {
+        case .holds: break
+        case .sourceChanged: throw ActionError(message: sourceChangedNothingPlayed)
+        case .superseded: return
+        }
+        let context = DiscoverLibraryPlayContext(label: phaseA.label, rows: nowRows ?? [], ops: ops, store: store,
+                                                 disableShuffle: disableShuffle)
+        // The prompt's fence binds to the reservation the branch took, never
+        // to the serial now (F1's caveat for review I1): a play admitted
+        // since makes the yes stale rather than current.
+        let fence = LibraryAddFence.routingForReplay(routing, reservation: phaseA.reservation)
+        // Phase 2's [Enter]: from the capabilities the reads above already
+        // fetched (no second status read).
+        // B1: never with nothing playable to listen to.
+        let listenOffered = listenSession != nil
+            && (ops.advertisedCapabilities?.contains(listenMacCapability) ?? false)
+            && catalogIDs.contains { validCatalogueSongID($0) != nil }
+        switch decision {
+        case .unavailable(let why):
+            throw ActionError(message: why)
+        case .cantCheck(let request):
+            askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
+                          listenIDs: catalogIDs, listenFence: listenFence, title: musicAppTitle,
+                          replay: replay)
+        case .needsConsent(let plan, let request):
+            // Gemini O2: with nothing else to offer, an older Companion is
+            // refused before the prompt, not after [A].
+            if given == nil, !listenOffered, !ops.consentValidated {
+                throw ActionError(message: updateCompanionToAddFromHere)
+            }
+            guard let consent = given ?? askConsent?(request) else {
+                askForConsent(request, routeOn: phaseA.routeOn, fence: fence, listenOffered: listenOffered,
+                          listenIDs: catalogIDs, listenFence: listenFence, title: musicAppTitle,
+                          replay: replay)
+                return
+            }
+            // An older Companion is never sent a write from a play surface.
+            guard ops.consentValidated else { throw ActionError(message: updateCompanionToAddFromHere) }
+            // Exactly the songs he agreed to, under the fence he agreed under
+            // (fewer is allowed: one that turned up owned is not added). The
+            // consent's own reason when it refuses (review I3).
+            if let refusal = consent.batchRefusal(.addSongs(plan.toAdd, storefront: plan.storefront)) {
+                throw ActionError(message: refusal.localizedDescription)
+            }
+            startPhaseB(DiscoverLibraryPhaseB(plan: plan, consent: consent, context: context,
+                                              reservation: phaseA.reservation))
+        case .reconcile(let plan), .playOwned(let plan):
+            // Read-only: what he owns, and what an earlier add sent, are
+            // checked by identity (one batched read) and played; anything not
+            // there yet is waited on.
+            startPhaseB(DiscoverLibraryPhaseB(plan: plan, consent: nil, context: context,
+                                              reservation: phaseA.reservation))
+        }
+    }
+
+    // MARK: - Option B: the prompt, the add-and-verify, the play
+
+    /// The consent prompt, on the shell. [A] re-runs the play with the
+    /// consent the prompt minted; [Esc] adds nothing and plays nothing.
+    private func askForConsent(_ request: LibraryAddConsentRequest, routeOn: Bool, fence: LibraryAddFence,
+                               listenOffered: Bool = false, listenIDs: [String] = [], listenFence: Int? = nil,
+                               title: String = "",
+                               replay: @escaping (LibraryAddConsent) throws -> Void) {
+        guard let center = promptCenter else {
+            // No prompt to ask with (a test that set no seam): refuse, as
+            // before the prompt existed. Nothing was added.
+            status.post(libraryConsentRequiredLine(request), error: true, untilStateChange: true)
+            return
+        }
+        let name = promptOutputName?(routeOn) ?? livePromptOutputName(routeOn: routeOn)
+        let status = self.status
+        let actions = self.actions
+        let listen = listenOffered ? listenSession : nil
+        // B1: [Enter] plays the ITEM: the play's own ordered catalogue ids,
+        // repeats, owned and pending songs included, never the consent's
+        // narrower set of songs to add. B6 / C-B3: and only under the session
+        // fence read at the person's action, carried here.
+        let ids = listenIDs
+        let fenceAtAction = listenFence ?? listenSession?.refresh().fence
+        let label = title.isEmpty ? request.title : title
+        center.present(AddConsentPrompt(request: request, outputName: name, lossless: routeOn,
+                                        listenOnMac: listen != nil),
+                       fence: { fence },
+                       onChoice: { [weak self] choice in
+                           switch choice {
+                           case .cancel:
+                               status.post(addConsentCancelledLine)
+                           case .add(let consent):
+                               actions.run("Play") { try replay(consent) }
+                           case .listen:
+                               guard let listen else { return }
+                               actions.run("Listen on this Mac") {
+                                   try self?.startListening(listen, ids: ids, title: label,
+                                                            expectingFence: fenceAtAction)
+                               }
+                           }
+                       })
+    }
+
+    /// [Enter]: Companion's engine plays `ids` on this Mac, adding nothing.
+    /// The line is the active one.
+    private func startListening(_ listen: ListenSessionController, ids: [String], title: String,
+                                expectingFence: Int?) throws {
+        let outcome = try listen.start(ids: ids, startIndex: 0, title: title, expectingFence: expectingFence)
+        let record: ListenSessionRecord
+        switch outcome { case .started(let r, _): record = r }
+        status.post(listenActiveLine(savedName: record.savedRoute.displayName, phase: record.phase, width: 200),
+                    ttl: 6)
+    }
+
+    /// The output's name as the Output tab shows it: the DAC Companion
+    /// reports on the route ("your DAC" when it names none); otherwise the
+    /// AirPlay speakers Music plays to ("MusicTUI" when the read names none).
+    private func livePromptOutputName(routeOn: Bool) -> String {
+        if routeOn {
+            return ((try? routing.dataClient().control.status())?.output?.name).flatMap { $0.isEmpty ? nil : $0 } ?? "your DAC"
+        }
+        return parseSelectedAirPlayNames(cataloguePlayer.seams.run(selectedAirPlayNamesScript())) ?? musicTUIOutputName
+    }
+
+    /// Starts the add (when consented), the wait and the check of what he
+    /// owns on the library worker, OFF the action queue (review I1): a wait
+    /// of up to two minutes never holds up Play, Pause, Skip, Output or Esc.
+    /// The job stops at its next look once the play is superseded (another
+    /// play, a switch) or a newer job starts; only the final play goes back
+    /// on the action queue, in its turn, and re-enters under the reservation.
+    ///
+    /// Review round 2, I3: the job also stops once the person presses anything
+    /// newer that starts, pauses, skips, jumps, shuffles or switches (the
+    /// action runner's superseding actions, marked as of the action that
+    /// started this play), so a wait never ends by playing over his Pause or
+    /// Skip. Stopping is the supersession stop: no further add is sent, the
+    /// next look is still read-only and recorded (adds already sent stay
+    /// reconciled), and nothing plays or asks. Once stale, the job's progress
+    /// and errors are not posted either; a data-source switch still says so.
+    private func startPhaseB(_ b: DiscoverLibraryPhaseB) {
+        let routing = self.routing
+        let status = self.status
+        let actions = self.actions
+        let mark = actions.supersedingMark()
+        libraryWorker.start { [weak self] job in
+            /// Superseded by something newer: nothing more of this job speaks.
+            let stale = {
+                job.isCancelled || actions.isSuperseded(since: mark)
+                    || routing.reservationCheck(b.reservation) == .superseded
+            }
+            let shouldStop = { stale() || routing.reservationCheck(b.reservation) != .holds }
+            /// Whether an error may still be said: not once stale, except the
+            /// switch's own sentence (an Output switch is itself a superseding
+            /// action, and he should still hear why nothing played).
+            let speaks = { !stale() || routing.reservationCheck(b.reservation) == .sourceChanged }
+            do {
+                try self?.runPhaseB(b, mark: mark, shouldStop: shouldStop)
+            } catch let error as ActionError {
+                if speaks() { status.post(error.message, error: true, untilStateChange: true) }
+            } catch {
+                if speaks() { status.post("Play failed.", error: true, untilStateChange: true) }
+            }
+        }
+    }
+
+    /// The add (when consented) and the wait, on the library worker, then the
+    /// play back on the action queue, inside the boundary, under the
+    /// reservation.
+    private func runPhaseB(_ b: DiscoverLibraryPhaseB, mark: Int, shouldStop: @escaping () -> Bool) throws {
+        let status = self.status
+        let run = cataloguePlayer.seams.run
+        let ops = b.context.ops
+        let seams = LibraryAddVerifySeams(
+            arrival: LibraryArrivalSeams(lookup: { try ops.lookup(catalogueIDs: $0) },
+                                         verify: { try verifyLibraryAliasesBatch($0, timeout: $1, run: run) },
+                                         clock: arrivalClock,
+                                         // A superseded wait's progress is not posted (review round 2, I3).
+                                         progress: { line in if !shouldStop() { status.post(line, ttl: 60) } },
+                                         shouldStop: shouldStop),
+            policy: arrivalPolicy)
+        let outcome = try libraryAddAndVerify(b.plan, consent: b.consent, library: ops, store: b.context.store,
+                                              seams: seams)
+        switch outcome {
+        case .refused(let why):
+            throw ActionError(message: why)
+        case .stopped(let sent, let total):
+            try sayStopped(b, sent: sent, of: total)
+        case .complete(let hexes):
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+            try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) {
+                try self.playUnderReservation(b, hexByID: hexes)
+            }
+        case .completeRecordKept(let hexes, let why):
+            // D2: the record could not be told; the songs play and it is said.
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+            try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) {
+                try self.playUnderReservation(b, hexByID: hexes, note: libraryAddRecordKeptNote(why))
+            }
+        case .partial(let found, _):
+            // A superseded play asks nothing (review I1).
+            if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+            // Counted by playback places, as the playing line counts them
+            // (review round 2, I5).
+            let counts = arrivalPromptCounts(plan: b.plan, found: found)
+            let total = counts.total
+            let prompt = ArrivalPrompt(title: b.context.label, available: counts.available, total: total)
+            let noneYet = "None of the songs of '\(b.context.label)' are in your library yet, so nothing played."
+            let answer: (ArrivalChoice) throws -> Void = { [weak self] choice in
+                guard let self else { return }
+                switch choice {
+                case .playAvailable:
+                    guard !found.isEmpty else { throw ActionError(message: noneYet) }
+                    // Checked again against Music now: the choice may come long
+                    // after the last look (review round 2, I5). One batched,
+                    // read-only check; only songs still there play.
+                    let still: [String: String]
+                    do {
+                        still = try revalidatedPlayAvailable(found, verify: {
+                            try verifyLibraryAliasesBatch($0, timeout: 10, run: run)
+                        })
+                    } catch {
+                        throw ActionError(message: "\(libraryCheckUnreadable) Nothing played.")
+                    }
+                    guard !still.isEmpty else { throw ActionError(message: noneYet) }
+                    try self.playUnderReservation(b, hexByID: still)
+                case .checkAgain:
+                    // Read-only: nothing is added again. Back on the worker, as
+                    // a job of its own: "Check again" is his newer action, so it
+                    // takes its own mark (review round 2, I3) rather than this
+                    // job's, which that very action superseded.
+                    self.startPhaseB(b.reconcileOnly())
+                case .cancel:
+                    status.post(arrivalCancelledLine(b.context.label))
+                }
+            }
+            if let arrivalChoice {
+                let choice = arrivalChoice(prompt)
+                if choice == .playAvailable {
+                    try onActionQueue(unlessSupersededSince: mark, shouldStop: shouldStop) { try answer(choice) }
+                } else {
+                    try answer(choice)
+                }
+            } else if let center = promptCenter {
+                // Checked again right before it shows (review round 3, I1): a
+                // Pause or Skip since the last check means no question at all.
+                if shouldStop() { return try sayStopped(b, sent: 0, of: 0) }
+                let actions = self.actions
+                center.present(prompt, onChoice: { choice in actions.run("Play") { try answer(choice) } })
+            } else {
+                throw ActionError(message: "Only \(counts.available) of \(total) songs of '\(b.context.label)' are in your library so far, so nothing played.")
+            }
+        }
+    }
+
+    /// A play that stopped before it played: a switch says so; a newer play
+    /// speaks for itself, so this one says only that it stopped part-way
+    /// through its adds (an add that finished needs no word: the songs are
+    /// his, as he agreed).
+    private func sayStopped(_ b: DiscoverLibraryPhaseB, sent: Int, of total: Int) throws {
+        if sent > 0, sent < total {
+            status.post(libraryAddStoppedLine(b.context.label, sent: sent, of: total), error: true,
+                        untilStateChange: true)
+            return
+        }
+        if routing.reservationCheck(b.reservation) == .sourceChanged {
+            throw ActionError(message: sourceChangedNothingPlayed)
+        }
+    }
+
+    /// The final hand-off of a wait (review round 3, I1): queued only if no
+    /// Pause, Skip, jump, shuffle, switch or newer play was pressed since the
+    /// play's mark, checked atomically with the enqueue
+    /// (`ActionRunner.run(_:unlessSupersededSince:_:)`). Otherwise nothing
+    /// plays and nothing is said: the newer action speaks for itself.
+    private func onActionQueue(unlessSupersededSince mark: Int, shouldStop: @escaping () -> Bool,
+                               _ body: @escaping () throws -> Void) throws {
+        if libraryWorker.isInline {
+            if shouldStop() { return }
+            return try body()
+        }
+        // Refused: something newer was pressed; it speaks for itself.
+        _ = actions.run("Play", unlessSupersededSince: mark, body)
+    }
+
+    /// The final play, back inside the boundary: only while nothing has moved
+    /// since the reservation (an output or data-source switch, or another
+    /// play). The songs that were added stay either way.
+    private func playUnderReservation(_ b: DiscoverLibraryPhaseB, hexByID: [String: String],
+                                      note: String? = nil) throws {
+        var thrown: Error?
+        // Off the Mac DAC route the play runs under the output lock with the
+        // listening record checked there (B6); on it, the route's own M3
+        // checks the record under the lock.
+        let offRoute = !(cataloguePlayer.seams.route?.isOn() ?? false)
+        let check = try routing.whileReserved(b.reservation, holdingOutputLock: offRoute) {
+            // Gemini O5: the route checked again inside, where a route turned
+            // on since would take the lock this play already holds.
+            if offRoute, self.cataloguePlayer.seams.route?.isOn() ?? false {
+                thrown = ActionError(message: "The Mac DAC route changed; nothing played. Play it again.")
+                return
+            }
+            do { try self.playVerified(b.plan, hexByID: hexByID, context: b.context, note: note) } catch { thrown = error }
+        }
+        if let thrown { throw thrown }
+        switch check {
+        case .holds: return
+        case .sourceChanged: throw ActionError(message: sourceChangedNothingPlayed)
+        // A later play won: it speaks for itself, and this one says nothing.
+        case .superseded: return
+        }
+    }
+
+    /// Plays the verified songs by identity: the Mac DAC route's player on the
+    /// route, the app queue otherwise. No temporary playlist.
+    ///
+    /// Shuffle (D3, Anthony 2026-12-20, replacing review I5's decision): every
+    /// Discover album or playlist play, whole (`p`) or from a chosen row,
+    /// turns Music's shuffle off first (`disableShuffle`), so it is never
+    /// scrambled by Music's shuffle; the queue is in container order either
+    /// way.
+    private func playVerified(_ plan: LibraryAddPlan, hexByID: [String: String],
+                              context: DiscoverLibraryPlayContext, note: String? = nil) throws {
+        let songs = discoverQueueSongs(orderedIDs: plan.orderedIDs, hexByID: hexByID, rows: context.rows)
+        if context.disableShuffle, !songs.isEmpty {
+            // Best effort, as the shipped script was: a refusal plays in order anyway.
+            _ = cataloguePlayer.seams.run(discoverShuffleOffScript)
+        }
+        if let why = playVerifiedSongsOnMusicTUI(label: context.label, songs: songs, route: cataloguePlayer.seams.route,
+                                                 queue: queuePlayer) {
+            throw ActionError(message: why)
+        }
+        let line = discoverPlayingLine(context.label, playing: songs.count, of: plan.playableOccurrences,
+                                       cantCheck: plan.cantCheck.count)
+        if let note {
+            // D2: a record that could not be told is said with the play.
+            status.post(line + ". " + note, error: true, untilStateChange: true)
+        } else {
+            status.post(line)
         }
     }
 

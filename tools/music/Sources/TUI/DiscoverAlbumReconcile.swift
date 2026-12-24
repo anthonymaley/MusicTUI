@@ -1,8 +1,8 @@
 // tools/music/Sources/TUI/DiscoverAlbumReconcile.swift
 //
 // The album branch of the Discover journal replay (album-cleanup score step
-// A5, design 4.7; CH17). It runs at launch, after the launch sweep, and before
-// every Discover play, through `DiscoverCopyReconciler.albumReplay`; the
+// A5, design 4.7; CH17). It runs at launch,
+// through `DiscoverCopyReconciler.albumReplay`; the
 // shipped reconciler runs the guarded mode restore after it for every entry.
 //
 // It never deletes a song and never runs a song-guard script inline: every
@@ -61,11 +61,11 @@ func parseDiscoverAlbumFoundContainers(_ output: String?) -> [String]? {
 
 struct DiscoverAlbumReconciler {
     struct Seams {
-        var journal: DiscoverCopyJournalStore
-        var beforeSet: DiscoverBeforeSetStore
+        var journal: DiscoverRecoveryJournal
+        var beforeSet: DiscoverBeforeSetReading
         var relations: () -> SpanDACLibraryRelationsReading
         var findContainers: (_ name: String) -> [String]?     // nil = unreadable
-        var readEntryIDs: (_ hex: String) -> [String]?        // the shipped K8 read(hex:k:1).ids
+        var readEntryIDs: (_ hex: String) -> [String]?        // `discoverEntryIDsScript`; nil = unreadable
         var deleteIfOwned: (_ txn: String) -> DiscoverCopyDeleteResult
         var adopt: (_ txn: String, _ hex: String) -> Void
         var startProof: (_ txn: String) -> Void
@@ -240,8 +240,8 @@ struct DiscoverAlbumReconciler {
 
     /// Two or more containers by the name, or none while a relation reads:
     /// the entry and every song not yet terminal become `uncertain`, and he is
-    /// told. At launch the launch line tells him (once); before a play, here,
-    /// and the next launch repeats it.
+    /// told. At launch the launch line tells him (once); otherwise here, and
+    /// the next launch repeats it.
     private func makeUncertain(_ entry: DiscoverCopyEntry, reason: String, atLaunch: Bool) {
         let txn = entry.txn
         var newlyUncertain: [String] = []
@@ -262,8 +262,7 @@ struct DiscoverAlbumReconciler {
             return
         }
         guard !atLaunch, !newlyUncertain.isEmpty else { return }
-        seams.post(.outcome(.refused(discoverAlbumLeftText(titles: newlyUncertain, album: entry.title)),
-                            title: entry.title))
+        seams.post(.refused(discoverAlbumLeftText(titles: newlyUncertain, album: entry.title)))
     }
 
     /// `uncertain` for any reason but an unknown outcome: nothing will prove
@@ -292,8 +291,7 @@ struct DiscoverAlbumReconciler {
         guard let entry = albumEntry(txn), let songs = entry.songs else { return }
         let untold = songs.filter { $0.state == .uncertain && !$0.toldAtLaunch }
         guard !untold.isEmpty else { return }
-        seams.post(.outcome(.refused(discoverAlbumLeftText(titles: untold.map(\.title), album: entry.title)),
-                            title: entry.title))
+        seams.post(.refused(discoverAlbumLeftText(titles: untold.map(\.title), album: entry.title)))
         let positions = Set(untold.map(\.position))
         do {
             try update(txn) { entry in

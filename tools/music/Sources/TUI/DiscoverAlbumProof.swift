@@ -278,8 +278,8 @@ private func discoverAlbumApply(_ verdict: DiscoverAlbumVerdict, to song: inout 
 /// entry with no pending song left is dropped. It never deletes.
 final class DiscoverAlbumProofCollector {
     struct Seams {
-        var journal: DiscoverCopyJournalStore
-        var beforeSet: DiscoverBeforeSetStore
+        var journal: DiscoverRecoveryJournal
+        var beforeSet: DiscoverBeforeSetReading
         var relations: () -> SpanDACLibraryRelationsReading
         var readEntry: (_ hex: String) -> DiscoverAlbumEntryRead?
         var spandacDataSelected: () -> Bool

@@ -16,6 +16,31 @@ bash "${CLAUDE_PLUGIN_ROOT}/scripts/install.sh"   # from the plugin
 # or, in the repo: scripts/install.sh
 ```
 
+## Standing rule: never add to the library unless asked
+
+MusicTUI won't add catalog songs to your library for playback without your permission.
+
+Today, catalog playback through the web API needs both a developer token and an Apple Music user token.
+
+Never add songs, albums or playlists to the user's library unless the user explicitly asked for that add in this conversation ("add this to my library", "make a playlist of these", "put it in my workout playlist"). That means:
+
+- Never pass `--add-to-library` on your own, not even to make a play work.
+- Never run `music add`, or `music playlist add` / `create` / `create-from` / `mix` with catalogue songs, as a workaround for playing something. Those commands add the songs to the library.
+- A request to play or listen is not a request to add.
+
+**When a catalog song play is refused for this reason** (exit code **7**), nothing was added and nothing played. Both forms name the exact command to retry (with `--json`: the `retry` field, and the song's `catalogueID`).
+
+- **"... isn't in your library. Playing it would add N songs ... run: music play "https://music.apple.com/.../song/<id>" --add-to-library"**: the song is confirmed not in the library. Ask the user, in one question, whether to add it, naming the count from the message: "'Kid A' isn't in your library. Add its 1 song to your library and play it, or cancel?" Only on their yes, run **exactly the command the message names** (the song link with `--add-to-library`), never `music play N --add-to-library` again: the last search's results may have changed, and the link is bound to the one song they agreed to. On no, stop.
+- **"MusicTUI couldn't check whether ... is in your library, so it won't add it to play it. ... run: music add --id <id>"**: membership couldn't be proven either way. `--add-to-library` cannot help here and is refused for it too. Tell the user, and only if they ask to add it, run the `music add --id <id>` it names, then the `music play "<link>"` it names.
+
+**Listen on this Mac requires MusicTUI Companion (coming soon).** Do not offer it as available today. With a compatible Companion licence, `music play "<Apple Music song link>" --listen-on-mac` or `music play N --listen-on-mac` for a catalog song plays without adding anything. Never combine it with `--add-to-library`. MusicTUI pauses local playback and AirPlay or DAC rate switching. Testing on macOS showed AAC playback at 44.1 kHz.
+
+During the session, bare `music play` resumes Companion playback. Both `music pause` and `music stop` pause it. Use `music skip`, `music back` and `music seek` for transport and `music now` or `music output` for status. Run `music output return` or press `o` on Now or Output to restore the previous output. MusicTUI stays paused.
+
+Up Next is empty during that session. After `music skip` or `music back`, the reply can name the previous song. Refresh with `music now` before reporting the title. Catalog DJ mixes require iPhone or iPad.
+
+**Making a playlist from catalogue songs, or adding catalogue songs to a playlist** (`music playlist create` with catalogue results, `create-from`, `mix`, `music playlist add`, `music add ... --to`) is an explicit add: those songs are added to the library too, and the output says so ("... (songs also added to your library)"; `songsAlsoAddedToLibrary` in `--json`). Run it only when the user asked for that playlist or that add, and pass that note on to them.
+
 ## Fast path: play requests
 
 For any request shaped like "play X [on/in speakers] [at volume%] [shuffle]", forward the user's words to `music play` in ONE bash call: strip only the leading "play" and any % sign. The CLI's parser deterministically extracts speaker names (including several at once), volume, filler words ("in", "the", "and", "at", "on"), and a trailing "shuffle":
@@ -35,8 +60,9 @@ The music CLI has two backends:
 
 ## When Bridge is the selected output
 
-MusicTUI can also play through Bridge, its own built-in player, instead of
-Music.app — chosen from the TUI's **Output** tab. Check which one is active
+MusicTUI can also play through MusicTUI Companion (coming soon, called Bridge
+below), a separate app that is both a data source and an output, instead of
+Music.app. It is chosen from the TUI's **Output** tab. Check which one is active
 with `music now --json`: Bridge selected adds `"output": "bridge"`; nothing
 there means Music.app.
 
@@ -90,13 +116,7 @@ What's different from Music.app mode:
   result, and a one-argument Apple Music **song** link. Any other link
   (album, playlist, station) is treated as free words and refuses like plain
   `play <words>`.
-- **A numbered result only plays back on the source and namespace that
-  produced it.** A result from Music.app-mode search or history doesn't feed
-  Bridge's `music play N`: `Result N came from a Music.app or catalogue
-  listing, so Bridge can't play it by its own id. With Bridge selected, run:
-  music search "<title>"  then  music play N`. A Bridge row — library or
-  catalog — doesn't feed Music.app's `play N` either, with a sentence naming
-  which kind it was.
+- **Numbered results** depend on the data source. With MusicTUI Companion (coming soon) as the data source and MusicTUI as the output, `music play N` accepts Companion library and catalog songs. Apply the standing rule above to a catalog song. If the listing came from another source, search again with the selected source.
 - **Bridge catalog results can't feed `add N` or a playlist write.** If any
   resolved index came from Bridge (library or catalog search, or `similar`),
   the whole command refuses: `Result(s) N[, M] came from Bridge. Adding
@@ -145,22 +165,23 @@ current track isn't what Bridge is playing: bare `music similar`, `music
 suggest`, `music new-releases --like-current`, `music add --to` with no song,
 `music remove`, `music love`/`music unlove`. Name the song explicitly instead.
 
-Music.app mode is exactly as it ships; none of the above applies unless
-Bridge is the selected output.
+With MusicTUI as both data source and output, none of the above applies. With
+Companion as the data source, its data limits apply on the MusicTUI output too.
 
-## Playback (no auth)
+## Playback (no auth for local playback)
 
 ```bash
 music play                                    # resume (shows now playing + speakers)
 music play "Working Vibes"                    # play a playlist by name
 music play "Working Vibes" shuffle            # play with shuffle
-music play 3                                  # play result #3 from last search
+music play 3                                  # play result #3 from last search (in the library; else exit 7, see the standing rule)
+music play "https://music.apple.com/us/song/1581424482" --add-to-library  # ONLY after the user said yes, exactly as the exit-7 message names it
 music play "Working Vibes" kitchen 20         # play on Kitchen speaker (only) at vol 20
 music play "Working Vibes" kitchen 20 shuffle # routed + shuffled
 music play kid a in the kitchen and living room at 60  # multi-room: filler words OK, group volume
 music play deck and pool                      # resume on Deck + Pool (exactly those)
-music play "Gypsy Woman" "Tom Misch"          # song + artist; catalog fallback if authenticated
-music play "https://music.apple.com/...?...i=1581424482" # catalog song URL; quote it in zsh
+music play "Gypsy Woman" "Tom Misch"          # song + artist; a catalog song not in the library: exit 7
+music play "https://music.apple.com/...?...i=1581424482" # catalog song URL; quote it in zsh; not in the library: exit 7
 music play --playlist "Working Vibes"         # explicit playlist flag
 music play "Gypsy Woman (Quarantine Sessions)" # play matching local Library album/song
 music play --album "Kid A" --artist "Radiohead" # explicit local Library album + artist; also `music play "X"` when X resolves to an album
@@ -286,6 +307,8 @@ music search "query" --json                   # structured results with catalog 
 
 ## Add to Library (requires user token)
 
+Only when the user asked to add (see the standing rule at the top). These commands are themselves the user's consent for the add they name, so run exactly the one asked for.
+
 ```bash
 music add "Get It Done" "Fouk"                # search + add top result
 music add 3                                   # add result #3 from last search
@@ -321,8 +344,10 @@ music play "Teardrop" "Massive Attack"       # same, title + artist
 
 music playlist temp "Song1" "Artist1" "Song2" "Artist2"   # temp playlist, play; hidden from the rail, cleanup is manual
 music playlist create-from "Song1" "Artist1" "Song2" "Artist2" --name "My Mix"  # create + populate
-music playlist cleanup                        # delete unused __temp__ and __album__ playlists; spares one in active playback
+music playlist cleanup                        # get approval first (see below)
 ```
+
+**Warning:** `music playlist cleanup` deletes playlists whose names start with `__temp__` or `__album__ ` (including the trailing space) without asking, even ones you made. It protects playing or paused playlists. `music play` can also delete unused `__album__ ` playlists without asking. Before running cleanup, check the local Music app’s playlist names for both prefixes, show the user any matches and get their explicit OK. Never assume a matching playlist belongs to MusicTUI. In an interactive terminal, cleanup lists eligible old `__discover__ ` playlists and asks before deleting them. Without a terminal it only lists those leftovers. Get separate approval before answering yes.
 
 ## Discovery (requires user token)
 
@@ -348,11 +373,21 @@ music mix --artists "Fouk,Floating Points" --count 20 --name "Friday Mix"  # mix
 music                                         # unified shell: Now / Discover / Library / Playlists / Radio / Output tabs
 ```
 
-Bare `music` is the main interactive surface: a tabbed shell with **Now**, **Discover**, **Library**, **Playlists**, **Radio**, and **Output** tabs. (`music now` / `music now --json` and `music playlist <subcommand>` are non-interactive CLI commands, documented above.) Four one-shot quick pickers also exist for terminal/slash-command use: bare `music speaker` (AirPlay picker), bare `music volume` (mixer), and the `music similar` / `music suggest` result pickers.
+Bare `music` is the main interactive surface: a tabbed shell with **Now**, **Discover**, **Library**, **Playlists**, **Radio**, and **Output** tabs. (`music now` also opens it when run in a terminal; use `music now --json`, or pipe `music now`, for a single snapshot. `music playlist <subcommand>`, documented above, runs outside the TUI; delete and cleanup can ask for confirmation in a terminal.) Four one-shot quick pickers also exist for terminal/slash-command use: bare `music speaker` (AirPlay picker), bare `music volume` (mixer), and the `music similar` / `music suggest` result pickers.
 
-TUI behavior: the Now tab shows the current album context; selecting a playlist on the Playlists tab pins it on the Now tab. Cursor movement is local and fast. On the Output tab, toggling a speaker on while playing verifies the route and toasts if it couldn't be verified. The Library tab (no token needed) browses your library in three sub-views: Artists, Albums, Songs (opens on Artists), switched with `[`/`]`; Enter opens an album's tracks (or drills Artist → their albums → tracks), `p` plays and `s` shuffles the item in focus. On the Artists list, `a` cycles a track-count filter: All → 12″/EP (artists with a 2 to 5 track release) → Albums (artists with a 6+ track album), separating 12″s/EPs from full-album deep cuts; the raw list otherwise includes every artist with any library track (even one pulled in by a single playlist song). Library and Playlists heroes show real cover art (fetched once, disk-cached; gradient placeholder while loading or when no cover can be found). The Discover tab (needs the user token) shows Apple's For You rails with **Recently Played** hoisted to the top, five curated rails at four items each by default; navigation is three levels deep, Discover then a rail then a track list, each level keeping its own cursor and scroll position. `r` refreshes the top level, `←`/`Esc` backs out a level, `→` drills in and never plays. `Enter` plays a station outright, opens a read-only track list for an album or playlist, opens the full rail for a `View all N` row, and plays a track inside a playlist's drill-in from that track to the end of the playlist (it slices the temporary playlist from the chosen track onward, so the bounded play form still starts from a beginning, and it turns shuffle off first so the chosen track is the one that starts; `p` leaves shuffle alone). Play from here on a Discover album (Enter on one of its tracks, or `p` on an album row) depends on the data source. With SpanDAC as the data source and MusicTUI as the output, and a SpanDAC that is up to date, it plays from the chosen song to the end of the album through a temporary playlist. When playback stops, MusicTUI removes from the user's library only the songs it can prove it added; a song they loved, or put in one of their playlists, stays, and MusicTUI names anything it kept. If their SpanDAC is too old for this, MusicTUI asks them to update SpanDAC and plays nothing. On the web data source, a Discover play that would build a temporary playlist (an album, a playlist, `p`, a song in a rail) refuses: it says so, plays nothing and adds nothing to the user's library. Stations play on either source. `p` plays a playlist row directly, bounded to it, and does nothing on a station, a `View all N` row, or a track row. With SpanDAC data and the MusicTUI output, play from here on a Discover playlist plays from Apple's own copy of that playlist and adds none of its songs to the user's library; the copy is removed when listening ends, and if MusicTUI cannot be sure it added the copy, it leaves it and says so by name. (for an album, MusicTUI's temporary playlist goes when listening ends, or at a later launch once it is no longer playing; a Discover play pressed while that startup cleanup is still running waits for it to finish first, with a toast saying so) (see docs/platform-notes.md for the platform limits behind this). The Radio tab browses **Favorites · Live · Personal** stations, switched with `[`/`]` (Favorites needs no token; Live and Personal need a developer token). `Enter`/`→` plays, `f` favorites/unfavorites, `/` opens a catalog search (hits land in the list, `Esc` clears back to the sub-view), `a` opens an add-by-URL field: paste a station URL to favorite it directly; anything that isn't a URL redirects to `/` instead of being guessed at. Only `↑↓`/`j`/`k` and `Enter`/`→`/`l` are wired; no page/home/end jumps.
+TUI behavior: the Now tab shows the current album context; selecting a playlist on the Playlists tab pins it on the Now tab. Cursor movement is local and fast. On the Output tab, toggling a speaker on while playing verifies the route and toasts if it couldn't be verified. The Library tab (no token needed) browses your library in three sub-views: Artists, Albums, Songs (opens on Artists), switched with `[`/`]`; Enter opens an album's tracks (or drills Artist → their albums → tracks), `p` plays and `s` shuffles the item in focus. On the Artists list, `a` cycles a track-count filter: All → 12″/EP (artists with a 2 to 5 track release) → Albums (artists with a 6+ track album), separating 12″s/EPs from full-album deep cuts; the raw list otherwise includes every artist with any library track (even one pulled in by a single playlist song). Library and Playlists heroes show real cover art (fetched once, disk-cached; gradient placeholder while loading or when no cover can be found).
 
-TUI controls: `1/2/3/4/5/6` switch tabs (Now / Discover / Library / Playlists / Radio / Output), `Tab`/`Shift-Tab` cycle tabs, `[`/`]` switch Library sub-view or Radio Favorites/Live/Personal, `↑↓` navigate (`PgUp/PgDn/Home/End` for long lists, Now/Playlists/Output/Library only), `Enter` play/open selected, `←→` seek (Now) or volume (Output), `Space` pause, `</>` previous/next track (full up/down through the playlist), `z` shuffle-play (`s`/`m`/`r`/`g` shuffle/order/repeat/Genius on Now), `l` favorite (Now), `f` favorite (Radio), `+/-` volume, `n` next-up options (Now), `/` filter playlists (arrows navigate while typing) or search the Radio catalog (Enter runs the search), `Esc` back, `q` or `Ctrl-C` quit (Ctrl-C quits even from inside a search or filter field). Playlist track-play requires Music's Autoplay (∞) turned OFF: it drives playback track-by-track and needs each track to stop at its end. CLI album playback (`music play --album`) is bounded the same way and needs the same setting.
+With Shuffle off, you can jump forward or backward in Up Next when Apple’s Music app is already playing a supported playlist with songs outside your library.
+
+**Discover today.** With web data, Discover lets you browse and play stations. It refuses to play songs, albums and playlists, even if every song is in your library. Browse For You, with Recently Played first, then drill into a rail and its track list. Each level remembers its cursor and scroll position. Use `r` to refresh, `←` or `Esc` to go back and `→` to drill in without playing. `Enter` plays a station, opens an album or playlist, or expands `View all N`. Discover no longer creates temporary playlists.
+
+**With MusicTUI Companion as the data source (coming soon)**, `/` searches the catalog. `Enter` plays a rail song or starts at the selected track and continues to the end of the album or playlist. `p` plays a whole album or playlist and does nothing on stations, track rows or `View all N`. MusicTUI turns Shuffle off for albums and playlists.
+
+On MusicTUI output with Companion data, Discover and search play library songs without asking. The prompt offers `[A]` only for confirmed missing songs, which stay in the library. `[Esc]` cancels. If only some arrive, choose `[Enter] Play available (N/M)`, `[C] Check again` or `[Esc] Cancel`. The standing rule still applies.
+
+The Radio tab browses **Favorites · Live · Personal** stations, switched with `[`/`]` (Favorites needs no token; Live and Personal need a developer token). `Enter` plays, `f` favorites/unfavorites, `/` opens a catalog search (hits land in the list, `Esc` clears back to the sub-view), `a` opens an add-by-URL field: paste a station URL to favorite it directly; anything that isn't a URL redirects to `/` instead of being guessed at. Only `↑↓`/`j`/`k` and `Enter` move and play; no page/home/end jumps.
+
+TUI controls: `1/2/3/4/5/6` switch tabs (Now / Discover / Library / Playlists / Radio / Output), `Tab`/`Shift-Tab` cycle tabs, `[`/`]` switch Library sub-view or Radio Favorites/Live/Personal, `↑↓` navigate (`PgUp/PgDn/Home/End` for long lists, Now/Playlists/Output/Library only), `Enter` play/open selected, `←→` switch focus (Now) or adjust volume (Output), `[`/`]` seek 30 seconds (Now), `Space` pause, `</>` previous/next track (full up/down through the playlist), `z` shuffle-play (`s`/`m`/`r`/`g` shuffle/order/repeat/Genius on Now), `l` favorite (Now), `f` favorite (Radio), `+/-` volume, `n` next-up options (Now), `/` filter playlists (arrows navigate while typing) or search the Radio catalog (Enter runs the search), `Esc` back, `q` or `Ctrl-C` quit (Ctrl-C quits even from inside a search or filter field). Playlist track-play requires Music's Autoplay (∞) turned OFF: it drives playback track-by-track and needs each track to stop at its end. CLI album playback (`music play --album`) is bounded the same way and needs the same setting.
 
 ## Result Cache
 
@@ -397,7 +432,7 @@ music auth set-token <TOKEN>                  # save user token from browser
 music play Working Vibes in the kitchen at 60 shuffle
 ```
 
-For "find house tracks and make a playlist":
+For "find house tracks and make a playlist" (the user asked for a playlist, so building it is the add they asked for; catalogue songs put in it join their library too):
 
 ```bash
 # Step 1: search to find tracks (results cached automatically)
@@ -437,6 +472,11 @@ Always use `--json` when you need to parse the output programmatically.
 
 ## Error Handling
 
+- **Exit code 7, "... isn't in your library. Playing it would add N songs to your library (M already there). ... run: music play "<song link>" --add-to-library"**: Nothing was added and nothing played. Ask the user whether to add the N songs and play, or cancel (standing rule at the top). On their yes, run exactly the command it names (the song link, not `play N` again).
+- **Exit code 7, "MusicTUI couldn't check whether ... is in your library, so it won't add it to play it."**: membership couldn't be read, so no play will add it, `--add-to-library` included. Only if the user asks to add it: the `music add --id <id>` it names, then `music play "<song link>"`.
+- **"Update MusicTUI Companion to listen on this Mac."** Companion is too old for Listen on this Mac (coming soon). Explain the update requirement and offer ordinary playback under the standing rule.
+- **"Listening on this Mac without adding needs a MusicTUI Companion licence."** The licence does not allow Mac listening. Companion may supply its own licence message. Explain it and offer ordinary playback under the standing rule.
+- **"Listening on this Mac without adding. Run music output return to go back to ... first."** The saved output name replaces `...`. An active listening session blocks another play. Ask whether to return. Only on yes, run `music output return`, then retry the requested play under the standing rule.
 - **"Config not found"**: Run `music auth setup`
 - **"User token required"**: Run `music auth`
 - **"API request failed with status 401/403"**: Token expired, run `music auth` again
@@ -448,7 +488,10 @@ Always use `--json` when you need to parse the output programmatically.
 - **"Bridge doesn't serve the Recently Played rail. Switch Output to Music.app to use music discover --recent."**: same reason, for `discover --recent` specifically; plain `music discover` is served.
 - **"Bridge catalogue search returns songs and albums only in this version."**: drop `--types artists`/`playlists` when Bridge is selected, or switch Output to Music.app.
 - **"Bridge output is selected, so Music.app's current track is not what you are hearing."**: The command reads the "current track" (bare `similar`, `suggest`, `new-releases --like-current`, `add --to` with no song, `remove`, `love`/`unlove`), which would be wrong while Bridge plays something else. Name the song explicitly instead.
-- **"Result N came from a Music.app or catalogue listing, so Bridge can't play it by its own id."** / **"...came from Bridge's library, which Music.app can't play by identity."** / **"...came from Bridge's catalogue search, which Music.app can't play by identity."**: A numbered result only plays back on the source and namespace that produced it. Search again with the matching Output selected (add `--library` for Bridge's library; drop it for the catalog).
+- **"Result N came from a MusicTUI or catalogue listing, so MusicTUI Companion can't play it by its own id."** Search again with Companion selected and use the new result number.
+- **"Result N came from MusicTUI Companion's library, and that saved result can't be used on this route."** Search again with `music search --library` on the selected route.
+- **"Result N came from MusicTUI Companion's catalogue search, and that saved result can't be used on this route."** Repeat the catalog search without `--library` on the selected route.
+- **"Result N came from before MusicTUI switched to MusicTUI Companion; search again."** Refresh the search before using a number.
 - **"Result(s) N came from Bridge. Adding Bridge rows to your library or a playlist isn't supported yet; search again with Output set to Music.app."**: `add N` and `playlist create/add` can't take a Bridge row (library or catalog) by index yet.
 - **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` on Bridge never guesses between two or more matches; use the exact name or paste the station URL.
 - **"Output is being switched; nothing was changed. Try again."** / **"Output changed to Music.app/Bridge while this command ran; nothing was changed."**: Another MusicTUI process (the TUI, most likely) changed the Output tab at the same moment. Retry the command.

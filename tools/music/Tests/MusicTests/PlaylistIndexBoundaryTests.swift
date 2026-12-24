@@ -34,7 +34,7 @@ final class PlaylistIndexBoundaryTests: XCTestCase {
 
     private func writeMixed() throws {
         try h.cache.writeSongs([
-            .row(1, .catalog, catalogId: "cat1"),
+            .row(1, .catalog, catalogId: "1001"),
             .row(2, .bridgeLibrary, bridgeID: "b2"),
             .row(3, .bridgeLibrary),
             .row(4, .library, catalogId: "pid4"),

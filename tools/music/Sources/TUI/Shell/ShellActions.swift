@@ -132,13 +132,37 @@ final class StatusStore {
 
     /// The active toast, or nil once expired (expiry clears it). A lasting
     /// message is gone once a switch has committed since it was posted.
-    func current(now: Date = Date()) -> StatusToast? {
+    ///
+    /// `holding`: a toast it answers true for outlives its own timer, because
+    /// it is on screen as an error card, which stays until Esc (`dismiss`) or
+    /// the next post. A lasting message still goes by the state-change rules.
+    func current(now: Date = Date(), holding: (StatusToast) -> Bool = { _ in false }) -> StatusToast? {
+        currentEntry(now: now, holding: holding)?.toast
+    }
+
+    /// `current`, with the post id it is: the shell keeps the id of the card
+    /// it drew, so Esc or a click dismisses that post and never a newer one
+    /// that happens to say the same thing.
+    func currentEntry(now: Date = Date(), holding: (StatusToast) -> Bool = { _ in false }) -> (id: Int, toast: StatusToast)? {
         let stampNow = switchStamp()
         lock.lock(); defer { lock.unlock() }
         if let l = lasting, l.stamp != stampNow { clearLasting() }
         guard let t = toast else { return nil }
-        if let expiry = t.expiresAt, now >= expiry { toast = nil; return nil }
-        return t
+        if let expiry = t.expiresAt, now >= expiry, !holding(t) { toast = nil; return nil }
+        return (toastID, t)
+    }
+
+    /// Esc or a click on an error card: takes post `id` away while it is still
+    /// the toast showing. A newer message posted since the card was drawn is
+    /// left alone, even one with the same words. Returns whether it dismissed
+    /// anything.
+    @discardableResult
+    func dismiss(id: Int) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard toast != nil, toastID == id else { return false }
+        toast = nil
+        lasting = nil
+        return true
     }
 
     /// Caller holds `lock`.
@@ -172,12 +196,19 @@ func require(_ ok: Bool, _ message: String) throws {
 /// reflects the effect on its next tick.
 final class ActionRunner {
     private let queue = DispatchQueue(label: "music.shell.actions")
+    /// Set on `queue`, so `supersedingMark()` can tell it is running there.
+    private let queueKey = DispatchSpecificKey<Bool>()
     private let status: StatusStore
     private let onSuperseding: (() -> Void)?
     /// The Mac route's note of SpanDAC refusing to make the DAC the Mac's output
     /// (`route_output_refused`). An action whose play was refused says SpanDAC's
     /// sentence, not its own generic "Couldn't play ...".
     private let routeRefusal: RouteRefusalNote?
+    private let supersedingLock = NSLock()
+    private var supersedingEpoch = 0
+    private var activeSupersedingEpoch = 0
+    private var pendingNativeJumpPause = false
+    private var pausedJumpNotedInActiveAction = false
 
     /// `onSuperseding` runs ON the action queue, just before the body of any
     /// action in `supersedingLabels`: the shell's play confirmer is told that
@@ -187,6 +218,7 @@ final class ActionRunner {
         self.status = status
         self.onSuperseding = onSuperseding
         self.routeRefusal = routeRefusal
+        queue.setSpecific(key: queueKey, value: true)
     }
 
     /// Blocks until every action queued so far has run. Tests only.
@@ -206,12 +238,112 @@ final class ActionRunner {
     /// must not speak: anything that starts, pauses, skips or switches.
     static let supersedingLabels: Set<String> = wontPlayLabels.union(["Pause"])
 
+    /// True while a newer superseding user action has already been enqueued
+    /// after the action currently executing on `queue`. Long multi-step actions
+    /// (such as native playlist stepping) poll this so a newer keypress cuts
+    /// them short instead of waiting behind the full jump.
+    var isCurrentActionSuperseded: Bool {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return supersedingEpoch != activeSupersedingEpoch
+    }
+
+    /// A mark for work the CURRENT action hands off the queue (review round
+    /// 2, I3): the superseding epoch the running action was enqueued at. Off
+    /// the queue it is the latest epoch. `isSuperseded(since:)` then says
+    /// whether the person pressed anything that starts, pauses, skips, jumps,
+    /// shuffles or switches after that action.
+    func supersedingMark() -> Int {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return DispatchQueue.getSpecific(key: queueKey) != nil ? activeSupersedingEpoch : supersedingEpoch
+    }
+
+    /// True once a superseding action was enqueued after `mark`.
+    func isSuperseded(since mark: Int) -> Bool {
+        supersedingLock.lock()
+        defer { supersedingLock.unlock() }
+        return supersedingEpoch != mark
+    }
+
+    /// Called on `queue` when a multi-step native jump cancels while holding a
+    /// temporary pause (or after stepping while paused). Ownership of that
+    /// temporary pause carries across any superseded replacement actions until
+    /// either a non-superseded transport action replaces playback or a
+    /// `"Play/pause"` toggle consumes it (staying paused instead of unpausing
+    /// an unintended intermediate track).
+    func noteCancelledPausedNativeJump() {
+        supersedingLock.lock()
+        pendingNativeJumpPause = true
+        pausedJumpNotedInActiveAction = true
+        supersedingLock.unlock()
+    }
+
+    /// Explicitly relinquish any inherited temporary pause ownership once
+    /// replacement playback has actually been started, even if a later action
+    /// superseded the confirmation wait.
+    func clearPendingNativeJumpPause() {
+        supersedingLock.lock()
+        pendingNativeJumpPause = false
+        pausedJumpNotedInActiveAction = false
+        supersedingLock.unlock()
+    }
+
     func run(_ label: String, _ body: @escaping () throws -> Void) {
-        if Self.startingLabels.contains(label) { status.stateChanged() }
+        run(label, unlessSupersededSince: nil, body)
+    }
+
+    /// Queues `body` only if no superseding action was enqueued since `mark`
+    /// (review round 3, I1). The check and the enqueue are one step under the
+    /// superseding lock, so a Pause or Skip pressed between a worker's own
+    /// check and this hand-off can never be overtaken by a stale autoplay: it
+    /// is either seen here (nothing is queued, returns false) or enqueued
+    /// after this action and so runs after it. A plain `run` passes nil.
+    @discardableResult
+    func run(_ label: String, unlessSupersededSince mark: Int?, _ body: @escaping () throws -> Void) -> Bool {
+        if mark == nil, Self.startingLabels.contains(label) { status.stateChanged() }
         let lasting = Self.wontPlayLabels.contains(label)
-        let supersede = Self.supersedingLabels.contains(label) ? onSuperseding : nil
+        let isSuperseding = Self.supersedingLabels.contains(label)
+        let supersede = isSuperseding ? onSuperseding : nil
+        let epochAtEnqueue: Int
+        supersedingLock.lock()
+        if let mark, supersedingEpoch != mark {
+            supersedingLock.unlock()
+            return false
+        }
+        if isSuperseding { supersedingEpoch += 1 }
+        epochAtEnqueue = supersedingEpoch
+        if mark != nil, Self.startingLabels.contains(label) { status.stateChanged() }
+        // The lock stays held through the enqueue (review round 4): checking
+        // the mark, taking the epoch and the FIFO enqueue are one step, so a
+        // Pause can never be queued between them and run before this action
+        // while its epoch says otherwise. `queue.async` does not block and the
+        // closure takes the lock only when it runs, so this cannot deadlock.
+        defer { supersedingLock.unlock() }
         queue.async {
+            var skipPlayPause = false
+            self.supersedingLock.lock()
+            self.activeSupersedingEpoch = epochAtEnqueue
+            self.pausedJumpNotedInActiveAction = false
+            if isSuperseding, label == "Play/pause", self.pendingNativeJumpPause {
+                self.pendingNativeJumpPause = false
+                skipPlayPause = true
+            }
+            self.supersedingLock.unlock()
             supersede?()
+            if skipPlayPause {
+                self.status.post("Jump cancelled — playback paused.", ttl: 3)
+                return
+            }
+            defer {
+                if isSuperseding {
+                    self.supersedingLock.lock()
+                    if !self.pausedJumpNotedInActiveAction && self.supersedingEpoch == epochAtEnqueue {
+                        self.pendingNativeJumpPause = false
+                    }
+                    self.supersedingLock.unlock()
+                }
+            }
             // Only an action that starts something speaks SpanDAC's refusal.
             let refusal = lasting ? self.routeRefusal : nil
             refusal?.clear()
@@ -221,6 +353,7 @@ final class ActionRunner {
                 self.status.post(refusal?.take() ?? "\(label) failed.", error: true, untilStateChange: lasting)
             }
         }
+        return true
     }
 
     /// The same serial queue, with no status post and no state change: for

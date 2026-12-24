@@ -79,24 +79,6 @@ final class DiscoverDrillTokenTests: XCTestCase {
         let gate: ReadGate
     }
 
-    private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
-
     /// Accepted SpanDAC data. `alphaRefuses` makes Alpha's read a refusal.
     private func fixture(output: PlaybackMode, alphaRefuses: Bool = false) -> Fixture {
         let rig = SceneDataRig(output: output, accepted: true)
@@ -119,7 +101,7 @@ final class DiscoverDrillTokenTests: XCTestCase {
         let status = StatusStore()
         let actions = ActionRunner(status: status)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle(SceneLifecycleLog()), routing: routing,
+                                  routing: routing,
                                   opener: SceneRecordingOpener())
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions, gate: gate)
     }

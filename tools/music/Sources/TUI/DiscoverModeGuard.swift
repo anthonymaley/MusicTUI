@@ -1,16 +1,15 @@
 import Foundation
 
-// S10 and the restore of Discover play-from-here: shuffle and song repeat are
-// switched off for our play and put back afterwards to what he had, unless he
-// changed them himself in the meantime. His prior values live in the journal
-// entry (`priorShuffle`, `priorRepeat`), written BEFORE anything is set, so a
-// crash leaves them recorded for reconcile. If the modes cannot be read or
-// set, nothing plays (`switchOff` answers false).
+// Putting his shuffle and song repeat back. An earlier version switched both
+// off to play a Discover copy and recorded what he had in the copy's journal
+// entry (`priorShuffle`, `priorRepeat`) before setting anything. Nothing
+// switches them off any more; this returns them to the record, unless he
+// changed them himself in the meantime.
 //
 // The record is durable evidence: it is cleared only when he changed the modes
 // himself, or after a fresh read shows both recorded values back. A set's own
 // answer proves nothing either way. While our sets are in flight, and after
-// any restore or rollback that could not be verified, the entry is marked
+// any restore that could not be verified, the entry is marked
 // `restorePending`: the recorded values then go back whatever the modes read,
 // because a half-set pair is ours, not a change of his.
 //
@@ -25,12 +24,9 @@ import Foundation
 // has a guard of its own: every caller goes through `discoverCopySettleModes`,
 // which hands a held copy to the end watcher so its end brings the restore back.
 //
-// The rollback inside `switchOff` is not a restore. It writes back the values
-// it read at the top of the same call, never the record, so it bypasses the
-// player guard; it keeps the verified, pending discipline. Inside one process
-// a restore and a switch-off never overlap: one lock is held for the whole of
-// each. The look-then-write gap shrinks to the few Apple events inside one
-// script; it cannot be zero.
+// Inside one process two restores never overlap: one lock is held for the
+// whole of each. The look-then-write gap shrinks to the few Apple events
+// inside one script; it cannot be zero.
 
 // MARK: - What the restore script is asked and what it answers
 
@@ -213,47 +209,18 @@ enum DiscoverModeRestore: Equatable {
 
 struct DiscoverModeGuard {
     struct Seams {
-        var read: () -> (shuffle: Bool, songRepeat: RepeatMode)?   // switchOff ONLY; nil = unreadable
-        var setShuffle: (Bool) -> Bool                              // switchOff ONLY; false = the set failed
-        var setRepeat: (RepeatMode) -> Bool                         // switchOff ONLY
-        /// restore ONLY: one Music.app operation that looks, decides, sets and reads back.
+        /// One Music.app operation that looks, decides, sets and reads back.
         var restore: (DiscoverModeRestoreRequest) -> DiscoverModeRestoreAnswer
-
-        /// `read`/`setShuffle`/`setRepeat` wrap `fetchPlaybackModes`,
-        /// `setShuffleEnabled` and `setSongRepeat`; `restore` runs one script on `run`.
-        static func live(backend: AppleScriptBackend, run: @escaping ScriptRunner) -> Seams {
-            Seams(
-                read: {
-                    guard let modes = try? fetchPlaybackModes(backend) else { return nil }
-                    return (modes.shuffleEnabled, modes.songRepeat)
-                },
-                setShuffle: { on in
-                    do { try setShuffleEnabled(backend, on); return true } catch { return false }
-                },
-                setRepeat: { mode in
-                    do { try setSongRepeat(backend, mode); return true } catch { return false }
-                },
-                restore: { discoverModeRestore(run: run, $0) })
-        }
     }
 
-    let journal: DiscoverCopyJournalStore
+    let journal: DiscoverRecoveryJournal
     let seams: Seams
     /// A reference, so every copy of this struct that a closure captures shares it.
     private let lock = NSLock()
 
-    init(journal: DiscoverCopyJournalStore, seams: Seams) {
+    init(journal: DiscoverRecoveryJournal, seams: Seams) {
         self.journal = journal
         self.seams = seams
-    }
-
-    private func holdsPrior(_ entry: DiscoverCopyEntry) -> Bool {
-        entry.priorShuffle != nil || entry.priorRepeat != nil
-    }
-
-    private func isOff(_ modes: (shuffle: Bool, songRepeat: RepeatMode)?) -> Bool {
-        guard let modes else { return false }
-        return !modes.shuffle && modes.songRepeat == .off
     }
 
     /// Best effort: a failed clear leaves the record, which restore reads again.
@@ -261,133 +228,6 @@ struct DiscoverModeGuard {
         _ = try? journal.update(txn: txn) {
             $0.priorShuffle = nil; $0.priorRepeat = nil; $0.restorePending = nil
         }
-    }
-
-    /// Best effort: the mark is normally already there, written before the sets.
-    private func markPending(_ txn: String) {
-        _ = try? journal.update(txn: txn) { $0.restorePending = true }
-    }
-
-    /// True when shuffle and song repeat are now (off, off) and his prior
-    /// values are recorded on `txn`. False changes nothing that stays changed.
-    /// Holds the guard's lock throughout.
-    func switchOff(txn: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let current = seams.read() else { return false }
-        guard let all = try? journal.entries(),
-              let mine = all.first(where: { $0.txn == txn }) else { return false }
-
-        // What this entry will hold, and where it came from.
-        enum Source { case kept, moved(from: [DiscoverCopyEntry]), fresh }
-        let source: Source
-        let shuffleToRecord: Bool?
-        let repeatToRecord: String?
-        if holdsPrior(mine) {
-            // The same-copy replay: his values are already ours to restore.
-            source = .kept
-            shuffleToRecord = mine.priorShuffle
-            repeatToRecord = mine.priorRepeat
-        } else {
-            let others = all.filter { $0.txn != txn && holdsPrior($0) }
-            if let newest = others.last {
-                // An earlier play's modes are still ours: the newest play inherits them.
-                source = .moved(from: others)
-                shuffleToRecord = newest.priorShuffle
-                repeatToRecord = newest.priorRepeat
-            } else {
-                source = .fresh
-                shuffleToRecord = current.shuffle
-                repeatToRecord = current.songRepeat.rawValue
-            }
-        }
-
-        // Record before setting anything, marked pending until the sets are
-        // verified: a crash between them leaves a restore to retry. A replay
-        // (`.kept`) writes the values it already holds, and the same mark.
-        do {
-            try journal.update(txn: txn) {
-                $0.priorShuffle = shuffleToRecord
-                $0.priorRepeat = repeatToRecord
-                $0.restorePending = true
-            }
-        } catch { return false }
-        if case .moved(let from) = source {
-            // His originals now live on this entry only. If an older holder
-            // cannot be cleared, undo and change nothing.
-            var cleared: [DiscoverCopyEntry] = []
-            for entry in from {
-                do {
-                    try journal.update(txn: entry.txn) {
-                        $0.priorShuffle = nil; $0.priorRepeat = nil; $0.restorePending = nil
-                    }
-                    cleared.append(entry)
-                } catch {
-                    // Nothing has been set yet: the modes are as they were read.
-                    for undone in cleared {
-                        _ = try? journal.update(txn: undone.txn) {
-                            $0.priorShuffle = undone.priorShuffle
-                            $0.priorRepeat = undone.priorRepeat
-                            $0.restorePending = undone.restorePending
-                        }
-                    }
-                    clearRecord(txn)
-                    return false
-                }
-            }
-        }
-
-        // Undo of a failed attempt: modes back to the values read at the top
-        // of THIS call (never the record, and with no player guard: see the
-        // file header), and, ONLY once a fresh read shows them back, the
-        // record back to what it was before this call. Unverified, the record
-        // stays on this entry, pending, for restore to retry.
-        func giveUp(shuffleSet: Bool, repeatSet: Bool) -> Bool {
-            if shuffleSet { _ = seams.setShuffle(current.shuffle) }
-            if repeatSet { _ = seams.setRepeat(current.songRepeat) }
-            guard let after = seams.read(),
-                  after.shuffle == current.shuffle, after.songRepeat == current.songRepeat else {
-                markPending(txn)
-                return false
-            }
-            switch source {
-            case .kept:
-                // The record was his before this call and still is; only the
-                // mark goes back to what it was. If that write fails it stays
-                // pending, which restore then finishes.
-                _ = try? journal.update(txn: txn) { $0.restorePending = mine.restorePending }
-            case .fresh:
-                clearRecord(txn)
-            case .moved(let from):
-                // Every older holder gets its record back FIRST; this entry
-                // lets go of his originals only if all of them did. A
-                // duplicate record is harmless (the second restore answers
-                // `back` or `changed`); a lost one is not.
-                var allRewritten = true
-                for entry in from {
-                    do {
-                        try journal.update(txn: entry.txn) {
-                            $0.priorShuffle = entry.priorShuffle
-                            $0.priorRepeat = entry.priorRepeat
-                            $0.restorePending = entry.restorePending
-                        }
-                    } catch {
-                        allRewritten = false
-                    }
-                }
-                if allRewritten { clearRecord(txn) } else { markPending(txn) }
-            }
-            return false
-        }
-
-        guard seams.setShuffle(false) else { return giveUp(shuffleSet: true, repeatSet: false) }
-        guard seams.setRepeat(.off) else { return giveUp(shuffleSet: true, repeatSet: true) }
-        guard isOff(seams.read()) else { return giveUp(shuffleSet: true, repeatSet: true) }
-        // Verified (off, off): an ordinary record again, so a later change of
-        // his is read as his.
-        do { try journal.update(txn: txn) { $0.restorePending = nil } }
-        catch { return giveUp(shuffleSet: true, repeatSet: true) }
-        return true
     }
 
     /// The one guarded restore. Holds the guard's lock throughout; makes at

@@ -71,12 +71,16 @@ struct RESTAPIBackend {
         return parseSearchResults(from: data, types: types, library: library)
     }
 
+    /// One catalogue song by id (review round 2, B2): a malformed id is
+    /// refused before any request, and the answer must be exactly that song,
+    /// since its id goes on to membership, consent and a printed retry.
     func song(id: String) async throws -> CatalogSong {
+        guard isCatalogueSongID(id) else { throw CatalogueSongIDError.malformed(id) }
         let (data, status) = try await get("/v1/catalog/\(storefront)/songs/\(id)")
         guard (200...299).contains(status) else {
             throw APIError.requestFailed(status)
         }
-        return try parseCatalogSong(from: data)
+        return try catalogSongAnswer(requestedID: id, data: data)
     }
 
     // MARK: - Library album lookup (require user token)
@@ -101,8 +105,12 @@ struct RESTAPIBackend {
 
     // MARK: - Library Operations (require user token)
 
-    func addToLibrary(songIDs: [String]) async throws {
+    /// Adds catalogue songs to the library. A WRITE: `consent` must be for
+    /// exactly this add (R1); it is checked and spent before anything is sent.
+    func addToLibrary(songIDs: [String], consent: LibraryAddConsent) async throws {
         guard userToken != nil else { throw AuthError.userTokenRequired }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
+        try consent.consume(for: .addSongs(songIDs, storefront: storefront))
         let ids = songIDs.joined(separator: ",")
         let path = "/v1/me/library?ids%5Bsongs%5D=\(ids)"
         let (_, status) = try await post(path)
@@ -150,10 +158,15 @@ struct RESTAPIBackend {
     }
 
     /// Add catalog songs to a library playlist directly — no add-to-library,
-    /// no sync sleep, no AppleScript title lookup. POST returns 204.
-    func addTracksToPlaylist(playlistID: String, songIDs: [String]) async throws {
+    /// no sync sleep, no AppleScript title lookup. POST returns 204. A WRITE:
+    /// `consent` must be for exactly these songs into the playlist named
+    /// `playlistName` (the one `playlistID` was looked up by).
+    func addTracksToPlaylist(playlistID: String, playlistName: String, songIDs: [String],
+                             consent: LibraryAddConsent) async throws {
         guard userToken != nil else { throw AuthError.userTokenRequired }
         guard !songIDs.isEmpty else { return }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
+        try consent.consume(for: .addCatalogSongsToPlaylist(playlistName, ids: songIDs, storefront: storefront))
         let body = try JSONSerialization.data(withJSONObject: playlistTracksRequestBody(songIDs: songIDs))
         let (_, status) = try await post("/v1/me/library/playlists/\(playlistID)/tracks", body: body)
         guard (200...299).contains(status) else {
@@ -162,10 +175,13 @@ struct RESTAPIBackend {
         }
     }
 
-    /// Create a library playlist (optionally with catalog songs in one call)
-    /// and return its API ID.
-    func createPlaylist(name: String, songIDs: [String] = []) async throws -> String {
+    /// Create a library playlist (optionally with catalog songs in one call,
+    /// which adds them to the library) and return its API ID. A WRITE:
+    /// `consent` must be for exactly this playlist and these songs.
+    func createPlaylist(name: String, songIDs: [String] = [], consent: LibraryAddConsent) async throws -> String {
         guard userToken != nil else { throw AuthError.userTokenRequired }
+        try requireCatalogueSongIDs(songIDs)   // before the consent is spent (review round 3, B2)
+        try consent.consume(for: .createPlaylist(name, ids: songIDs, storefront: storefront))
         let body = try JSONSerialization.data(withJSONObject: playlistCreationRequestBody(name: name, songIDs: songIDs))
         let (data, status) = try await post("/v1/me/library/playlists", body: body)
         guard (200...299).contains(status) else {
@@ -179,16 +195,25 @@ struct RESTAPIBackend {
         return id
     }
 
-    // MARK: - Parsing
+}
 
-    private func parseCatalogSong(from data: Data) throws -> CatalogSong {
-        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        let songData = json?["data"] as? [[String: Any]] ?? []
-        guard let song = songData.first else {
-            throw APIError.noData
-        }
-        return parseCatalogSongObject(song)
+/// The answer to `song(id:)`, strictly (review round 2, B2; pure): exactly one
+/// resource, of type `songs` when it says, whose id is `requestedID`. No
+/// resource is `APIError.noData`; several, or another song (an equivalent, a
+/// different storefront's id), is `CatalogueSongIDError.mismatched`, never the
+/// first one guessed at.
+func catalogSongAnswer(requestedID: String, data: Data) throws -> CatalogSong {
+    let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+    let songData = json?["data"] as? [[String: Any]] ?? []
+    guard let song = songData.first else {
+        throw APIError.noData
     }
+    let returnedID = song["id"] as? String ?? ""
+    guard songData.count == 1, returnedID == requestedID, isCatalogueSongID(returnedID),
+          song["type"] == nil || song["type"] as? String == "songs" else {
+        throw CatalogueSongIDError.mismatched(requested: requestedID, returned: returnedID)
+    }
+    return parseCatalogSongObject(song)
 }
 
 /// Body for POST /v1/me/library/playlists/{id}/tracks (verified against the

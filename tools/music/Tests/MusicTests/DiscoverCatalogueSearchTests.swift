@@ -4,10 +4,11 @@
 // Revision r2 items 1, 2, 3, 6 and 7). `/` opens a search box from any
 // Discover level; Enter reads `slice.search` once, off the input loop, from
 // SpanDAC on this Mac; results drill into an artist's albums and an album's
-// tracks; plays go through Discover's own play and reach SOUND only on a
-// SpanDAC output. On the MusicTUI output the coordinator refuses a play that
-// came from search before anything is added, created, queued or played
-// (ruling 2026-11-03 17:40).
+// tracks; plays go through Discover's own play. Since Anthony's D4
+// (2026-12-20, lifting his ruling of 2026-11-03 17:40) a search play on the
+// MusicTUI output is a Discover play in every way: membership, the planner,
+// the [A]/[Esc] prompt, then a play by identity on the app queue, with no
+// temporary playlist and no copy.
 //
 // Every test drives the real scene over a real `RoutingCoordinator` and the
 // SceneDataRig's fake SpanDAC clients (DiscoverDataRouteTests.swift), with
@@ -99,28 +100,10 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         let routing: RoutingCoordinator
         let status: StatusStore
         let actions: ActionRunner
-        let log: SceneLifecycleLog
         let mac: FakeSpanDACMac
         let lib: FakeAppleLibrary
         let searchGate: OpGate
-    }
-
-    private func lifecycle(_ log: SceneLifecycleLog) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in log.create(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { log.play($0) }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }),
-            readCountByPersistentID: { _ in 100 },
-            confirmReadByPersistentID: { _ in discoverConfirmedToken },
-            readContainerTrackIDsByPersistentID: { log.mac?.containerTrackIDs($0) },
-            readTracksByPersistentID: { hexes in
-                guard let mac = log.mac else { throw Stop.stop }
-                return try mac.library.persistentIDReader.tracks(persistentIDs: hexes)
-            })
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
+        let queue: DiscoverQueueRecorder
     }
 
     private func fixture(output: PlaybackMode, accepted: Bool = true, artists: Bool = true) -> Fixture {
@@ -175,19 +158,20 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         let routing = rig.coordinator()
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let log = SceneLifecycleLog()
         let lib = FakeAppleLibrary()
         lib.catalogue["s1"] = ("Song One", "Artist One", "Album One")
         lib.catalogue["777"] = ("Rail Song", "Rail Artist", "Some Album")
+        for id in Self.albumOneIDs { lib.catalogue[id] = ("Track \(id)", "Artist One", "Album One") }
         let mac = FakeSpanDACMac(library: lib)
-        log.mac = mac
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: lifecycle(log), routing: routing,
+                                  routing: routing,
                                   opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         return Fixture(rig: rig, scene: scene, routing: routing, status: status, actions: actions,
-                       log: log, mac: mac, lib: lib, searchGate: gate)
+                       mac: mac, lib: lib, searchGate: gate, queue: queue)
     }
 
     private func ticks(_ f: Fixture, until done: () -> Bool, file: StaticString = #filePath, line: UInt = #line) {
@@ -234,12 +218,10 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
     private var isSearch: (Fixture) -> Bool { { if case .search = $0.scene.currentLevel { return true }; return false } }
 
     /// Nothing added, created, ensured or played: no SpanDAC library op, no
-    /// Music.app library event, nothing through the Discover lifecycle.
+    /// Music.app library event.
     private func assertNoLibraryOrPlay(_ f: Fixture, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(f.mac.allOps, [], "a SpanDAC library op was sent", file: file, line: line)
         XCTAssertEqual(f.lib.events, [], "Music.app's library was touched", file: file, line: line)
-        XCTAssertEqual(f.log.created, [], "the lifecycle created a container", file: file, line: line)
-        XCTAssertEqual(f.log.played, [], "the lifecycle played", file: file, line: line)
         XCTAssertFalse(f.rig.sent.contains { $0.op.hasPrefix("slice.library") }, "a library op reached a client",
                        file: file, line: line)
     }
@@ -350,9 +332,12 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
                        "not the sentence an ordinary Discover play of the same album posts")
     }
 
-    // MARK: - The MusicTUI output refuses at the coordinator
+    // MARK: - D4: on the MusicTUI output a search play is a Discover play
 
-    func testOnTheMusicTUIOutputASearchSongRefusesBeforeAnyAdd() {
+    /// A search song not in the library, on AirPlay / plain Mac: [A] adds
+    /// exactly it and it plays by identity on the app queue; nothing is
+    /// queued on a Companion player and no container is made.
+    func testOnTheMusicTUIOutputASearchSongIsAddedWithConsentAndPlaysByIdentity() {
         let f = fixture(output: .musicApp)
         loadRails(f)
         search(f)
@@ -361,9 +346,77 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         _ = f.scene.handle(.enter)
         drain(f.actions)
 
-        XCTAssertEqual(f.status.current()?.text, searchPlaysOnSpanDACOnly)
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [["s1"]])
+        XCTAssertEqual(f.queue.hexes, [[f.lib.owned["s1"]!]], "not played by identity on the app queue")
+        XCTAssertEqual(f.status.current()?.text, "Playing Song One")
+        XCTAssertEqual(f.rig.sent("slice.queue").count, 0, "queued on a Companion player")
+        XCTAssertEqual(f.mac.ops("slice.libraryEnsurePlaylist").count, 0)
+    }
+
+    /// The same song already in the library: plays with no prompt and no add.
+    func testOnTheMusicTUIOutputAnOwnedSearchSongPlaysWithNoAdd() {
+        let f = fixture(output: .musicApp)
+        f.scene.libraryAddConsent = { _ in XCTFail("asked for an owned song"); return nil }
+        f.lib.own(catalogueID: "s1", name: "Song One", artist: "Artist One", album: "Album One")
+        loadRails(f)
+        search(f)
+        _ = f.scene.handle(.down)
+        _ = f.scene.handle(.down)                       // Song One
+        _ = f.scene.handle(.enter)
+        drain(f.actions)
+
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0)
+        XCTAssertEqual(f.queue.hexes, [[f.lib.owned["s1"]!]])
+    }
+
+    /// R1 sweep: no one to say yes: nothing is added and nothing plays.
+    func testR1WithoutConsentOnTheMusicTUIOutputASearchSongAddsNothing() {
+        let f = fixture(output: .musicApp)
+        f.scene.libraryAddConsent = nil
+        loadRails(f)
+        search(f)
+        _ = f.scene.handle(.down)
+        _ = f.scene.handle(.down)                       // Song One
+        _ = f.scene.handle(.enter)
+        drain(f.actions)
+
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(f.queue.plays.count, 0)
+        XCTAssertEqual(f.status.current()?.text,
+                       libraryConsentRequiredLine(.addSongs(title: "Song One", ids: ["s1"])))
+    }
+
+    /// `p` on a whole search album: added with consent, played in album order
+    /// by identity, Music's shuffle off first (D3).
+    func testOnTheMusicTUIOutputAWholeSearchAlbumIsAddedWithConsentAndPlaysInOrder() {
+        let f = fixture(output: .musicApp)
+        loadRails(f)
+        search(f)
+        _ = f.scene.handle(.down)                       // Album One
+        _ = f.scene.handle(.char("p"))
+        drain(f.actions)
+
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [Self.albumOneIDs])
+        XCTAssertEqual(f.queue.hexes, [Self.albumOneIDs.map { f.lib.owned[$0]! }], "not in album order")
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
-        assertNoLibraryOrPlay(f)
+    }
+
+    /// A track of an album opened from search plays from there to the end,
+    /// through the same consent and the same play by identity.
+    func testOnTheMusicTUIOutputATrackOfASearchAlbumPlaysFromThere() {
+        let f = fixture(output: .musicApp)
+        loadRails(f)
+        search(f)
+        _ = f.scene.handle(.down)                       // Album One
+        _ = f.scene.handle(.enter)
+        ticks(f, until: { f.scene.trackRows.map(\.id) == Self.albumOneIDs })
+        _ = f.scene.handle(.down)                       // a2
+        _ = f.scene.handle(.enter)
+        drain(f.actions)
+
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").map { $0["ids"] as? [String] ?? [] }, [["a2", "a3"]])
+        XCTAssertEqual(f.queue.hexes, [["a2", "a3"].map { f.lib.owned[$0]! }])
+        XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
     }
 
     /// P7 (D3): on the Mac DAC route the same search song is added to the
@@ -383,35 +436,23 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0, "nothing is queued on a SpanDAC player")
     }
 
-    func testOnTheMusicTUIOutputAWholeSearchAlbumRefusesBeforeAnyAdd() {
+    /// R1 sweep: a search song on the Mac DAC route with no consent adds
+    /// nothing and plays nothing.
+    func testR1WithoutConsentOnTheMacRouteASearchSongAddsNothing() {
         let f = fixture(output: .musicApp)
+        f.scene.libraryAddConsent = nil
+        f.routing.macRouteStore.set(true)
         loadRails(f)
         search(f)
-        _ = f.scene.handle(.down)                       // Album One
-        _ = f.scene.handle(.char("p"))
-        drain(f.actions)
-
-        XCTAssertEqual(f.status.current()?.text, searchPlaysOnSpanDACOnly)
-        XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
-        assertNoLibraryOrPlay(f)
-    }
-
-    /// A track of an album opened from search plays from the album's
-    /// `.tracks` frame, which carries the search origin: refused too.
-    func testOnTheMusicTUIOutputATrackOfASearchAlbumRefusesBeforeAnyAdd() {
-        let f = fixture(output: .musicApp)
-        loadRails(f)
-        search(f)
-        _ = f.scene.handle(.down)                       // Album One
-        _ = f.scene.handle(.enter)
-        ticks(f, until: { f.scene.trackRows.map(\.id) == Self.albumOneIDs })
-        _ = f.scene.handle(.down)                       // a2
+        _ = f.scene.handle(.down)
+        _ = f.scene.handle(.down)                       // Song One
         _ = f.scene.handle(.enter)
         drain(f.actions)
 
-        XCTAssertEqual(f.status.current()?.text, searchPlaysOnSpanDACOnly)
+        XCTAssertEqual(f.mac.ops("slice.libraryAdd").count, 0, "added without consent")
+        XCTAssertEqual(f.status.current()?.text,
+                       libraryConsentRequiredLine(.addSongs(title: "Song One", ids: ["s1"])))
         XCTAssertEqual(f.rig.sent("slice.queue").count, 0)
-        assertNoLibraryOrPlay(f)
     }
 
     /// The control: an ordinary Discover rail song on the MusicTUI output
@@ -432,7 +473,7 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
 
     /// A play pressed on the SpanDAC output, held behind another action,
     /// admitted after a switch to the MusicTUI output: refused, nothing added.
-    /// The keypress stamp catches it first, before the search origin does.
+    /// The keypress stamp catches it.
     func testAHeldSearchPlayAdmittedAfterASwitchToTheMusicTUIOutputRefuses() throws {
         let f = fixture(output: .source)
         loadRails(f)
@@ -473,32 +514,23 @@ final class DiscoverCatalogueSearchTests: XCTestCase {
         assertNoLibraryOrPlay(f)
     }
 
-    /// The coordinator itself: a search-origin play on the MusicTUI output
-    /// never reaches its body, and admits no play; the same play without the
-    /// flag reaches `.add` (control); on a SpanDAC output it reaches `source`.
-    func testTheCoordinatorRefusesASearchOriginPlayOnTheMusicTUIOutputBeforeItsBody() throws {
+    /// The coordinator itself (D4): a search play on the MusicTUI output with
+    /// Companion data reaches the catalogue `.add` path, admitted, exactly as
+    /// a Discover play; on a Companion output it reaches `source`.
+    func testTheCoordinatorRoutesASearchPlayAsADiscoverPlay() throws {
         let rig = SceneDataRig(output: .musicApp, accepted: true)
         let routing = rig.coordinator()
         var paths: [MusicTUIPlayPath] = []
         let serial = routing.playSerial
-
-        XCTAssertThrowsError(try routing.perform(.discoverTrackPlay, expecting: routing.stamp,
-                                                 origin: .spandacCatalogue, searchOrigin: true,
-                                                 musicApp: { paths.append($0) },
-                                                 source: { _ in XCTFail("source ran") }, unaffected: {})) {
-            XCTAssertEqual(($0 as? ActionError)?.message, searchPlaysOnSpanDACOnly)
-        }
-        XCTAssertEqual(paths, [], "the MusicTUI body ran for a search play")
-        XCTAssertEqual(routing.playSerial, serial, "a refused search play was admitted")
-
         try routing.perform(.discoverTrackPlay, expecting: routing.stamp, origin: .spandacCatalogue,
-                            musicApp: { paths.append($0) }, source: { _ in }, unaffected: {})
-        XCTAssertEqual(paths, [.add], "an ordinary Discover play lost its old path")
+                            musicApp: { paths.append($0) }, source: { _ in XCTFail("source ran") }, unaffected: {})
+        XCTAssertEqual(paths, [.add])
+        XCTAssertEqual(routing.playSerial, serial + 1)
 
         let spandac = SceneDataRig(output: .source, accepted: true).coordinator()
         var sourced = 0
         try spandac.perform(.discoverPlayAll, expecting: spandac.stamp, origin: .spandacDiscoverContainer,
-                            searchOrigin: true, musicApp: { _ in XCTFail("MusicTUI body ran") },
+                            musicApp: { _ in XCTFail("MusicTUI body ran") },
                             source: { _ in sourced += 1 }, unaffected: {})
         XCTAssertEqual(sourced, 1)
     }

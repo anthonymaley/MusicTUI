@@ -239,7 +239,8 @@ func cliSpanDACDataNotReadySentence(_ readiness: SourceReadiness) -> String {
 /// nothing here ever sends a request to a SpanDAC output: the MusicTUI output
 /// is what plays.
 func musicTUIPlayCommand(_ path: MusicTUIPlayPath, args: [String], playlist: String?, album: String?,
-                         song: String?, artist: String?, json: Bool, env: CLIBridgeEnv) throws {
+                         song: String?, artist: String?, json: Bool, env: CLIBridgeEnv,
+                         policy: CLILibraryAddPolicy = .none) throws {
     let form = PlayForm(args: args, playlist: playlist, album: album, song: song, artist: artist)
     try refuseNamedFormMisuse(args: args, playlist: playlist, album: album, song: song, artist: artist)
     // The stamp: what this command routed on, before any read.
@@ -287,7 +288,7 @@ func musicTUIPlayCommand(_ path: MusicTUIPlayPath, args: [String], playlist: Str
         case (.add, .queue(.catalogueQueue(let ids))) where ids.count == 1:
             let request = CLIMusicTUICataloguePlayRequest(catalogueID: ids[0], title: row.title, artist: row.artist,
                                                           album: row.album.isEmpty ? nil : row.album,
-                                                          resultNumber: index, json: json)
+                                                          resultNumber: index, json: json, policy: policy)
             try cliMusicTUIMutation(env: env) { try env.cataloguePlay.play(request, env: env) }
         default:
             // The row's origin and the path disagree: refuse, never guess.
@@ -297,7 +298,7 @@ func musicTUIPlayCommand(_ path: MusicTUIPlayPath, args: [String], playlist: Str
     case (.add, .catalogLink):
         guard let id = appleMusicSongID(from: args[0]) else { throw ActionError(message: pickASpanDACOutput) }
         let request = CLIMusicTUICataloguePlayRequest(catalogueID: id, title: nil, artist: nil, album: nil,
-                                                      resultNumber: nil, json: json)
+                                                      resultNumber: nil, json: json, policy: policy)
         try cliMusicTUIMutation(env: env) { try env.cataloguePlay.play(request, env: env) }
 
     default:

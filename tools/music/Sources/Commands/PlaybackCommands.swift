@@ -34,10 +34,19 @@ struct Play: ParsableCommand {
     @Option(name: .long, help: "Artist name") var artist: String?
     @Flag(name: .long, help: "Output JSON") var json = false
     @Flag(name: [.customShort("v"), .customLong("verbose")], help: "Show diagnostic output") var verboseFlag = false
+    @Flag(name: .customLong("add-to-library"),
+          help: "If the song isn't in your library, add it so it can play. Without this flag such a play is refused (exit code 7) and nothing is added.")
+    var addToLibrary = false
+    @Flag(name: .customLong("listen-on-mac"),
+          help: "Listen on this Mac without adding to your library (MusicTUI Companion, AAC; pauses MusicTUI). Takes a song link or a search result number. music output return goes back.")
+    var listenOnMac = false
 
     func run() throws {
         try runPlay(args: args, playlist: playlist, album: album, song: song, artist: artist, json: json,
-                    verbose: verboseFlag, env: .live(), musicAppDeps: .live)
+                    verbose: verboseFlag, env: .live(),
+                    musicAppDeps: .live(policy: CLILibraryAddPolicy(addToLibrary: addToLibrary,
+                                                                     listenOnMac: listenOnMac)),
+                    policy: CLILibraryAddPolicy(addToLibrary: addToLibrary, listenOnMac: listenOnMac))
     }
 }
 
@@ -51,13 +60,19 @@ struct PlayMusicAppDeps {
 
     /// The shipped re-resolve, moved verbatim: a bounded local play by title
     /// and artist, then the catalogue add-and-play, else the shipped failure.
-    static var live: PlayMusicAppDeps {
+    static var live: PlayMusicAppDeps { live(policy: .none) }
+
+    /// `policy`: `--add-to-library` (R1). Without it a row not in the library
+    /// is refused with exit code 7 and nothing is added.
+    static func live(policy: CLILibraryAddPolicy) -> PlayMusicAppDeps {
         PlayMusicAppDeps(
             readSongs: { try ResultCache().readSongs() },
             resolveIndexed: { song, index in
                 let backend = AppleScriptBackend()
                 if try !playSongBoundedOrReportFailure(backend: backend, title: song.title, artist: song.artist) {
-                    if try !addCatalogSongAndPlay(backend: backend, query: "\(song.title) \(song.artist)", title: song.title, artist: song.artist) {
+                    if try !addCatalogSongAndPlay(backend: backend, query: "\(song.title) \(song.artist)",
+                                                  title: song.title, artist: song.artist,
+                                                  policy: policy, surface: .cliPlayIndex) {
                         print("'\(song.title)' not in library. Run: music add \(index)")
                         throw ExitCode.failure
                     }
@@ -71,20 +86,30 @@ struct PlayMusicAppDeps {
 /// `playViaMusicApp` (no closure override, R2), under the output lock; the
 /// Bridge branch is `bridgePlayCommand` (CLIBridgePlay.swift).
 func runPlay(args: [String], playlist: String?, album: String?, song: String?, artist: String?,
-             json: Bool, verbose: Bool = false, env: CLIBridgeEnv, musicAppDeps: PlayMusicAppDeps) throws {
+             json: Bool, verbose: Bool = false, env: CLIBridgeEnv, musicAppDeps: PlayMusicAppDeps,
+             policy: CLILibraryAddPolicy = .none) throws {
     try cliDispatch(playAction(args: args, playlist: playlist, album: album, song: song, artist: artist),
                     json: json, env: env,
+                    // --listen-on-mac starts (or replaces) a listening session
+                    // instead of any play: nothing routes to MusicTUI.
+                    listenFirst: policy.listenOnMac ? {
+                        try runPlayListenOnMac(args: args, playlist: playlist, album: album, song: song,
+                                               artist: artist, json: json, addToLibrary: policy.addToLibrary,
+                                               env: env)
+                        return true
+                    } : nil,
                     origin: {
                         try cliPlayOrigin(PlayForm(args: args, playlist: playlist, album: album, song: song,
                                                    artist: artist), env: env)
                     },
                     musicApp: {
                         try playViaMusicApp(args: args, playlist: playlist, album: album, song: song,
-                                            artist: artist, json: json, verbose: verbose, deps: musicAppDeps)
+                                            artist: artist, json: json, verbose: verbose, deps: musicAppDeps,
+                                            policy: policy)
                     },
                     musicTUI: { path in
                         try musicTUIPlayCommand(path, args: args, playlist: playlist, album: album, song: song,
-                                                artist: artist, json: json, env: env)
+                                                artist: artist, json: json, env: env, policy: policy)
                     },
                     bridge: {
                         try bridgePlayCommand($0, args: args, playlist: playlist, album: album, song: song,
@@ -96,7 +121,8 @@ func runPlay(args: [String], playlist: String?, album: String?, song: String?, a
 /// cache through `deps.readSongs`, refuses a Bridge row (`musicAppIndexRoute`,
 /// S3), and re-resolves any other row through `deps.resolveIndexed`.
 func playViaMusicApp(args: [String], playlist: String?, album: String?, song: String?, artist: String?,
-                     json: Bool, verbose verboseFlag: Bool, deps: PlayMusicAppDeps) throws {
+                     json: Bool, verbose verboseFlag: Bool, deps: PlayMusicAppDeps,
+                     policy: CLILibraryAddPolicy = .none) throws {
         Music.verbose = verboseFlag
         Music.isJSON = json
         let backend = AppleScriptBackend()
@@ -149,7 +175,8 @@ func playViaMusicApp(args: [String], playlist: String?, album: String?, song: St
             }
 
             let query = [song, artist].compactMap { $0 }.joined(separator: " ")
-            if try addCatalogSongAndPlay(backend: backend, query: query, title: song, artist: artist) {
+            if try addCatalogSongAndPlay(backend: backend, query: query, title: song, artist: artist,
+                                         policy: policy, surface: .cliPlayQuery) {
                 showNowPlaying(json: json, waitForPlay: true)
                 return
             }
@@ -202,7 +229,9 @@ func playViaMusicApp(args: [String], playlist: String?, album: String?, song: St
                 backend: backend,
                 query: "\(title) \(artist)",
                 title: title,
-                artist: artist
+                artist: artist,
+                policy: policy,
+                surface: .cliPlayQuery
             )
         }
 
@@ -210,7 +239,7 @@ func playViaMusicApp(args: [String], playlist: String?, album: String?, song: St
         if !args.isEmpty {
             if args.count == 1,
                let catalogID = appleMusicSongID(from: args[0]) {
-                if try addCatalogSongIDAndPlay(backend: backend, id: catalogID) {
+                if try addCatalogSongIDAndPlay(backend: backend, id: catalogID, policy: policy) {
                     showNowPlaying(json: json, waitForPlay: true)
                     return
                 }
@@ -579,10 +608,15 @@ func libraryRowsMatchingTitle(run: ScriptRunner, title: String) -> [LibraryRowId
 /// already owned. This snapshots the matching rows BEFORE the add, so the row
 /// that appears is identified by set difference and then narrowed by artist and
 /// album, and refuses rather than guessing when two new rows remain plausible.
+///
+/// `resolveAttempts`: the resolver's budget. An add waits for its row (20);
+/// a play of a song already owned, with no add (R1's `playOwned`), uses 1,
+/// since no new row is coming (one read, one 0.5 s wait, the final read).
 func addCatalogRowAndPlayBounded(backend: AppleScriptBackend,
                                  title: String,
                                  artist: String,
                                  album: String,
+                                 resolveAttempts: Int = 20,
                                  addToLibrary: () throws -> Void) throws -> Bool {
     // Refuse BEFORE the irreversible add. A baseline we could not read is not
     // an empty baseline, and adding on top of one would let a pre-existing row
@@ -596,7 +630,7 @@ func addCatalogRowAndPlayBounded(backend: AppleScriptBackend,
 
     let resolution = withStatus("Syncing library...") {
         resolveAddedCatalogRow(
-            title: title, artist: artist, album: album, idsBefore: before,
+            title: title, artist: artist, album: album, idsBefore: before, attempts: resolveAttempts,
             readRows: { libraryRowsMatchingTitle(backend: backend, title: title) },
             wait: { seconds in
                 try? syncRun { try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
@@ -664,6 +698,12 @@ enum SpanDACCataloguePlayOutcome: Equatable {
     /// The add was sent and its outcome is unknown. Nothing played, nothing is
     /// retried by itself; the next request for this song reconciles first.
     case outcomeUnknown(title: String)
+    /// Not in the library (by identity), and no consent to add it was given
+    /// (R1). Nothing was added and nothing played. The request says exactly
+    /// what the add would be; a consent minted for it
+    /// (`LibraryAddConsent.fromConsentPrompt` / `.fromAddToLibraryFlag`) lets
+    /// the same play go ahead.
+    case needsConsent(LibraryAddConsentRequest)
 }
 
 /// AppleScript and time, for the add-then-play path. The live value reaches
@@ -733,10 +773,17 @@ final class SpanDACCataloguePlayer {
         lock.lock(); defer { lock.unlock() }; return unknown[catalogueID] != nil
     }
 
-    func play(_ song: SpanDACCatalogueSong, library: SpanDACLibraryAdding) -> SpanDACCataloguePlayOutcome {
+    /// `consent`: the person's yes to adding THIS song (R1). Nil: a song
+    /// already in the library plays by its identity exactly as before, and
+    /// one that is not answers `.needsConsent` with nothing added.
+    func play(_ song: SpanDACCatalogueSong, library: SpanDACLibraryAdding,
+              consent: LibraryAddConsent? = nil) -> SpanDACCataloguePlayOutcome {
         let id = song.catalogueID
         let label = song.title ?? "that song"
-        guard library.canAdd else { return .refused(updateSpanDACToPlayOnMusicTUI) }
+        // The reads are what an owned song needs; the consent capability is
+        // asked only before a write (below), so an older Companion still plays
+        // what he owns.
+        guard library.offersLibraryReads else { return .refused(updateSpanDACToPlayOnMusicTUI) }
 
         // (1) Already owned, by identity. After an add whose outcome was
         // unknown, this is the reconciliation: the add landed, so nothing is
@@ -748,6 +795,15 @@ final class SpanDACCataloguePlayer {
             return playByIdentity(found, song: song)
         case .success(nil): break
         }
+
+        // Not owned (or not provably): adding it needs his yes (R1). Refused
+        // here, before the baseline read and before any write.
+        guard let consent else {
+            return .needsConsent(.addSongs(title: label, ids: [id]))
+        }
+        // library.consent_v1 is required (Phase 2): no write from a play goes
+        // to a Companion that cannot check the consent.
+        guard library.consentValidated else { return .refused(updateCompanionToAddFromHere) }
 
         // The baseline: the one taken before the FIRST add, if there was one.
         lock.lock(); let earlier = unknown[id]; lock.unlock()
@@ -765,7 +821,9 @@ final class SpanDACCataloguePlayer {
 
         // (2) The add. Never retried here.
         do {
-            try library.add(catalogueIDs: [id])
+            try library.add(catalogueIDs: [id], consent: consent)
+        } catch let refusal as LibraryAddConsentError {
+            return .refused(refusal.localizedDescription)
         } catch SpanDACLibraryOpError.outcomeUnknown {
             lock.lock(); unknown[id] = .some(baseline); lock.unlock()
             return .outcomeUnknown(title: label)
@@ -852,11 +910,17 @@ final class SpanDACCataloguePlayer {
     }
 }
 
+/// The catalogue fallback of `music play`: find the song in the catalogue and
+/// play it. R1: the add happens only under `--add-to-library`
+/// (`playCatalogSongGated`); without it a song not in the library refuses
+/// with exit code 7.
 func addCatalogSongAndPlay(
     backend: AppleScriptBackend,
     query: String,
     title: String,
-    artist: String?
+    artist: String?,
+    policy: CLILibraryAddPolicy,
+    surface: PlaybackSurface
 ) throws -> Bool {
     let auth = AuthManager()
     let devToken: String
@@ -889,12 +953,11 @@ func addCatalogSongAndPlay(
     } ?? songs[0]
 
     verbose("catalog fallback matched \"\(selected.title)\" by \"\(selected.artist)\"")
-    return try addCatalogRowAndPlayBounded(
-        backend: backend, title: selected.title, artist: selected.artist, album: selected.album,
-        addToLibrary: { try syncRun { try await api.addToLibrary(songIDs: [selected.id]) } })
+    return try playCatalogSongGated(api: api, backend: backend, song: selected, surface: surface, policy: policy)
 }
 
-func addCatalogSongIDAndPlay(backend: AppleScriptBackend, id: String) throws -> Bool {
+/// `music play <Apple Music song link>` on Music.app. R1 as above.
+func addCatalogSongIDAndPlay(backend: AppleScriptBackend, id: String, policy: CLILibraryAddPolicy) throws -> Bool {
     let auth = AuthManager()
     let devToken: String
     let userToken: String
@@ -912,36 +975,36 @@ func addCatalogSongIDAndPlay(backend: AppleScriptBackend, id: String) throws -> 
     let api = RESTAPIBackend(developerToken: devToken, userToken: userToken, storefront: auth.storefront())
     let song = try syncRun { try await api.song(id: id) }
     verbose("catalog URL matched \"\(song.title)\" by \"\(song.artist)\"")
-    return try addCatalogRowAndPlayBounded(
-        backend: backend, title: song.title, artist: song.artist, album: song.album,
-        addToLibrary: { try syncRun { try await api.addToLibrary(songIDs: [song.id]) } })
+    return try playCatalogSongGated(api: api, backend: backend, song: song, surface: .cliSongLink, policy: policy)
 }
 
 /// The song id an Apple Music link names, or nil. Two forms:
 /// - `…/album/<slug>/<albumID>?i=<songID>`: the `i` query item (checked first).
 /// - `https://music.apple.com/<sf>/song[/<slug>]/<songID>`: `<sf>` is any two
 ///   letters, the query string is ignored, and empty path segments (doubled
-///   slashes) are skipped. The id must be all ASCII digits; anything else is
-///   refused rather than guessed. Album, playlist, artist and station paths
-///   never match here.
+///   slashes) are skipped. Album, playlist, artist and station paths never
+///   match here.
+/// Both forms need the host `music.apple.com`, and the id must be a catalogue
+/// song id (`isCatalogueSongID`: bounded ASCII decimal digits, review round 2
+/// B2); anything else is refused rather than guessed. An `i` item that is
+/// present but malformed, or repeated, refuses the link outright: it is never
+/// skipped in favour of another reading.
 func appleMusicSongID(from value: String) -> String? {
     guard value.contains("music.apple.com"),
-          let components = URLComponents(string: value) else {
+          let components = URLComponents(string: value),
+          components.host?.lowercased() == "music.apple.com" else {
         return nil
     }
-    if let itemID = components.queryItems?.first(where: { $0.name == "i" })?.value,
-       !itemID.isEmpty {
+    if let items = components.queryItems?.filter({ $0.name == "i" }), !items.isEmpty {
+        guard items.count == 1, let itemID = validCatalogueSongID(items[0].value) else { return nil }
         return itemID
     }
-    guard components.host == "music.apple.com" else { return nil }
     let segments = components.path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
     guard segments.count == 3 || segments.count == 4,
           segments[0].count == 2,
           segments[0].allSatisfy({ $0.isASCII && $0.isLetter }),
           segments[1] == "song",
-          let id = segments.last,
-          !id.isEmpty,
-          id.allSatisfy({ $0.isASCII && $0.isNumber }) else {
+          let id = validCatalogueSongID(segments.last) else {
         return nil
     }
     return id
@@ -1238,7 +1301,10 @@ struct Seek: ParsableCommand {
 /// (a `ValidationError`), the Bridge body in D5's failure form.
 func runSeek(position: String, json: Bool, env: CLIBridgeEnv,
              musicApp: (String, Bool) throws -> Void = seekViaMusicApp) throws {
-    try cliDispatch(.seek, json: json, env: env, musicApp: { try musicApp(position, json) },
+    try cliDispatch(.seek, json: json, env: env,
+                    // Listening on this Mac: the engine seeks (Option B §2.2).
+                    listenFirst: { try cliListenSeek(position: position, json: json, env: env) },
+                    musicApp: { try musicApp(position, json) },
                     bridge: { try bridgeSeekCommand($0, position: position, json: json, env: env) })
 }
 

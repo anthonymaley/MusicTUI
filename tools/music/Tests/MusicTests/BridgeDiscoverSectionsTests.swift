@@ -293,20 +293,11 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         let web = SectionWebService()
         let scene = DiscoverScene(feed: web.feed(), status: status, actions: actions,
                                   api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                                  lifecycle: lifecycle(), routing: rig.coordinator(),
+                                  routing: rig.coordinator(),
                                   opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         return Scene(scene: scene, status: status, actions: actions, web: web)
-    }
-
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
     }
 
     private func advertisingRig(output: PlaybackMode) -> SceneDataRig {
@@ -379,12 +370,12 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         XCTAssertEqual(s.web.urls, [])
     }
 
-    /// A section album under SpanDAC data on the MusicTUI output takes the
-    /// album clean-up path like any Discover album (album-cleanup W). This
-    /// lifecycle wires no play-from-here seams, so `p` on a Top Albums row and
-    /// on a Recently Added album refuses with the not-wired line, with no
-    /// library op and no queue sent to any SpanDAC: nothing falls back to an
-    /// add. The wired path is `DiscoverAlbumRoutingTests`.
+    /// A section album under SpanDAC data on the MusicTUI output plays like any
+    /// Discover album (Option B: membership, then add with his yes, then the
+    /// app queue). This rig's Companion does not advertise the library ops, so
+    /// `p` on a Top Albums row and on a Recently Added album refuses with the
+    /// update line, with no library op and no queue sent to any SpanDAC:
+    /// nothing falls back to an add. The full path is `DiscoverAlbumRoutingTests`.
     func testASectionAlbumOnTheMusicTUIOutputTakesTheAlbumPathAndFallsBackToNothing() throws {
         let rig = advertisingRig(output: .musicApp)
         rig.replies["slice.containerTracks"] = """
@@ -401,7 +392,7 @@ final class BridgeDiscoverSectionsTests: XCTestCase {
         for album in [topAlbum, addedAlbum] {
             s.scene.playAllFromRail(album)
             drain(s.actions)
-            XCTAssertEqual(s.status.current()?.text, pickASpanDACOutput, album.id)
+            XCTAssertEqual(s.status.current()?.text, updateSpanDACToPlayOnMusicTUI, album.id)
         }
         let mutations = rig.sent.filter { $0.op.hasPrefix("slice.library") || $0.op == "slice.queue" }
         XCTAssertEqual(mutations.map(\.op), [], "the album reached the library or a queue")
@@ -526,17 +517,6 @@ final class BridgeDiscoverGenresTests: XCTestCase {
 
     // MARK: The scene
 
-    private func lifecycle() -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
-
     private func rig(_ capabilities: [String]) -> SceneDataRig {
         let rig = SceneDataRig(output: .source, accepted: true)
         rig.replies["slice.status"] = R.status(capabilities)
@@ -550,9 +530,12 @@ final class BridgeDiscoverGenresTests: XCTestCase {
 
     private func scene(_ rig: SceneDataRig) -> DiscoverScene {
         let status = StatusStore()
-        return DiscoverScene(feed: SectionWebService().feed(), status: status, actions: ActionRunner(status: status),
+        let scene = DiscoverScene(feed: SectionWebService().feed(), status: status, actions: ActionRunner(status: status),
                              api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                             lifecycle: lifecycle(), routing: rig.coordinator(), opener: SceneRecordingOpener())
+                             routing: rig.coordinator(), opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
+        return scene
     }
 
     private func settle(_ s: DiscoverScene, seconds: Double = 5, until check: () -> Bool) {

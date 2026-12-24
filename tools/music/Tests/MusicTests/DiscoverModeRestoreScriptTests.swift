@@ -410,7 +410,8 @@ final class DiscoverModeRestoreScriptTests: XCTestCase {
 
     func testTheLiveSeamRunsOneScriptPerAttempt() {
         var scripts: [String] = []
-        let seams = DiscoverModeGuard.Seams.live(backend: AppleScriptBackend(), run: { scripts.append($0); return "back" })
+        let run: ScriptRunner = { scripts.append($0); return "back" }
+        let seams = DiscoverModeGuard.Seams(restore: { discoverModeRestore(run: run, $0) })
         let req = request(ours: .known([hexA]))
         XCTAssertEqual(seams.restore(req), .back)
         XCTAssertEqual(scripts, [discoverModeRestoreScript(req)])

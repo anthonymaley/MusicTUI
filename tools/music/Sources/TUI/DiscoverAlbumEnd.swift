@@ -18,7 +18,7 @@ import Foundation
 /// The end line for an album entry whose songs are all terminal, or nil when
 /// there is nothing to say (every song was already his). Posting rules (1.7):
 /// kept songs only, or every song removed -> `.progress` (quiet, not an
-/// error); anything left (an `uncertain` song) -> `.outcome(.refused(kept + " " + left))`.
+/// error); anything left (an `uncertain` song) -> `.refused(kept + " " + left)`.
 func discoverAlbumEndToast(_ entry: DiscoverCopyEntry) -> DiscoverToast? {
     let songs = entry.songs ?? []
     let album = entry.title
@@ -30,7 +30,7 @@ func discoverAlbumEndToast(_ entry: DiscoverCopyEntry) -> DiscoverToast? {
         let text = kept.isEmpty
             ? leftText
             : discoverAlbumKeptText(kept: kept, album: album, removed: removed) + " " + leftText
-        return .outcome(.refused(text), title: album)
+        return .refused(text)
     }
     if !kept.isEmpty {
         return .progress(discoverAlbumKeptText(kept: kept, album: album, removed: removed))
@@ -47,8 +47,8 @@ func discoverAlbumEndToast(_ entry: DiscoverCopyEntry) -> DiscoverToast? {
 /// every item runs on the action queue.
 final class DiscoverAlbumCleaner {
     struct Seams {
-        var journal: DiscoverCopyJournalStore
-        var beforeSet: DiscoverBeforeSetStore
+        var journal: DiscoverRecoveryJournal
+        var beforeSet: DiscoverBeforeSetReading
         /// A4's `DiscoverOwnedSongDeleter.run`: the only thing that can delete a song.
         var guardSong: (_ txn: String, _ position: Int) -> DiscoverSongGuardOutcome
         var enqueue: (@escaping () -> Void) -> Void      // the action queue
@@ -230,7 +230,7 @@ final class DiscoverAlbumCleaner {
 /// then only `.deleted` / `.alreadyGone` start the song phase. `.spared`,
 /// `.kept` and `.failed` touch no song.
 @discardableResult
-func discoverAlbumHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverCopyJournalStore,
+func discoverAlbumHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverRecoveryJournal,
                             restoreModes: (String) -> Void, readopt: (String, String) -> Void,
                             cleaner: DiscoverAlbumCleaner) -> DiscoverCopyDeleteResult {
     let result = discoverCopyHandleEnd(txn: txn, deleter: deleter, journal: journal,

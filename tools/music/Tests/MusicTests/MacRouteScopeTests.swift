@@ -1,8 +1,9 @@
 // tools/music/Tests/MusicTests/MacRouteScopeTests.swift
 //
 // Score step P7 (mac-route-plan.md 3.9, D3, ruling 2026-11-14 17:21): on the
-// Mac DAC route a search play takes the catalogue `.add` path instead of being
-// refused; the DJ's artist mix stays iPhone/iPad only, said plainly; a station
+// Mac DAC route a search play takes the catalogue `.add` path; since
+// Anthony's D4 (2026-12-20) it does on every MusicTUI output, as any Discover
+// play; the DJ's artist mix stays iPhone/iPad only, said plainly; a station
 // moves the fence and its line never claims "converted" without a delivered
 // rate. Fakes only: temp stores, a scripted rate transport, a fake Music.
 import XCTest
@@ -19,35 +20,43 @@ final class MacRouteScopeTests: XCTestCase {
         var paths: [MusicTUIPlayPath] = []
         let serial = routing.playSerial
         try routing.perform(.discoverTrackPlay, expecting: routing.stamp, origin: .spandacCatalogue,
-                            searchOrigin: true, musicApp: { paths.append($0) },
+                            musicApp: { paths.append($0) },
                             source: { _ in XCTFail("source ran") }, unaffected: {})
         XCTAssertEqual(paths, [.add])
         XCTAssertEqual(routing.playSerial, serial + 1)
     }
 
-    func testASearchPlayOffTheRouteStillRefuses() {
+    /// D4 (Anthony, 2026-12-20, lifting the 2026-11-03 ruling): off the route,
+    /// on AirPlay or plain Mac, a search play is no longer refused: it takes
+    /// the same `.add` / `.addContainer` paths as a Discover play, where
+    /// membership, the planner and the [A]/[Esc] prompt decide.
+    func testASearchPlayOffTheRouteTakesTheSamePathsAsADiscoverPlay() throws {
         let rig = SceneDataRig(output: .musicApp, accepted: true)
         let routing = rig.coordinator()
-        XCTAssertThrowsError(try routing.perform(.discoverTrackPlay, expecting: routing.stamp,
-                                                 origin: .spandacCatalogue, searchOrigin: true,
-                                                 musicApp: { _ in XCTFail("body ran") },
-                                                 source: { _ in XCTFail("source ran") }, unaffected: {})) {
-            XCTAssertEqual(($0 as? ActionError)?.message, searchPlaysOnSpanDACOnly)
-        }
+        var paths: [MusicTUIPlayPath] = []
+        let serial = routing.playSerial
+        try routing.perform(.discoverTrackPlay, expecting: routing.stamp, origin: .spandacCatalogue,
+                            musicApp: { paths.append($0) },
+                            source: { _ in XCTFail("source ran") }, unaffected: {})
+        try routing.perform(.discoverPlayAll, expecting: routing.stamp, origin: .spandacDiscoverContainer,
+                            musicApp: { paths.append($0) },
+                            source: { _ in XCTFail("source ran") }, unaffected: {})
+        XCTAssertEqual(paths, [.add, .addContainer])
+        XCTAssertEqual(routing.playSerial, serial + 2)
     }
 
-    /// The route's saved choice is not enough with MusicTUI's own data: the
-    /// refusal stands, since there is no SpanDAC data to add through.
-    func testASearchPlayOnTheRouteWithMusicTUIDataStillRefuses() {
+    /// With MusicTUI's own data there is nothing to add through: the play gets
+    /// the shipped body, which Discover refuses before adding anything
+    /// (`DiscoverScene.webDataPlayRefused`, pinned by DiscoverWebDataRefusalTests).
+    func testASearchPlayWithMusicTUIDataGetsTheShippedBody() throws {
         let rig = SceneDataRig(output: .musicApp, accepted: false)
         let routing = rig.coordinator()
         routing.macRouteStore.set(true)
-        XCTAssertThrowsError(try routing.perform(.discoverTrackPlay, expecting: nil,
-                                                 origin: .openData(resultNumber: nil), searchOrigin: true,
-                                                 musicApp: { _ in XCTFail("body ran") },
-                                                 source: { _ in XCTFail("source ran") }, unaffected: {})) {
-            XCTAssertEqual(($0 as? ActionError)?.message, searchPlaysOnSpanDACOnly)
-        }
+        var paths: [MusicTUIPlayPath] = []
+        try routing.perform(.discoverTrackPlay, expecting: nil, origin: .openData(resultNumber: nil),
+                            musicApp: { paths.append($0) },
+                            source: { _ in XCTFail("source ran") }, unaffected: {})
+        XCTAssertEqual(paths, [.shipped])
     }
 
     // MARK: the DJ sentence

@@ -86,7 +86,7 @@ final class DiscoverAlbumReconcileTests: XCTestCase {
     }
 
     private func leftLine(_ titles: [String]) -> DiscoverToast {
-        .outcome(.refused(discoverAlbumLeftText(titles: titles, album: albumTestAlbum)), title: albumTestAlbum)
+        .refused(discoverAlbumLeftText(titles: titles, album: albumTestAlbum))
     }
 
     private let both = [true, false]
@@ -343,8 +343,7 @@ final class DiscoverAlbumReconcileTests: XCTestCase {
         XCTAssertEqual(h.rig.songStates(), [.uncertain, .owned])
         XCTAssertTrue(h.rig.posts.toasts.isEmpty, "the end line tells him once the songs are finished")
         h.rig.queue.drain()
-        XCTAssertEqual(h.rig.posts.toasts, [.outcome(.refused(discoverAlbumLeftText(titles: ["Track 1"], album: albumTestAlbum)),
-                                                     title: albumTestAlbum)])
+        XCTAssertEqual(h.rig.posts.toasts, [.refused(discoverAlbumLeftText(titles: ["Track 1"], album: albumTestAlbum))])
     }
 
     // MARK: Design test 16: the launch sweep went first

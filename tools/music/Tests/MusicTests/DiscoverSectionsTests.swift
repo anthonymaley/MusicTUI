@@ -442,31 +442,10 @@ final class DiscoverSectionsTests: XCTestCase {
 
     // MARK: - The scene, on both data sources
 
-    /// Records what reached the lifecycle's create seam: a web-service
-    /// playlist made from catalogue ids, which adds them to his library.
-    private final class Created {
-        private let lock = NSLock()
-        private var _ids: [[String]] = []
-        var ids: [[String]] { lock.lock(); defer { lock.unlock() }; return _ids }
-        func add(_ ids: [String]) { lock.lock(); _ids.append(ids); lock.unlock() }
-    }
-
-    private func lifecycle(_ created: Created) -> DiscoverLifecycleCoordinator {
-        enum Stop: Error { case stop }
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in created.add(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
-
     private struct Rig {
         let scene: DiscoverScene
         let status: StatusStore
         let actions: ActionRunner
-        let created: Created
     }
 
     /// A signed-in web-service setup: the feed and a REST backend, which no
@@ -475,13 +454,12 @@ final class DiscoverSectionsTests: XCTestCase {
                      sectionDeadline: TimeInterval = DiscoverFeed.defaultSectionDeadline) -> Rig {
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let created = Created()
         let scene = DiscoverScene(feed: web.feed(sectionDeadline: sectionDeadline), status: status,
                                   actions: actions,
                                   api: RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us"),
-                                  lifecycle: lifecycle(created), routing: data.coordinator(),
+                                  routing: data.coordinator(),
                                   opener: SceneRecordingOpener())
-        return Rig(scene: scene, status: status, actions: actions, created: created)
+        return Rig(scene: scene, status: status, actions: actions)
     }
 
     private func settle(_ s: DiscoverScene, seconds: Double = 5, until check: () -> Bool) {
@@ -585,7 +563,6 @@ final class DiscoverSectionsTests: XCTestCase {
             XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused(album.name), album.id)
             XCTAssertEqual(r.status.current()?.staysUntilStateChange, true)
         }
-        XCTAssertEqual(r.created.ids, [], "a web-service playlist was made: the album went into the library")
         XCTAssertTrue(data.sent.isEmpty, "a SpanDAC request was sent: \(data.sent.map(\.op))")
     }
 
@@ -604,7 +581,6 @@ final class DiscoverSectionsTests: XCTestCase {
         drain(r.actions)
 
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused(album.name))
-        XCTAssertEqual(r.created.ids, [], "a web-service playlist was made: the album went into the library")
         XCTAssertTrue(data.sent.isEmpty)
     }
 
@@ -715,7 +691,6 @@ final class DiscoverSectionsTests: XCTestCase {
         XCTAssertNil(s.genre)
         XCTAssertEqual(chartTitles(s), allCharts)
         XCTAssertEqual(web.asked("/charts").count, chartReads, "All genres reads nothing")
-        XCTAssertTrue(r.created.ids.isEmpty)
         XCTAssertTrue(data.sent.isEmpty)
     }
 
@@ -887,7 +862,6 @@ final class DiscoverSectionsTests: XCTestCase {
         XCTAssertEqual(s.handle(.char("p")), .push(.nowPlaying))
         drain(r.actions)
         XCTAssertEqual(r.status.current()?.text, DiscoverScene.webDataPlayRefused("Rap Album"))
-        XCTAssertEqual(r.created.ids, [])
         XCTAssertTrue(data.sent.isEmpty)
     }
 

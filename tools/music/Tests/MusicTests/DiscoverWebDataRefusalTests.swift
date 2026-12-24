@@ -7,7 +7,7 @@
 // album, `p` on a playlist or album rail row, and Enter on a rail song.
 // Stations, SpanDAC data and a SpanDAC output are unchanged.
 //
-// Fakes only: the web feed, the lifecycle's create seam, the routing rig and
+// Fakes only: the web feed, the routing rig and
 // the SpanDAC fakes. The external-call tripwire is armed throughout.
 import XCTest
 @testable import music
@@ -55,21 +55,11 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
         func tracks(for item: DiscoverItem) throws -> [DiscoverItem] { DiscoverWebDataRefusalTests.tracks }
     }
 
-    private final class Creates {
-        private let lock = NSLock()
-        private var stored: [[String]] = []
-        func add(_ ids: [String]) { lock.lock(); stored.append(ids); lock.unlock() }
-        var ids: [[String]] { lock.lock(); defer { lock.unlock() }; return stored }
-    }
-
-    private enum Stop: Error { case stop }
-
     private struct Fixture {
         let rig: SceneDataRig
         let scene: DiscoverScene
         let status: StatusStore
         let actions: ActionRunner
-        let creates: Creates
         let opener: SceneRecordingOpener
     }
 
@@ -80,19 +70,14 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
         let routing = rig.coordinator()
         let status = StatusStore()
         let actions = ActionRunner(status: status)
-        let creates = Creates()
         let opener = SceneRecordingOpener()
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, ids in creates.add(ids); throw Stop.stop }, readCount: { _ in 0 },
-            play: { _ in }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let lifecycle = DiscoverLifecycleCoordinator(seams: seams)
-        lifecycle.completeLaunchSweep(.swept)
         let scene = DiscoverScene(
             feed: Feed(items), status: status, actions: actions,
             api: keys ? RESTAPIBackend(developerToken: "d", userToken: "u", storefront: "us") : nil,
-            lifecycle: lifecycle, routing: routing, opener: opener)
-        return Fixture(rig: rig, scene: scene, status: status, actions: actions, creates: creates, opener: opener)
+            routing: routing, opener: opener)
+        scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
+        return Fixture(rig: rig, scene: scene, status: status, actions: actions, opener: opener)
     }
 
     private func tickUntil(_ s: DiscoverScene, _ check: () -> Bool) {
@@ -125,7 +110,6 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
                        file: file, line: line)
         XCTAssertEqual(f.status.current()?.isError, true, what, file: file, line: line)
         XCTAssertEqual(f.status.current()?.staysUntilStateChange, true, what, file: file, line: line)
-        XCTAssertEqual(f.creates.ids, [], "the web-service create ran: \(what)", file: file, line: line)
         XCTAssertEqual(f.rig.sent.count, 0, "a SpanDAC request was sent: \(what)", file: file, line: line)
         XCTAssertEqual(f.opener.opened, [], what, file: file, line: line)
     }
@@ -203,7 +187,6 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
         drain(f.actions)
 
         XCTAssertEqual(f.status.current()?.text, DiscoverScene.signInToPlay)
-        XCTAssertEqual(f.creates.ids, [])
     }
 
     // MARK: - Unchanged
@@ -218,7 +201,6 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
 
         XCTAssertEqual(f.opener.opened, ["music://music.apple.com/us/station/apple-music-1/ra.978194965"])
         XCTAssertEqual(f.status.current()?.text, "Playing Apple Music 1")
-        XCTAssertEqual(f.creates.ids, [])
     }
 
     /// SpanDAC data on the MusicTUI output: a rail song still takes the
@@ -239,7 +221,6 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
 
         XCTAssertEqual(f.status.current()?.text, "Playing Rail Song")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["777"])
-        XCTAssertEqual(f.creates.ids, [])
     }
 
     /// A SpanDAC output (which needs accepted SpanDAC data: a SpanDAC output
@@ -254,6 +235,5 @@ final class DiscoverWebDataRefusalTests: XCTestCase {
         XCTAssertEqual(f.rig.sent("slice.queue").map(\.tag), ["output:\(SceneDataRig.ipad)"])
         XCTAssertEqual(f.rig.sent("slice.queue").first?.body["ids"] as? [String], ["802", "803"])
         XCTAssertNotEqual(f.status.current()?.text, DiscoverScene.webDataPlayRefused("Boom Bap"))
-        XCTAssertEqual(f.creates.ids, [])
     }
 }

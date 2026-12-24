@@ -280,12 +280,19 @@ func allLibraryRows(_ rows: [SongResult]) -> Bool {
 /// The single route for adding LIBRARY rows to a playlist, keyed or keyless:
 /// duplicate the owned track by title and artist. Returns the rows that did
 /// not land so the caller can report them; nothing is dropped silently.
+///
+/// `command` is the explicit command the person ran; it is the consent for
+/// each duplicate, minted here for exactly that row into exactly `playlist`.
 func duplicateLibraryRows(_ rows: [SongResult], toPlaylist playlist: String,
-                          backend: AppleScriptBackend) -> (added: [SongResult], failed: [SongResult]) {
+                          backend: AppleScriptBackend,
+                          command: ExplicitLibraryCommand) throws -> (added: [SongResult], failed: [SongResult]) {
     var added: [SongResult] = []
     var failed: [SongResult] = []
     for row in rows {
-        if duplicateLibraryTrack(backend: backend, title: row.title, artist: row.artist, toPlaylist: playlist) {
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addOwnedTrackToPlaylist(playlist, title: row.title, artist: row.artist))
+        if try duplicateLibraryTrack(backend: backend, title: row.title, artist: row.artist, toPlaylist: playlist,
+                                     consent: consent) {
             added.append(row)
         } else {
             failed.append(row)
@@ -309,12 +316,11 @@ func playlistDeleteScript(name: String) -> String {
 /// Same reference form as `playlistDeleteScript`: the old loop resolved each
 /// name back through `delete playlist p` and hit -1708.
 ///
-/// The sparing rule is `albumInUsePlayerStates`, NOT `sweepablePlayerStates`.
+/// The sparing rule is `albumInUsePlayerStates`.
 /// This command is user invoked, so a container the user is audibly listening to
-/// is spared whatever its prefix, including a PAUSED one. The automatic Discover
-/// sweep keeps the opposite rule on purpose: it must collect paused containers,
-/// because `current playlist` outlives a pause and one row leaked per paused
-/// play. Do not merge the two.
+/// is spared whatever its prefix, including a PAUSED one. `__discover__ ` names
+/// are not in this script: they are listed and asked about
+/// (`DiscoverLeftoverCleanup`).
 ///
 /// Containers only: this script never names a track or a song, so it cannot
 /// reach a library row. A test pins that.
@@ -344,9 +350,8 @@ func playlistDeleteScript(name: String) -> String {
 /// an implicit else, so any value that was neither in-use nor "stopped" fell
 /// through with `keepName` empty and the loop deleted every owned temp
 /// playlist, including one currently in use. `recognised` is now a positive
-/// test — mirroring `albumWatcherDecision`'s idiom, and the naming
-/// `sweepablePlayerStates` documents (name the states you act on, so
-/// anything Apple adds later lands on the spare side by construction) — and
+/// test — mirroring `albumWatcherDecision`'s idiom (name the states you act
+/// on, so anything Apple adds later lands on the spare side) — and
 /// an unrecognised state returns "deferred" before the context check even
 /// runs, on the same asymmetry as the rest of this file: a spared container
 /// costs one leftover row a later sweep collects, a wrongly collected one
@@ -467,7 +472,7 @@ func parsePlaylistCleanupResult(_ raw: String) -> PlaylistCleanupResult {
 /// - Spares the current container while the player is in
 ///   `albumInUsePlayerStates` (playing, paused, fast forwarding, rewinding —
 ///   an album container is resumable while paused, same rule as
-///   `playlistCleanupScript`, NOT the Discover sweep's `sweepablePlayerStates`).
+///   `playlistCleanupScript`).
 /// - Unknown state or an unreadable context both fail toward sparing: on the
 ///   same asymmetry used throughout this feature, a wrongly spared orphan
 ///   costs one row a later sweep collects; a wrongly collected one destroys
@@ -493,15 +498,10 @@ func albumStaleSweepScript() -> String {
 /// the same twelve-line guard preamble near-verbatim. §17.2's defect — a
 /// guard nested inside a branch that never executed — existed in BOTH
 /// copies and had to be fixed in both, which is the duplication already
-/// costing once. `PlaylistDataSources.swift` names this shape for the
-/// Discover sweep (`shouldSpareCurrentPlaylist` as the Swift twin of
-/// `discoverSweepScript`'s guard, "the shape adopted after twin-drift
-/// produced two shipped bugs"). This is the same idea applied to the two
-/// ALBUM sweeps — which, unlike Discover, already share one in-use set
+/// costing once. The two ALBUM sweeps share one in-use set
 /// (`albumInUsePlayerStates`), so one Swift decision function covers both.
 ///
-/// Unlike `shouldSpareCurrentPlaylist` (a single readable/unreadable
-/// player-state question), this preamble has TWO guards in sequence — an
+/// This preamble has TWO guards in sequence — an
 /// unrecognised state defers before context is even consulted, and an
 /// unreadable context defers separately — so the pure twin needs both
 /// inputs to be a faithful mirror rather than a partial one.
@@ -740,9 +740,54 @@ func albumSweepGuardedScript(prefixes: [String], deferReturn: String, countDelet
     """
 }
 
-func createEmptyPlaylistViaAppleScript(name: String, backend: AppleScriptBackend) throws {
-    _ = try backend.runMusicBlocking(
-            "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}")
+/// The one AppleScript `make new playlist` for a person's own playlist. A
+/// WRITE: `consent` must be for exactly this empty playlist
+/// (`LibraryWrite.createPlaylist(name, ids: [])`); checked and spent before the
+/// script runs. (`AlbumContainerBuilder`'s `__album__` containers of owned
+/// tracks are exempt by plan Q1's default and do not come here.)
+func createEmptyPlaylistViaAppleScript(name: String, backend: AppleScriptBackend,
+                                       consent: LibraryAddConsent) throws {
+    try consent.consume(for: .createPlaylist(name, ids: []))
+    _ = try backend.runMusicBlocking(createEmptyPlaylistScript(name: name))
+}
+
+/// Ruling R-3 (Anthony, 2026-12-20): making a playlist from catalogue songs
+/// stays an explicit command with no second confirmation, but Apple adds those
+/// songs to the library too, and the command must say so. Every command that
+/// creates a playlist seeded with catalogue songs (`playlist create` with
+/// catalogue rows, `playlist create-from`, `mix`, the picker's `c`) ends its
+/// sentence with this note.
+let catalogSongsAlsoAddedNote = "songs also added to your library"
+
+/// `sentence` with R-3's note when the playlist was seeded with catalogue
+/// songs (pure): "Created 'X' with 3 tracks." becomes "Created 'X' with 3
+/// tracks (songs also added to your library)."; unchanged otherwise.
+func withCatalogSongsAddedNote(_ sentence: String, catalogSongs: Int) -> String {
+    guard catalogSongs > 0 else { return sentence }
+    let base = sentence.hasSuffix(".") ? String(sentence.dropLast()) : sentence
+    return "\(base) (\(catalogSongsAlsoAddedNote))."
+}
+
+/// The JSON key that carries R-3's note: true when catalogue songs went into
+/// the playlist, and so into the library too.
+let catalogSongsAlsoAddedKey = "songsAlsoAddedToLibrary"
+
+/// Anthony's D1 (2026-12-20): adding catalogue songs to an EXISTING playlist
+/// (`playlist add`, `add --to`) adds them to the library too, so it says so
+/// exactly as `playlist create` does. "Added to 'X'." (pure).
+func addedToPlaylistLine(_ playlist: String, catalogSongs: Int) -> String {
+    withCatalogSongsAddedNote("Added to '\(playlist)'.", catalogSongs: catalogSongs)
+}
+
+/// "Added 3 track(s) to 'X'." with D1's note when any were catalogue songs
+/// (pure).
+func addedTracksToPlaylistLine(_ total: Int, playlist: String, catalogSongs: Int) -> String {
+    withCatalogSongsAddedNote("Added \(total) track(s) to '\(playlist)'.", catalogSongs: catalogSongs)
+}
+
+/// The script `createEmptyPlaylistViaAppleScript` runs. Pure, so it is pinned.
+func createEmptyPlaylistScript(name: String) -> String {
+    "make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}"
 }
 
 struct PlaylistCreate: ParsableCommand {
@@ -786,7 +831,9 @@ struct PlaylistCreate: ParsableCommand {
             // `make new playlist` is the same call the temp-playlist machinery
             // uses below, and it has never needed a token.
             let backend = AppleScriptBackend()
-            try createEmptyPlaylistViaAppleScript(name: name, backend: backend)
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreate, for: .createPlaylist(name, ids: [])))
             if json {
                 let output = OutputFormat(mode: .json)
                 print(output.render(["created": name, "tracks": []]))
@@ -797,8 +844,11 @@ struct PlaylistCreate: ParsableCommand {
 
         case .appleScriptSeedFromLibrary:
             let backend = AppleScriptBackend()
-            try createEmptyPlaylistViaAppleScript(name: name, backend: backend)
-            let (added, failed) = duplicateLibraryRows(resolved, toPlaylist: name, backend: backend)
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreate, for: .createPlaylist(name, ids: [])))
+            let (added, failed) = try duplicateLibraryRows(resolved, toPlaylist: name, backend: backend,
+                                                           command: .playlistCreate)
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
             if json {
@@ -831,7 +881,10 @@ struct PlaylistCreate: ParsableCommand {
         if !noCatalog.isEmpty {
             errorOut("⚠ Skipped track(s) with no catalog id: \(noCatalog.map(String.init).joined(separator: ", "))")
         }
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: songs.map(\.catalogId)) }
+        let songIDs = songs.map(\.catalogId)
+        let createConsent = LibraryAddConsent.explicitCommand(
+            .playlistCreate, for: .createPlaylist(name, ids: songIDs, storefront: api.storefront))
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: songIDs, consent: createConsent) }
 
         var added: [SongResult] = []
         var failed: [SongResult] = []
@@ -841,7 +894,8 @@ struct PlaylistCreate: ParsableCommand {
                 errorOut("✗ '\(name)' did not appear in Apple's Music player in time; library rows not added: \(libraryRows.map { "\($0.title) by \($0.artist)" }.joined(separator: ", "))")
                 throw ExitCode.failure
             }
-            (added, failed) = duplicateLibraryRows(libraryRows, toPlaylist: name, backend: backend)
+            (added, failed) = try duplicateLibraryRows(libraryRows, toPlaylist: name, backend: backend,
+                                                       command: .playlistCreate)
         }
 
         if json {
@@ -850,7 +904,9 @@ struct PlaylistCreate: ParsableCommand {
                 "created": name,
                 "tracks": songs.map { ["title": $0.title, "artist": $0.artist] }
                     + added.map { ["title": $0.title, "artist": $0.artist] },
-                "failed": failed.map { ["title": $0.title, "artist": $0.artist] }
+                "failed": failed.map { ["title": $0.title, "artist": $0.artist] },
+                // R-3: the catalogue songs were added to the library too.
+                catalogSongsAlsoAddedKey: !songs.isEmpty
             ]))
             return
         }
@@ -861,7 +917,7 @@ struct PlaylistCreate: ParsableCommand {
         if total == 0 {
             print("Created playlist '\(name)'.")
         } else {
-            print("Created '\(name)' with \(total) tracks.")
+            print(withCatalogSongsAddedNote("Created '\(name)' with \(total) tracks.", catalogSongs: songs.count))
         }
     }
 }
@@ -935,7 +991,8 @@ struct PlaylistAdd: ParsableCommand {
             throw ExitCode.failure
 
         case .appleScriptLibraryIndices:
-            let (added, failed) = duplicateLibraryRows(resolved, toPlaylist: playlist, backend: backend)
+            let (added, failed) = try duplicateLibraryRows(resolved, toPlaylist: playlist, backend: backend,
+                                                           command: .playlistAdd)
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
             if json {
@@ -958,8 +1015,10 @@ struct PlaylistAdd: ParsableCommand {
                 throw ExitCode.failure
             }
             let wantedArtist = items.count > 1 ? items.dropFirst().joined(separator: " ") : ""
-            guard duplicateLibraryTrack(backend: backend, title: wanted,
-                                        artist: wantedArtist, toPlaylist: playlist) else {
+            let consent = LibraryAddConsent.explicitCommand(
+                .playlistAdd, for: .addOwnedTrackToPlaylist(playlist, title: wanted, artist: wantedArtist))
+            guard try duplicateLibraryTrack(backend: backend, title: wanted,
+                                            artist: wantedArtist, toPlaylist: playlist, consent: consent) else {
                 print("Not in your library: '\(wanted)'.")
                 print("Adding from the Apple Music catalog needs a Music User Token. Run: music auth setup")
                 throw ExitCode.failure
@@ -987,19 +1046,22 @@ struct PlaylistAdd: ParsableCommand {
             let (catalogRows, libraryRows) = partitionByOrigin(resolved)
             if !catalogRows.isEmpty {
                 try addSongs(catalogRows.map { CatalogSong(id: $0.catalogId, title: $0.title, artist: $0.artist, album: $0.album) },
-                             to: playlist, api: api, backend: backend)
+                             to: playlist, api: api, backend: backend, command: .playlistAdd)
             }
-            let (added, failed) = duplicateLibraryRows(libraryRows, toPlaylist: playlist, backend: backend)
+            let (added, failed) = try duplicateLibraryRows(libraryRows, toPlaylist: playlist, backend: backend,
+                                                           command: .playlistAdd)
             let total = catalogRows.count + added.count
             if json {
                 let output = OutputFormat(mode: .json)
-                print(output.render(["added": total, "playlist": playlist]))
+                // D1: catalogue songs added to a playlist are added to the library too.
+                print(output.render(["added": total, "playlist": playlist,
+                                     catalogSongsAlsoAddedKey: !catalogRows.isEmpty]))
                 return
             }
             for song in catalogRows { print("  + \(song.title) — \(song.artist)") }
             for row in added { print("  + \(row.title) by \(row.artist)") }
             for row in failed { print("  ✗ Not in your library: \(row.title) by \(row.artist)") }
-            print("Added \(total) track(s) to '\(playlist)'.")
+            print(addedTracksToPlaylistLine(total, playlist: playlist, catalogSongs: catalogRows.count))
             return
         }
 
@@ -1015,12 +1077,13 @@ struct PlaylistAdd: ParsableCommand {
             throw ExitCode.failure
         }
         if !json { print("Found: \(song.title) — \(song.artist)") }
-        try addSongs([song], to: playlist, api: api, backend: backend)
+        try addSongs([song], to: playlist, api: api, backend: backend, command: .playlistAdd)
         if json {
             let output = OutputFormat(mode: .json)
-            print(output.render(["added": 1, "playlist": playlist, "track": song.title, "artist": song.artist]))
+            print(output.render(["added": 1, "playlist": playlist, "track": song.title, "artist": song.artist,
+                                 catalogSongsAlsoAddedKey: true]))
         } else {
-            print("Added to '\(playlist)'.")
+            print(addedToPlaylistLine(playlist, catalogSongs: 1))
         }
     }
 }
@@ -1028,18 +1091,32 @@ struct PlaylistAdd: ParsableCommand {
 /// Add catalog songs to a named playlist: one direct API call when the API can
 /// see the playlist (every user-created playlist — verified live); otherwise
 /// the legacy fallback (add to library, wait for sync, AppleScript duplicate).
-func addSongs(_ songs: [CatalogSong], to playlist: String, api: RESTAPIBackend, backend: AppleScriptBackend) throws {
+///
+/// Only an explicit command reaches this (`music add --to`, `music playlist
+/// add`); `command` names it, and each write below gets its own consent from
+/// it, for exactly that write. Adding to a playlist adds the songs to the
+/// library too, on either route, which is part of what those commands do.
+func addSongs(_ songs: [CatalogSong], to playlist: String, api: RESTAPIBackend, backend: AppleScriptBackend,
+              command: ExplicitLibraryCommand) throws {
     let ids = songs.map(\.id).filter { !$0.isEmpty }
     if let plID = try? syncRun({ try await api.playlistID(named: playlist) }) {
-        try syncRun { try await api.addTracksToPlaylist(playlistID: plID, songIDs: ids) }
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addCatalogSongsToPlaylist(playlist, ids: ids, storefront: api.storefront))
+        try syncRun {
+            try await api.addTracksToPlaylist(playlistID: plID, playlistName: playlist, songIDs: ids, consent: consent)
+        }
         return
     }
-    try syncRun { try await api.addToLibrary(songIDs: ids) }
+    let addConsent = LibraryAddConsent.explicitCommand(command, for: .addSongs(ids, storefront: api.storefront))
+    try syncRun { try await api.addToLibrary(songIDs: ids, consent: addConsent) }
     withStatus("Syncing library...") {
         _ = try? syncRun { try await Task.sleep(nanoseconds: 4_000_000_000) }
     }
     for song in songs {
-        if !duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist, toPlaylist: playlist) {
+        let consent = LibraryAddConsent.explicitCommand(
+            command, for: .addOwnedTrackToPlaylist(playlist, title: song.title, artist: song.artist))
+        if !(try duplicateLibraryTrack(backend: backend, title: song.title, artist: song.artist, toPlaylist: playlist,
+                                       consent: consent)) {
             print("  ✗ Couldn't add: \(song.title) — \(song.artist)")
         }
     }
@@ -1136,10 +1213,16 @@ func playlistTempViaMusicApp(items: [String]) throws {
     let name = manualTempPlaylistName()
     let backend = AppleScriptBackend()
 
-    _ = try backend.runMusicBlocking("make new playlist with properties {name:\"\(escapeAppleScriptString(name))\"}")
+    // `music playlist temp`: the person asked for this playlist of tracks they
+    // own; the command is the consent for each write, minted for exactly it.
+    try createEmptyPlaylistViaAppleScript(
+        name: name, backend: backend, consent: .explicitCommand(.playlistTemp, for: .createPlaylist(name, ids: [])))
 
     for i in stride(from: 0, to: items.count, by: 2) {
-        duplicateLibraryTrack(backend: backend, title: items[i], artist: items[i + 1], toPlaylist: name)
+        let consent = LibraryAddConsent.explicitCommand(
+            .playlistTemp, for: .addOwnedTrackToPlaylist(name, title: items[i], artist: items[i + 1]))
+        try duplicateLibraryTrack(backend: backend, title: items[i], artist: items[i + 1], toPlaylist: name,
+                                  consent: consent)
     }
 
     // Split into separate calls to avoid parameter error -50
@@ -1167,12 +1250,16 @@ struct PlaylistCreateFrom: ParsableCommand {
         if devToken == nil || userToken == nil {
             let backend = AppleScriptBackend()
             let escName = escapeAppleScriptString(name)
-            _ = try backend.runMusicBlocking("make new playlist with properties {name:\"\(escName)\"}")
+            try createEmptyPlaylistViaAppleScript(
+                name: name, backend: backend,
+                consent: .explicitCommand(.playlistCreateFrom, for: .createPlaylist(name, ids: [])))
             var added = 0
             var missing: [TitleArtist] = []
             for pair in pairs {
-                if duplicateLibraryTrack(backend: backend, title: pair.title,
-                                         artist: pair.artist, toPlaylist: name) {
+                let consent = LibraryAddConsent.explicitCommand(
+                    .playlistCreateFrom, for: .addOwnedTrackToPlaylist(name, title: pair.title, artist: pair.artist))
+                if try duplicateLibraryTrack(backend: backend, title: pair.title,
+                                             artist: pair.artist, toPlaylist: name, consent: consent) {
                     print("  + \(pair.title) — \(pair.artist)")
                     added += 1
                 } else {
@@ -1223,9 +1310,12 @@ struct PlaylistCreateFrom: ParsableCommand {
         }
 
         // Create + populate in one API call (no library detour, no sync sleep).
-        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: found.map(\.id)) }
+        let foundIDs = found.map(\.id)
+        let consent = LibraryAddConsent.explicitCommand(
+            .playlistCreateFrom, for: .createPlaylist(name, ids: foundIDs, storefront: api.storefront))
+        _ = try syncRun { try await api.createPlaylist(name: name, songIDs: foundIDs, consent: consent) }
 
-        print("Created '\(name)' with \(found.count) tracks.")
+        print(withCatalogSongsAddedNote("Created '\(name)' with \(found.count) tracks.", catalogSongs: found.count))
         if !failed.isEmpty {
             print("Failed (\(failed.count)): \(failed.map { "\($0.title) — \($0.artist)" }.joined(separator: ", "))")
         }
@@ -1284,11 +1374,17 @@ func playlistCleanupMessage(_ result: PlaylistCleanupResult) -> String {
 }
 
 struct PlaylistCleanup: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "cleanup", abstract: "Delete all temp playlists.")
+    static let configuration = CommandConfiguration(commandName: "cleanup", abstract: "Delete temp playlists. Lists old Discover ones and asks first.")
     func run() throws {
         let backend = AppleScriptBackend()
         let result = try backend.runMusicBlocking(playlistCleanupScript())
         print(playlistCleanupMessage(parsePlaylistCleanupResult(result)))
+        DiscoverLeftoverCleanup(
+            run: { try? backend.runMusicBlocking($0) },
+            journalEntries: { try FileDiscoverCopyJournalStore(paths: .live).entries() },
+            interactive: isTTY(),
+            ask: { print($0, terminator: ""); fflush(stdout); return readLine() },
+            say: { print($0) })()
     }
 }
 

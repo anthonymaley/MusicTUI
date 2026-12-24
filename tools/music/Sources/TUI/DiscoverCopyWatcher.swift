@@ -133,6 +133,14 @@ final class DiscoverCopyWatcher {
         lock.unlock()
     }
 
+    /// Thread-safe snapshot of currently watched Discover playlist/container
+    /// persistent IDs (uppercase 16-hex).
+    func watchedHexes() -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return Set(watched.values.map { $0.hex.uppercased() })
+    }
+
     /// The poller's 1 s tick. No script when nothing is watched.
     func tick() {
         lock.lock()
@@ -220,10 +228,10 @@ func discoverCopyEndScript(hex: String, delete: Bool) -> String {
 
 /// The deletion guard of design section 5, for one journal entry.
 struct DiscoverCopyDeleter {
-    private let journal: DiscoverCopyJournalStore
+    private let journal: DiscoverRecoveryJournal
     private let run: ScriptRunner
 
-    init(journal: DiscoverCopyJournalStore, run: @escaping ScriptRunner) {
+    init(journal: DiscoverRecoveryJournal, run: @escaping ScriptRunner) {
         self.journal = journal
         self.run = run
     }
@@ -294,7 +302,7 @@ struct DiscoverCopyDeleter {
 /// -> nothing more (the journal keeps it for reconcile). Returns the delete
 /// result it acted on (design 4.4).
 @discardableResult
-func discoverCopyHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverCopyJournalStore,
+func discoverCopyHandleEnd(txn: String, deleter: DiscoverCopyDeleter, journal: DiscoverRecoveryJournal,
                            restoreModes: (String) -> Void,
                            readopt: (String, String) -> Void) -> DiscoverCopyDeleteResult {
     let result = deleter.end(txn: txn)

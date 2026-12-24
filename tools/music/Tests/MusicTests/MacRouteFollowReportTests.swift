@@ -802,8 +802,12 @@ final class MacRouteFollowReportTests: XCTestCase {
                       "the Mac row chosen")
         XCTAssertTrue(shell.contains("macRouteState.set(false)\n                macRoute.routeChanged(on: false)"),
                       "every way of leaving the route (the MusicTUI row, a speaker toggle, a network SpanDAC)")
-        XCTAssertTrue(shell.contains("if macRouteState.chosen { macRoute.routeChanged(on: true) }"),
+        // Not while a listening session holds MusicTUI (Option B §2.2): the
+        // route is announced again at Return instead.
+        XCTAssertTrue(shell.contains("if macRouteState.chosen, !listen.current.holds { macRoute.routeChanged(on: true) }"),
                       "a route restored at launch")
+        XCTAssertTrue(shell.contains("if case .returned = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }"),
+                      "a route announced again at Return")
         let scene = try source("Sources/TUI/Shell/SpeakersScene.swift")
         XCTAssertTrue(scene.contains("onMacRouteOff?()"), "leaveMacDACRoute is the one place the route is left")
         XCTAssertTrue(try source("Sources/TUI/Shell/PlaybackPoller.swift")

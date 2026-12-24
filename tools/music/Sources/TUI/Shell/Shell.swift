@@ -287,20 +287,36 @@ func runShell(noMouse: Bool = false) {
 
     let poller = PlaybackPoller(store: store, backend: backend, appQueue: appQueue, queueStore: queueStore,
                                 routing: routing)
-    // One owner for Discover containers: admission after the launch sweep,
-    // protection at exit, confirmation of ownership in between
-    // (docs/plans/2026-09-03-discover-lifecycle-design.md).
-    // Play from here on Apple's own copy of a playlist: the journal lives in
-    // ~/.config/music/discover-copies, and a copy he has stopped listening to
-    // is ended on the action queue, so it never interleaves with a play.
-    // A Discover album plays from here through a temporary playlist of the
-    // slice on the same runtime (album-cleanup): the songs it can prove it
-    // added leave when he stops, one action-queue item per song.
-    let discoverPlay = makeDiscoverPlayRuntime(backend: backend, routing: routing, paths: .live,
-                                               status: status, enqueue: { actions.enqueueQuiet($0) })
-    let discoverLifecycle = makeDiscoverLifecycleCoordinator(backend: backend, status: status,
-                                                             copy: discoverPlay.copy,
-                                                             album: discoverPlay.album)
+    // Listening on this Mac without adding (Option B §2.2): one controller for
+    // this process. While its record holds, Now reads Companion's engine, the
+    // transport keys go to it, and `o` on Now and Output goes back. Quitting
+    // the TUI stops nothing: the next TUI and the CLI attach to the record.
+    let listen = ListenSessionController.live(routing: routing, surface: .tui, backend: backend)
+    let listenRecovery = ListenRecoveryScheduler()
+    appQueue.offRouteSoundGate = { play in try routing.underOutputLockWithNoListenSession(play) }
+    poller.listen = listen
+    poller.onListenNeedsRecovery = {
+        listenRecovery.schedule(enqueue: { actions.enqueueQuiet($0) }, recover: {
+            // A short wait for the lock: a transition another process is
+            // running is left to finish, not judged abandoned (B3).
+            let outcome = try? listen.recover(lockTimeout: listenPollRecoveryLockWait)
+            if let line = listenRecoveryLine(outcome) { status.post(line, untilStateChange: true) }
+            // Gemini O5: an ended session announces the Mac route again, as `o` does.
+            if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
+        })
+    }
+    // Discover makes no temporary copies any more (Option B). Recovery alone
+    // finishes the ones an earlier version's journal names
+    // (~/.config/music/discover-copies): a copy he has stopped listening to is
+    // ended on the action queue, so it never interleaves with a play, and only
+    // songs it can prove that version added leave, one queue item per song.
+    let discoverRecovery = makeDiscoverLegacyRecovery(backend: backend, routing: routing, paths: .live,
+                                                      status: status, enqueue: { actions.enqueueQuiet($0) })
+    // The consent prompt and the partial-arrival choice (Option B §1.1, D-B1):
+    // a Discover play has already moved to Now when it asks, so the shell
+    // draws the prompt over whichever tab shows and gives it every key.
+    let addConsentPrompt = AddConsentPromptCenter()
+    let discoverReplay = DiscoverLaunchReplay { discoverRecovery.run(atLaunch: true) }
     // Computed once (env-based, no stdin response parsing — design doc sharp
     // edge #5) and threaded into every art-rendering scene.
     let kittyEnabled = kittyGraphicsSupported(env: ProcessInfo.processInfo.environment)
@@ -320,7 +336,6 @@ func runShell(noMouse: Bool = false) {
     //
     // The `music-source` shell alias and the dogfood section of the private
     // record are what remain of step 6; the alias is now a no-op.
-
 
     // Now's REST artwork fallback, for tracks whose embedded artwork is absent
     // (the Library tab runs the same ladder per focused album). Built
@@ -344,12 +359,14 @@ func runShell(noMouse: Bool = false) {
                                                                   setArtSize: { cols, rows in poller.setDesiredArtSize(cols: cols, rows: rows) },
                                                                   dj: DJSeams.live(backend: backend, appQueue: appQueue,
                                                                                    handoff: liveMusicTUIHandoff(backend: backend, appQueue: appQueue,
-                                                                                                                routing: routing)))]
+                                                                                                                routing: routing)),
+                                                                  watchedDiscoverHexes: { discoverRecovery.watcher.watchedHexes() })]
     // A scene hears it was left in the same call that changes the active scene
     // (digit, Tab, push, pop), never on the next loop pass: work it handed to the
     // action queue (the DJ's play) must not start in the gap on another tab.
     // A refused switch never reaches the router, and landing on the scene already
     // active is not a departure.
+    (scenes[.nowPlaying] as? NowPlayingScene)?.listenSession = listen
     connectDepartures(of: router) { scenes[$0] }
     // Declaration order IS the tab strip order and the 1-6 digit shortcuts.
     // Ordered by how often the user reaches for them: Now, then the browse
@@ -408,11 +425,15 @@ func runShell(noMouse: Bool = false) {
                                       confirmMusicAppPaused: liveMusicAppPauseConfirmation,
                                       makeNetworkClient: { routing.client(for: .networkSource($0)) },
                                       spandac: spandac)
+            scene.listenSession = listen
             scene.onMacRateFollowWanted = {
+                // B5: never during a listening session (the scene refuses first).
+                guard !listen.refresh().holds else { return }
                 macRouteState.set(true)
                 macRoute.routeChanged(on: true)
             }
             scene.onMacRouteOff = {
+                guard !listen.refresh().holds else { return }
                 macRouteState.set(false)
                 macRoute.routeChanged(on: false)
             }
@@ -455,11 +476,14 @@ func runShell(noMouse: Bool = false) {
             // Play (Enter/p) needs the same both-tokens REST backend the artwork
             // fallback uses — makeArtworkAPI() nil means no dev token, same gate
             // makeDiscoverFeed() applies to `feed`.
-            // Only a track-level Enter moves. `p` (Play all) keeps building a
-            // container in Music.app, on his ruling: the wire has no queue, so
-            // an album cannot honestly be sent to the source app yet.
+            // Enter on a track and `p` (Play all) go through the same
+            // `DiscoverScene.route`. On a MusicTUI output that is membership,
+            // the consent prompt for songs not in his library, then a play by
+            // identity on the app queue or the Mac DAC route (Option B Phase
+            // 1): neither builds a container in Music.app any more. A Companion
+            // iPhone/iPad output queues on its own player.
             let scene = DiscoverScene(feed: makeDiscoverFeed(), status: status, actions: actions,
-                                      api: makeArtworkAPI(), lifecycle: discoverLifecycle,
+                                      api: makeArtworkAPI(),
                                       // Always available; whether it is USED follows
                                       // the Output tab's selection, not an env var.
                                       routing: routing, opener: stationOpener,
@@ -469,6 +493,11 @@ func runShell(noMouse: Bool = false) {
             // identity (P9); off the route the seams are exactly the shipped ones.
             scene.cataloguePlayer = SpanDACCataloguePlayer(seams: .live(
                 backend: backend, showsProgress: false, route: .tui(backend: backend, appQueue: appQueue)))
+            // Off the route, songs play by identity on the app queue (B4):
+            // no temporary playlist, so Up Next jumps work at once.
+            scene.queuePlayer = liveDiscoverQueuePlayer(backend: backend, appQueue: appQueue)
+            scene.promptCenter = addConsentPrompt
+            scene.listenSession = listen
             scenes[id] = scene
             return scene
         case .radio:
@@ -524,7 +553,17 @@ func runShell(noMouse: Bool = false) {
     // A route restored from the last session is on at SpanDAC before the first
     // play too (S11), off the launch path: a SpanDAC that is not running yet is
     // asked again by the first play's own transition.
-    if macRouteState.chosen { macRoute.routeChanged(on: true) }
+    if macRouteState.chosen, !listen.current.holds { macRoute.routeChanged(on: true) }
+    // Attach to a listening record another process left (the CLI, or the TUI
+    // before this one): resumed, ended with a line, or kept as unreachable.
+    if listen.current.holds {
+        actions.enqueueQuiet {
+            let outcome = try? listen.recover()
+            if let line = listenRecoveryLine(outcome) { status.post(line, untilStateChange: true) }
+            // Gemini O2: launch recovery announces the Mac route again too.
+            if case .ended? = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
+        }
+    }
     // Queue resume: adopt the last session's app-owned queue if it still
     // matches what's actually playing.
     // Must run before poller.start() — after this line only the poller
@@ -536,9 +575,7 @@ func runShell(noMouse: Bool = false) {
     // The end watcher, the album proof collector and the album cleaner ride
     // the poller's tick; none runs a script while it has nothing to do.
     poller.onTick = {
-        discoverPlay.watcher.tick()
-        discoverPlay.collector.tick()
-        discoverPlay.cleaner.tick()
+        discoverRecovery.tick()
     }
     poller.onPoll = { outcome in
         integrations.observe(outcome)
@@ -563,16 +600,11 @@ func runShell(noMouse: Bool = false) {
     // Sweep temp queue playlists left by a prior session (sparing the one still
     // playing). Off-main so a slow Music doesn't delay first paint.
     DispatchQueue.global().async { sweepQueuePlaylists(backend: backend) }
-    // Same sweep for Discover's temp playlists, containers only, owned by the
-    // lifecycle coordinator: it marks the sweep running BEFORE returning, so a
-    // Discover play requested from here on waits for it to finish rather than
-    // racing it (Rule 1). The body still runs off-main for the same reason.
-    discoverLifecycle.startLaunchSweep()
+    // Finish the Discover copies an earlier version's journal names, off-main
+    // for the same reason. Nothing is deleted by name: a `__discover__ `
+    // playlist no record explains waits for `music playlist cleanup`.
+    discoverReplay.start()
     defer {
-        // Rule 2, phase 1, FIRST: close admission before the poller's bounded
-        // wait, so nothing queued behind `q` can mint a name and start a
-        // create after the user asked to leave. Synchronous, no waiting.
-        discoverLifecycle.closeAdmission()
         // Bounded (2s); a pass still writing is left to finish, and whatever it
         // had begun is settled by the next pass.
         playSync.stop()
@@ -583,14 +615,8 @@ func runShell(noMouse: Bool = false) {
         // running, so a correction is not cut off with its pause held, and
         // releases a follower pause it still holds.
         macRoute.shutdown()
-        // Rule 2, phase 2: sweep Discover temp playlists now that the poller
-        // is confirmed stopped, i.e. this is a genuine exit — never on a
-        // mid-session stop event: the poller tolerates four consecutive
-        // stopped polls because inter-track gaps look like stops, and
-        // sweeping on a false stop would churn a live queue. The names of
-        // every transaction this session could not confirm as its own travel
-        // into the script as protected.
-        discoverLifecycle.finishExit()
+        // A launch replay still running gets a bounded wait.
+        discoverReplay.waitAtExit()
         // Delete this session's per-album art temp files (/tmp/music-now-art-*.dat)
         // now that the poller thread is confirmed stopped — a graceful exit
         // shouldn't leak one file per distinct album played.
@@ -622,6 +648,23 @@ func runShell(noMouse: Bool = false) {
     var needsRender = true
     var helpOverlay = HelpOverlayState()
     var helpMaxScroll = 0
+    // The error card on screen as of the last frame drawn (nil when the
+    // footer shows a one-line toast or the hints), the post id it is (Esc and
+    // a click dismiss that post, never a newer one), the rows it covers and
+    // its own cells for mouse hits.
+    var cardShowing: StatusToast? = nil
+    var cardShowingID: Int? = nil
+    var cardRows: ClosedRange<Int>? = nil
+    var cardRect: ScreenRect? = nil
+    // The rows the consent prompt covered last frame (cleared before the
+    // scene paints, so a dismissed or replaced prompt leaves nothing behind),
+    // and when the prompt on screen may take its keys: after the keys already
+    // waiting when it first showed are all dropped (AddConsentPrompt.swift).
+    var promptRows: ClosedRange<Int>? = nil
+    var promptArming = PromptArming()
+    // Kitty covers are images over the text: hidden while the prompt shows,
+    // placed again once it goes (AddConsentPrompt.swift).
+    var promptArt = PromptArtGate(kittyEnabled: kittyEnabled)
     // What SpanDAC last said about serving, as this loop saw it, so a flip
     // into not serving is told once (`licenceNotice`).
     var lastServing: Bool? = nil
@@ -655,13 +698,16 @@ func runShell(noMouse: Bool = false) {
         }
         // The next track playback reports clears a won't-play message.
         status.observe(track: statusTrackKey(snap))
-        // Toast appearing, changing, or expiring all repaint the footer.
-        let toast = status.current()
-        if renderGate.toastNeedsRender(toast) {
-            needsRender = true
-        }
         let screen = dims()
         let frame = shellLayout(width: screen.width, height: screen.height, cellW: screen.cellW, cellH: screen.cellH)
+        // Toast appearing, changing, or expiring all repaint the footer. An
+        // error shown as a card does not expire on its timer: it stays until
+        // Esc or the next message (ErrorCard.swift).
+        let toastEntry = status.currentEntry(holding: { toastShowsAsCard($0, frame: frame) })
+        let toast = toastEntry?.toast
+        if renderGate.toastNeedsRender(toastEntry) {
+            needsRender = true
+        }
         guard let scene = ensureScene(router.active) ?? scenes[.nowPlaying] else { continue }
         // Before any scene code runs this iteration: a tab or data-source move
         // cancels a cover transfer synchronously.
@@ -676,6 +722,7 @@ func runShell(noMouse: Bool = false) {
         // tick runs every iteration (it drains inboxes and kicks off background
         // fetches) even when the frame isn't repainted.
         if scene.tick(snapshot: snap) { needsRender = true }
+        if addConsentPrompt.takeChanged() { needsRender = true }
 
         if needsRender {
             needsRender = false
@@ -689,6 +736,31 @@ func runShell(noMouse: Bool = false) {
             var out = renderShellChrome(frame: frame)
             out += renderTabStrip(active: router.active, tabs: tabs, frame: frame)
             let footerW = max(1, frame.width - 4)
+            // The rows an error card covered last frame are blanked before the
+            // scene paints, so a scene that leaves a row empty does not keep
+            // the card's remains once it is dismissed.
+            if let rows = cardRows {
+                for row in rows where row >= 1 && row <= frame.height {
+                    out += ANSICode.moveTo(row: row, col: 1) + ANSICode.clearLine
+                }
+            }
+            // The same for the consent prompt's rows: a prompt answered or
+            // replaced by a smaller one leaves no border behind.
+            if let rows = promptRows {
+                for row in rows where row >= 1 && row <= frame.height {
+                    out += ANSICode.moveTo(row: row, col: 1) + ANSICode.clearLine
+                }
+            }
+            cardShowing = nil
+            cardShowingID = nil
+            cardRows = nil
+            cardRect = nil
+            // The prompt is read once per frame, before the scene paints, so
+            // a prompt that has gone lets the covers back on this same frame.
+            let promptPaint = addConsentPrompt.render(frame: frame)
+            if promptArt.beforeScene(promptShowing: promptPaint.generation != nil) {
+                for scene in scenes.values { scene.artPlacementsInvalidated() }
+            }
             if helpOverlay.isOpen {
                 let rendered = renderHelpOverlay(frame: frame, scene: router.active,
                                                  mode: routing.effectiveOutput,
@@ -706,9 +778,15 @@ func runShell(noMouse: Bool = false) {
                 // globals (so shuffle/skip/volume are discoverable from any tab).
                 out += ANSICode.moveTo(row: frame.footerY, col: 3) + ANSICode.clearLine
                 if let t = toast {
-                    // The toast borrows the footer line until it expires.
-                    let color = t.isError ? ANSICode.red : ANSICode.amber
-                    out += "\(color)\(truncFooterText(t.text, to: footerW))\(ANSICode.reset)"
+                    // The toast borrows the footer line until it expires; an
+                    // error too long for that line is a card above it instead,
+                    // drawn after the scene so it sits on top (ErrorCard.swift).
+                    let rendered = renderShellToast(t, frame: frame)
+                    out += rendered.ansi
+                    cardShowing = rendered.card
+                    cardShowingID = rendered.card != nil ? toastEntry?.id : nil
+                    cardRows = rendered.rows
+                    cardRect = rendered.rect
                 } else {
                     let globals = shellFooterGlobals(for: routing)
                     let footer = buildShellFooter(tabCount: tabs.count, sceneHint: scene.footerHint,
@@ -717,17 +795,39 @@ func runShell(noMouse: Bool = false) {
                     out += "\(ANSICode.dim)\(footer)\(ANSICode.reset)"
                 }
             }
+            // The consent prompt draws over everything, help included, with
+            // any Kitty cover taken off the screen under it (I2).
+            out += promptArt.afterScene(promptShowing: promptPaint.generation != nil)
+            out += promptPaint.ansi
+            promptRows = promptPaint.rows
             // Synchronized output (terminals that don't support it ignore the
             // escapes): the clear-then-paint inside one frame can't tear.
             print("\u{1B}[?2026h" + out + "\u{1B}[?2026l", terminator: "")
             fflush(stdout)
+            // What the frame now on screen shows of the prompt.
+            promptArming.painted(promptPaint)
         }
+
+        // Only with the frame on screen, and once every key typed before a
+        // newly shown prompt has been dropped, may its keys answer it (B1).
+        // A backlog longer than one pass keeps it unarmed into the next pass;
+        // keys read meanwhile reach the unarmed prompt and do nothing.
+        if promptArming.step(addConsentPrompt, read: { KeyPress.drainStep() }) { return }
 
         // 100ms input poll; on timeout, loop to pick up poller/inbox changes.
         guard let key = KeyPress.read(timeout: 0.1) else { continue }
         // Ignore stray SGR mouse traffic when mouse support is disabled.
         if case .mouse = key, !mouseEnabled { continue }
 
+        // The consent prompt takes every key while it shows (Ctrl-C still
+        // quits, below): only its own keys do anything, and only once it has
+        // been painted (AddConsentPromptCenter.handle).
+        if addConsentPrompt.isShowing, key != .ctrlC {
+            if case .mouse = key { continue }
+            addConsentPrompt.handle(key)
+            needsRender = true
+            continue
+        }
         // Route `?` open, modal scroll/dismiss, and Ctrl-C through one pure step.
         switch stepHelpOverlay(&helpOverlay, key: key, sceneCapturing: scene.capturesAllInput,
                                maxScroll: helpMaxScroll, pageStep: max(1, frame.bodyHeight - 3)) {
@@ -752,6 +852,23 @@ func runShell(noMouse: Bool = false) {
         // pending so stale pre-resize frames never hit-test, and skip redraws
         // on ignored hits.
         if case .mouse(let event) = key {
+            // An error card on screen owns its cells: a click there dismisses
+            // it, the wheel there does nothing, and neither reaches the rows
+            // the card hides (ErrorCard.swift).
+            // A resize pending means the card's cells are from a stale frame:
+            // the shell's own step below defers the event then.
+            switch errorCardMouse(event, cardRect: cardShowingID != nil && !terminalResized ? cardRect : nil) {
+            case .dismiss:
+                if let id = cardShowingID { status.dismiss(id: id) }
+                cardShowing = nil
+                cardShowingID = nil
+                needsRender = true
+                continue
+            case .swallow:
+                continue
+            case .notOnCard:
+                break
+            }
             switch decideShellMouseAction(event: event, mouseEnabled: mouseEnabled,
                                           terminalResized: terminalResized,
                                           sceneCapturing: scene.capturesAllInput,
@@ -787,6 +904,17 @@ func runShell(noMouse: Bool = false) {
             continue
         }
 
+        // Esc goes to an error card on screen before any scene sees it: it
+        // dismisses the card and does nothing else. With no card, Esc means
+        // what it always did (ErrorCard.swift).
+        if shellEscDismissesCard(key: key, cardShowing: cardShowing), let id = cardShowingID {
+            status.dismiss(id: id)
+            cardShowing = nil
+            cardShowingID = nil
+            needsRender = true
+            continue
+        }
+
         // First decision, before anything else sees the key: typed Ctrl-C
         // quits from every scene through the same `return` as `q`, so the
         // exit `defer` runs once; raw-input scenes (filter/search) otherwise
@@ -816,6 +944,11 @@ func runShell(noMouse: Bool = false) {
         //    action queue so the input loop never blocks on osascript; failures
         //    surface as a footer toast instead of vanishing into `try?`.
         if let action = resolveGlobalKey(key) {
+            // Listening on this Mac: Space, < and > go to Companion's engine.
+            if let op = listenGlobalOp(action), listen.refresh().holds {
+                actions.run(listenGlobalLabel(op)) { try performListenGlobal(op, listen: listen) }
+                continue
+            }
             switch action {
             case .playPause:
                 actions.run("Play/pause") {
@@ -893,6 +1026,19 @@ func runShell(noMouse: Bool = false) {
             continue
         }
 
+        // The Return key (Option B §2.2): `o` on Now and Output goes back to
+        // the saved output; MusicTUI stays paused (D-B4).
+        if listenReturnKeyApplies(key, scene: router.active, capturing: scene.capturesAllInput) {
+            actions.run("Output") {
+                let outcome = try listen.returnToSavedOutput()
+                status.post(outcome.line, ttl: 6)
+                // Rate follow back on the Mac DAC route: Companion is told the
+                // route is on again (the choice itself was never changed).
+                if case .returned = outcome, macRouteState.chosen { macRoute.routeChanged(on: true) }
+            }
+            continue
+        }
+
         // 3) Everything else (including Esc) goes to the scene; it decides whether
         //    Esc means an internal back (.redraw) or leaving the scene (.pop).
         switch scene.handle(key) {
@@ -913,4 +1059,3 @@ func runShell(noMouse: Bool = false) {
         }
     }
 }
-

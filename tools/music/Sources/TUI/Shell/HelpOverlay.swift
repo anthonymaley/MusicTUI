@@ -192,6 +192,10 @@ func clipHelpText(_ s: String, to maxWidth: Int) -> String {
     return String(s.prefix(maxWidth - 1)) + "\u{2026}"
 }
 
+/// The Return key's help line, on Now (MusicTUI output) and Output (Option
+/// B §2.2): listening on this Mac happens only from the MusicTUI output.
+let listenReturnHelpAction = "Back to your output after listening on this Mac (MusicTUI stays paused)"
+
 /// Display title for the active scene shown in the help overlay header.
 func helpSceneTitle(for scene: SceneID) -> String {
     switch scene {
@@ -282,6 +286,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
                 HelpEntry(key: "y", action: "Toggle synchronized lyrics pane (LRCLIB)"),
                 HelpEntry(key: "a / b", action: "Jump to current artist / album in Library"),
                 HelpEntry(key: "n / x", action: "Next-up menu / Quiet (clear queue and pause)"),
+                HelpEntry(key: "o", action: listenReturnHelpAction),
                 HelpEntry(key: "Esc", action: "Leave DJ box / close lyrics / dismiss menu"),
             ]
         }
@@ -344,6 +349,7 @@ private func helpSceneEntries(for scene: SceneID, mode: PlaybackMode) -> [HelpEn
             HelpEntry(key: "\u{2190} / \u{2192}", action: lrAction),
             HelpEntry(key: "e", action: "Toggle EQ on/off (outside confirmation prompts)"),
             HelpEntry(key: "f", action: "Forget paired Companion device"),
+            HelpEntry(key: "o", action: listenReturnHelpAction),
             HelpEntry(key: "Esc", action: "Collapse EQ picker / cancel pairing"),
         ]
     case .search, .queue:

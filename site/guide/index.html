@@ -28,11 +28,11 @@ music</code></pre><button type="button" class="guide-copy" data-copy-target="sta
     <p class="guide-note">Already listening? Keep your Mac’s media keys for play, pause, and skipping tracks.</p></section>
     <section class="guide-section" id="capabilities" aria-labelledby="capabilities-title">
     <h2 id="capabilities-title">Capabilities</h2><dl class="guide-rows">
-    <div><dt>Playback</dt><dd>Choose an album or playlist, control the queue, and see what’s playing.</dd></div>
+    <div><dt>Playback</dt><dd>Choose an album or playlist and see what’s playing. In Now, select a track in Up Next and press <kbd>Enter</kbd>. This also works in supported non-library playlists already playing in Music.app. Press <kbd>s</kbd> to turn off Shuffle if prompted. MusicTUI won’t add catalog songs to your library for playback without your permission. Album playback can still create temporary playlists containing tracks you already own.</dd></div>
     <div><dt>Library &amp; playlists</dt><dd>Browse artists, albums, and songs. Filter your library and organize the tracks you already own.</dd></div>
     <div><dt>AirPlay</dt><dd>Choose speakers, adjust each room’s volume, and verify active routes. If a route fails, MusicTUI names the next step.</dd></div>
     <div><dt>Radio</dt><dd>Keep local station favorites and play an Apple Music station from its share URL.</dd></div>
-    <div><dt>Discovery</dt><dd>Explore personalized recommendations and recent listening with the appropriate account setup.</dd></div>
+    <div><dt>Discovery</dt><dd>With MusicKit set up, browse personalized recommendations, recent listening and charts. Stations play from Discover, and <code>music search</code> searches the catalog. Songs, albums and playlists cannot play from this tab with your own developer key, even if they’re in your library. Search within Discover and the add-before-playing prompt require Companion data, coming soon; see the <a href="/features/#companion">Companion preview</a>.</dd></div>
     <div><dt>EQ</dt><dd>Select a venue preset or switch the equalizer on or off. Live EQ control requires Accessibility permission. Music’s Equalizer window is moved out of view without bringing Music forward (it may appear briefly or on another display).</dd></div></dl>
     <p class="guide-note">Album artwork renders as pixels in supported terminals, including Kitty, WezTerm, Ghostty, and iTerm2 3.5+. Other terminals fall back to <code>chafa</code>, which Homebrew installs with MusicTUI.</p></section>
     <section class="guide-section" id="controls" aria-labelledby="controls-title">
@@ -48,6 +48,7 @@ music</code></pre><button type="button" class="guide-copy" data-copy-target="sta
     <tr><td><kbd>+</kbd> / <kbd>-</kbd></td><td>Master volume up / down</td></tr>
     <tr><td><kbd>/</kbd></td><td>Search or filter in supported list views</td></tr>
     <tr><td><kbd>[</kbd> / <kbd>]</kbd></td><td>Seek 30 seconds in Now or switch views in Library or Radio</td></tr>
+    <tr><td><kbd>o</kbd></td><td>Return to your previous output on Now or Output after listening on this Mac (MusicTUI stays paused; Companion coming soon)</td></tr>
     <tr><td><kbd>q</kbd> / <kbd>Ctrl</kbd> + <kbd>C</kbd></td><td>Quit</td></tr></tbody></table></div>
     <p class="guide-note">For an album or track to stop at its end, turn off Autoplay (∞) in Music’s Up Next panel.</p></section>
     <section class="guide-section" id="commands" aria-labelledby="commands-title">
@@ -60,7 +61,11 @@ music</code></pre><button type="button" class="guide-copy" data-copy-target="sta
     <div><dt><code>music speaker verify</code></dt><dd>Check the selected AirPlay routes while music is playing.</dd></div>
     <div><dt><code>music radio list</code></dt><dd>List your favorite stations.</dd></div>
     <div><dt><code>music eq &quot;Late Night&quot;</code></dt><dd>Apply a venue preset with Accessibility permission.</dd></div>
-    <div><dt><code>music search &quot;deep house&quot;</code></dt><dd>Search the catalog through MusicKit after developer-token setup.</dd></div></dl>
+    <div><dt><code>music search &quot;deep house&quot;</code></dt><dd>Search the catalog through MusicKit after developer-token setup.</dd></div>
+    <div><dt><code>music play &quot;&lt;Apple Music song link&gt;&quot; --add-to-library</code></dt><dd>Catalog song playback requires a developer token and an Apple Music user token. Songs confirmed in your library play without an add. For a confirmed missing song, MusicTUI exits with code 7 and prints a retry command using <code>--add-to-library</code>. If it cannot check membership, it exits with code 7 even with that flag and suggests <code>music add --id ID</code> instead.</dd></div>
+    <div><dt><code>music play &quot;&lt;Apple Music song link&gt;&quot; --listen-on-mac</code></dt><dd>Listen on this Mac without adding through MusicTUI Companion (coming soon). You can also use <code>music play N --listen-on-mac</code> when result N has an Apple Music catalog song ID. This option cannot be combined with <code>--add-to-library</code>. Testing on macOS showed AAC playback at 44.1 kHz. AirPlay and automatic DAC sample-rate switching pause during this mode. Up Next is empty in this mode. After skipping a track, the displayed title may take a moment to update.</dd></div>
+    <div><dt><code>music output return</code></dt><dd>Stop listening on this Mac and return to your previous output with MusicTUI paused (Companion coming soon).</dd></div>
+    <div><dt><code>music playlist cleanup</code></dt><dd>Deletes playlists whose names begin with <code>__temp__</code> or <code>__album__ </code> (including the space after <code>__album__</code>), without asking. This can include playlists you created. Playing or paused playlists are protected. <code>music play</code> can also delete unused <code>__album__ </code> playlists without asking. Old <code>__discover__ </code> playlists are listed separately for confirmation in an interactive terminal.</dd></div></dl>
     <h3>JSON output</h3>
     <p>Add <code>--json</code> when you want structured output.</p>
     <div class="guide-code"><pre><code id="json-command">music now --json</code></pre><button type="button" class="guide-copy" data-copy-target="json-command" aria-label="Copy JSON output command">Copy</button></div></section>
@@ -85,7 +90,7 @@ music</code></pre><button type="button" class="guide-copy" data-copy-target="sta
 music auth
 music auth status</code></pre><button type="button" class="guide-copy" data-copy-target="auth-command" aria-label="Copy optional authentication setup commands">Copy</button></div>
     <p>The setup command walks you through the key. The sign-in command opens a browser. The final command checks your status.</p>
-    <p class="guide-note">Using SpanDAC as a data source or output? Its capabilities and authentication requirements differ. See the <a href="https://github.com/anthonymaley/musictui#spandac-musictuis-own-player" target="_blank" rel="noopener noreferrer">SpanDAC reference <span aria-hidden="true">↗</span></a>.</p>
+    <p class="guide-note">MusicTUI Companion is coming soon. See the <a href="/features/#companion">Companion preview</a> for planned catalog access and playback options.</p>
     <h3>Full reference</h3>
     <p>For every command, platform notes, and updates, use the <a href="https://github.com/anthonymaley/musictui#readme" target="_blank" rel="noopener noreferrer">project documentation <span aria-hidden="true">↗</span></a>.</p></section></article></div>
 

@@ -221,6 +221,9 @@ struct AppleScriptRateMusic: RateMusicControlling {
 
 // MARK: - the player
 
+/// Why the Mac DAC route started nothing: a listening session holds MusicTUI.
+let listenSessionHoldsRateLine = "listening on this Mac holds MusicTUI; press o to go back first"
+
 final class MacRoutePlayer {
 
     /// One value per play: the Music control for that entry's play script.
@@ -273,6 +276,12 @@ final class MacRoutePlayer {
 
     /// The line of step P6: what is playing and why, for Now and the Mac row.
     let evidence = MacRouteEvidence()
+    /// Whether a listening session holds MusicTUI (Option B §2.2): while it
+    /// does, this executor writes no rate and starts nothing. No play, station,
+    /// re-check or decoder correction runs, and the poller's status read is
+    /// skipped. `live` reads the record beside `mode.json`; every test that
+    /// predates the session leaves it false.
+    var listenHolds: () -> Bool = { false }
     /// Reads SpanDAC's status `rate` object (late switches, M5). nil: never read.
     var readRateStatus: (() -> SourceRateFollowStatus?)?
     private var statusReadInFlight = false
@@ -286,7 +295,7 @@ final class MacRoutePlayer {
     /// Called from the poller while a song plays: at most one read in flight,
     /// no oftener than `statusReadInterval`, off the caller's thread.
     func refreshRateStatus() {
-        guard isOnRoute, let read = readRateStatus else { return }
+        guard isOnRoute, let read = readRateStatus, !listenHolds() else { return }
         condition.lock()
         let t = now()
         if statusReadInFlight || t - lastStatusRead < Self.statusReadInterval { condition.unlock(); return }
@@ -440,6 +449,7 @@ final class MacRoutePlayer {
             (try? SourceAppControl.macRate(observing: licence).status())?.rateFollow
         }
         player.decoderFeed = LogStreamDecoderFeed()
+        if let listen = routing.listenStore { player.listenHolds = { listen.read().holds } }
         return player
     }
 
@@ -450,6 +460,9 @@ final class MacRoutePlayer {
     /// repeatable; closing the TUI sends nothing (D2: the song finishes, and
     /// SpanDAC restores when the route is left or SpanDAC quits).
     func routeChanged(on: Bool) {
+        // Never a rate-follow change while listening on this Mac (B5): no
+        // follow on, and no restore of an owned rate under Companion's player.
+        if listenHolds() { return }
         condition.lock(); statusReadThisSession = false; condition.unlock()
         // A route restored over a CLI runner that is playing does not move the fence: a fence
         // command takes the play lease, and a runner that lost it ends `superseded` and stops
@@ -531,6 +544,8 @@ final class MacRoutePlayer {
     func play(playlist: String, position: Int, command: RateCommand,
               subject: RouteSubject? = nil, token: RateToken? = nil,
               isCurrent: @escaping () -> Bool) -> QueuePlayOutcome {
+        // No rate write and no Music play while listening on this Mac.
+        if listenHolds() { return .notStarted(listenSessionHoldsRateLine) }
         condition.lock()
         if closing { condition.unlock(); return .notStarted("MusicTUI is closing") }
         inFlight += 1
@@ -561,7 +576,13 @@ final class MacRoutePlayer {
                 return !self.closing
             },
             streamWait: streamWait)
-        let result = transition.run(RateTransitionPlan(command: command, sound: sound, isCurrent: isCurrent),
+        // B6: the listening record is checked again where the play happens,
+        // under the output lock (M3's revalidation), so a session that started
+        // since this play was reserved wins and nothing plays.
+        let result = transition.run(RateTransitionPlan(command: command, sound: sound,
+                                                       isCurrent: { [weak self] in
+                                                           isCurrent() && !(self?.listenHolds() ?? false)
+                                                       }),
                                     token: reserved)
         record(result, playlist: playlist, position: position, persistentID: persistentID)
         evidence.record(result)
@@ -616,6 +637,7 @@ final class MacRoutePlayer {
     /// newer command, in this process or another, moves the fence.
     func playStation(start: @escaping () throws -> Void, subject: RouteSubject? = nil,
                      isCurrent: @escaping () -> Bool = { true }) throws -> StationRouteOutcome {
+        if listenHolds() { throw ActionError(message: stationNotStartedLine(listenSessionHoldsRateLine)) }
         condition.lock()
         if closing { condition.unlock(); throw ActionError(message: stationNotStartedLine("MusicTUI is closing")) }
         inFlight += 1
@@ -629,7 +651,10 @@ final class MacRoutePlayer {
             allowCorrection: { false })
         let result = transition.run(
             RateTransitionPlan(command: .station, sound: .other(start: start),
-                               isCurrent: { [weak self] in isCurrent() && (self?.isLatestRequest(reservation.serial) ?? true) }),
+                               isCurrent: { [weak self] in
+                                   isCurrent() && (self?.isLatestRequest(reservation.serial) ?? true)
+                                       && !(self?.listenHolds() ?? false)
+                               }),
             token: reservation.token)
         evidence.record(result)
         reportStarted(result, persistentID: nil, subject: subject)
@@ -660,7 +685,7 @@ final class MacRoutePlayer {
     /// must not hold a key press for the lock's 30 s, and a failure to move the
     /// fence changes nothing about the command itself.
     func noteCommand(_ command: RateCommand) {
-        guard isOnRoute else { return }
+        guard isOnRoute, !listenHolds() else { return }
         _ = try? fence.begin(command, owner: owner, timeout: 1)
     }
 
@@ -684,7 +709,9 @@ final class MacRoutePlayer {
                 condition.lock(); inFlight -= 1; condition.broadcast(); condition.unlock()
                 finishSongWork(fence: played.token.fence)
             }
-            guard let updated = transition.recheck(played, cancelled: { [self] in self.isClosing }) else { return }
+            guard !listenHolds(),
+                  let updated = transition.recheck(played, cancelled: { [self] in self.isClosing || self.listenHolds() })
+            else { return }
             applyRecheck(updated, playlist: playlist, position: position, persistentID: persistentID)
         }
     }
@@ -749,7 +776,7 @@ final class MacRoutePlayer {
     private func noteDecoderRate(_ hz: Int, at: Date) {
         // Off the route (the output moved, the route was turned off) the DAC is not ours
         // to follow. Asked before the lock is taken: the output check has its own.
-        guard route.isOn, outputIsMusicApp() else { return }
+        guard route.isOn, outputIsMusicApp(), !listenHolds() else { return }
         condition.lock()
         guard !closing, let current = song, at >= current.startedAt, hz != current.lastHz else {
             condition.unlock(); return
@@ -778,8 +805,10 @@ final class MacRoutePlayer {
                 condition.lock(); inFlight -= 1; condition.broadcast(); condition.unlock()
                 finishSongWork(fence: fence)
             }
-            guard let updated = current.transition.adoptDecoderRate(current.played, hz: hz,
-                                                                    cancelled: { [self] in self.isClosing }) else { return }
+            guard !listenHolds(),
+                  let updated = current.transition.adoptDecoderRate(current.played, hz: hz,
+                                                                    cancelled: { [self] in self.isClosing || self.listenHolds() })
+            else { return }
             applyRecheck(updated, playlist: current.playlist, position: current.position,
                          persistentID: current.persistentID)
         }

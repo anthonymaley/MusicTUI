@@ -33,6 +33,10 @@ struct MacRouteSongPlay {
     /// Says a song plays at the DAC's current rate because the ordering could
     /// not be reserved.
     var unfollowed: (String) -> Void = { _ in }
+    /// The TUI's only: `play` with each song's own title, artist and album, so
+    /// Now's Up Next names every song instead of repeating the label (review
+    /// I5). Nil (the CLI's): `play` is used, as before.
+    var playNamed: ((_ label: String, _ songs: [DiscoverQueueSong]) -> Bool)? = nil
 }
 
 /// The ordering `MacRouteSongPlay.reserve` took, kept for the `play` that follows.
@@ -87,22 +91,31 @@ extension MacRouteSongPlay {
     /// the first one plays through the rate-aware transition. A play that did not
     /// start leaves no queue behind.
     static func tui(backend: AppleScriptBackend, appQueue: AppQueueStore) -> MacRouteSongPlay {
-        MacRouteSongPlay(
+        func playEntries(_ label: String, _ entries: [TrackListEntry?]) -> Bool {
+            let kept = entries.compactMap { $0 }
+            guard !kept.isEmpty, kept.count == entries.count else { return false }
+            let queue = AppQueue(playlistName: persistentIDQueueSource, tracks: kept, currentIndex: 1,
+                                 displayName: label)
+            appQueue.set(queue)
+            let played = playRequestedQueueTrack(backend: backend, appQueue: appQueue,
+                                                 playlist: persistentIDQueueSource,
+                                                 position: queue.currentSourcePosition, title: label)
+            if !played { appQueue.clear() }
+            return played
+        }
+        var route = MacRouteSongPlay(
             isOn: { appQueue.macRoute?.isOnRoute ?? false },
             play: { label, ids in
-                let entries = ids.compactMap {
+                playEntries(label, ids.map {
                     persistentIDQueueEntry(persistentID: $0, name: label, artist: "", album: nil)
-                }
-                guard !entries.isEmpty, entries.count == ids.count else { return false }
-                let queue = AppQueue(playlistName: persistentIDQueueSource, tracks: entries, currentIndex: 1,
-                                     displayName: label)
-                appQueue.set(queue)
-                let played = playRequestedQueueTrack(backend: backend, appQueue: appQueue,
-                                                     playlist: persistentIDQueueSource,
-                                                     position: queue.currentSourcePosition, title: label)
-                if !played { appQueue.clear() }
-                return played
+                })
             })
+        route.playNamed = { label, songs in
+            playEntries(label, songs.map {
+                persistentIDQueueEntry(persistentID: $0.hex, name: $0.title, artist: $0.artist, album: $0.album)
+            })
+        }
+        return route
     }
 }
 

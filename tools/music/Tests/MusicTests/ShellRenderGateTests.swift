@@ -90,10 +90,34 @@ final class ShellRenderGateTests: XCTestCase {
         let t1 = StatusToast(text: "Saved", isError: false, expiresAt: Date(timeIntervalSince1970: 100))
         let t2 = StatusToast(text: "Failed", isError: true, expiresAt: nil)
         XCTAssertFalse(gate.toastNeedsRender(nil), "no toast, none before")
-        XCTAssertTrue(gate.toastNeedsRender(t1), "appears")
-        XCTAssertFalse(gate.toastNeedsRender(t1), "unchanged")
-        XCTAssertTrue(gate.toastNeedsRender(t2), "changes")
+        XCTAssertTrue(gate.toastNeedsRender((1, t1)), "appears")
+        XCTAssertFalse(gate.toastNeedsRender((1, t1)), "unchanged")
+        XCTAssertTrue(gate.toastNeedsRender((2, t2)), "changes")
         XCTAssertTrue(gate.toastNeedsRender(nil), "expires")
+    }
+
+    /// Review O1: two identical lasting errors in a row are two posts. The
+    /// second must repaint, so the frame binds Esc to it; with the toast alone
+    /// compared, the shell kept the first post's id and Esc dismissed nothing.
+    func testASecondIdenticalLastingErrorRepaintsAndEscDismissesIt() {
+        var gate = ShellRenderGate()
+        let status = StatusStore()
+        status.post("Can't play on Kitchen.", error: true, untilStateChange: true)
+        guard let first = status.currentEntry() else { return XCTFail("no toast") }
+        XCTAssertTrue(gate.toastNeedsRender(first))
+        // The shell's card holds the id of the frame it drew.
+        var cardID = first.id
+        XCTAssertFalse(gate.toastNeedsRender(status.currentEntry()), "an unchanged post repainted")
+
+        status.post("Can't play on Kitchen.", error: true, untilStateChange: true)
+        guard let second = status.currentEntry() else { return XCTFail("no toast") }
+        XCTAssertEqual(second.toast, first.toast, "the two posts should read the same")
+        XCTAssertNotEqual(second.id, first.id)
+        XCTAssertTrue(gate.toastNeedsRender(second), "the second identical post did not repaint")
+        cardID = second.id
+        XCTAssertTrue(status.dismiss(id: cardID), "Esc did not dismiss the latest post")
+        XCTAssertNil(status.current())
+        XCTAssertTrue(gate.toastNeedsRender(status.currentEntry()), "the dismissal did not repaint")
     }
 
     func testBridgeChangeRenders() {

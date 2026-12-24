@@ -44,6 +44,10 @@ final class FakeAppleLibrary {
     var nameReadsFail = false
 
     private(set) var nameReads = 0
+    /// How many batched library checks ran (one script each).
+    private(set) var batchVerifyReads = 0
+    /// Whether `slice.libraryRelations` can see an owned song (false: `[null]`).
+    func isOwned(_ id: String) -> Bool { lock.lock(); defer { lock.unlock() }; return owned[id] != nil }
     private(set) var events: [String] = []
     private(set) var seeded: [String] = []
     private(set) var launches = 0
@@ -108,6 +112,15 @@ final class FakeAppleLibrary {
         })
     }
 
+    /// He removed the song from his library: its track goes, and it is no
+    /// longer owned.
+    func remove(catalogueID id: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard let pid = owned[id] else { return }
+        tracks.removeAll { $0.pid == pid }
+        owned[id] = nil
+    }
+
     func lookupAlias(_ id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard aliasVisible, let pid = owned[id] else { return nil }
@@ -133,6 +146,21 @@ final class FakeAppleLibrary {
             return "1"
         }
         if script.contains("set ids to persistent ID") { return seeded.last }
+        if script.contains("repeat with idRef in {"), script.contains("set hitCount to (count of hits)") {
+            // The batched library check (`libraryAliasBatchVerificationScript`):
+            // `hex<US>1|0|M` for every id: how many visible library tracks have it.
+            let list = script.components(separatedBy: "repeat with idRef in {").dropFirst().first?
+                .components(separatedBy: "}").first ?? ""
+            let fs = "\u{1F}"
+            var out = ""
+            for p in list.components(separatedBy: ", ").map({ $0.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) }) {
+                log("batchVerify:\(p)")
+                let hits = tracks.filter { $0.pid == p && $0.visibleAfter < nameReads + 1 }
+                out += p + fs + (hits.count == 1 ? "1" : hits.isEmpty ? "0" : "M") + "\n"
+            }
+            batchVerifyReads += 1
+            return out
+        }
         if script.contains("repeat with idRef in {") {
             // The one identity check's read: a line per track found.
             let list = script.components(separatedBy: "repeat with idRef in {").dropFirst().first?
@@ -182,7 +210,14 @@ final class FakeSpanDACMac {
     }
 
     let library: FakeAppleLibrary
+    /// Whether the status names `library.consent_v1` (an older Companion
+    /// does not). Only read with `offersOps`.
+    var validatesConsent = true
+    /// More capabilities the status names (`output.listen_mac`, Phase 2).
+    var extraCapabilities: [String] = []
     var offersOps = true
+    /// Whether `slice.libraryRelations` (membership, Option B) is served.
+    var offersRelations = true
     /// Per write, in order; `.apply` once exhausted.
     var adds: [Write] = []
     var ensures: [Write] = []
@@ -194,17 +229,26 @@ final class FakeSpanDACMac {
     /// How many ensure replies for one playlist carry `alias: null` before it
     /// is reported (a playlist just made has no persistent ID for a moment).
     var aliasAfterEnsures = 0
+    /// The read-only find by exact name (`findPlaylists(named:)`): how many
+    /// looks at a playlist answer `[]` before Music shows it, and whether it
+    /// ever does.
+    var findsBeforeVisible = 0
+    var playlistVisibleByName = true
     /// Rewrites a playlist's track order as AppleScript reads it back.
     var containerOrder: (([String]) -> [String])?
     /// Runs inside an ensure before it answers (how a test looks at the
     /// coordinator's state at the moment the request is made).
     var onEnsure: ((String) -> Void)?
+    /// Runs inside an add before it answers (how a test acts while the add
+    /// is in flight).
+    var onAdd: (([String]) -> Void)?
 
     private let lock = NSLock()
     private(set) var requests: [[String: Any]] = []
     private(set) var playlists: [String: (id: String, pid: String)] = [:]
     private(set) var creates = 0
     private var ensureCounts: [String: Int] = [:]
+    private var findCounts: [String: Int] = [:]
     /// Playlist persistent ID -> its tracks' persistent IDs, in order.
     private var playlistTracks: [String: [String]] = [:]
 
@@ -217,6 +261,18 @@ final class FakeSpanDACMac {
     }
 
     init(library: FakeAppleLibrary) { self.library = library }
+
+    /// The persistent IDs of the playlists named exactly `name`, as the
+    /// read-only `discoverAlbumFindContainerScript` reads them: none for the
+    /// first `findsBeforeVisible` looks (a playlist just made is not in Music
+    /// yet), and never while `playlistVisibleByName` is false.
+    func findPlaylists(named name: String) -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        guard let p = playlists[name] else { return [] }
+        findCounts[name, default: 0] += 1
+        guard playlistVisibleByName, findCounts[name, default: 0] > findsBeforeVisible else { return [] }
+        return [p.pid]
+    }
 
     func ops(_ op: String) -> [[String: Any]] {
         lock.lock(); defer { lock.unlock() }
@@ -242,7 +298,17 @@ final class FakeSpanDACMac {
                 return #"{"id":"\#(id)","alias":\#(alias)}"#
             }.joined(separator: ",")
             return #"{"ok":true,"op":"slice.libraryLookup","items":[\#(items)]}"#
+        case "slice.libraryRelations" where self.offersRelations:
+            let items = ids.map { id -> String in
+                let aliases: String
+                if let alias = self.library.lookupAlias(id) { aliases = "[\"\(alias)\"]" }
+                else if self.library.isOwned(id) { aliases = "[null]" }
+                else { aliases = "[]" }
+                return #"{"id":"\#(id)","aliases":\#(aliases)}"#
+            }.joined(separator: ",")
+            return #"{"ok":true,"op":"slice.libraryRelations","items":[\#(items)]}"#
         case "slice.libraryAdd" where self.offersOps:
+            self.onAdd?(ids)
             self.library.record("add")
             let behaviour = self.next(&self.adds)
             return try self.answerWrite(op, behaviour, apply: { self.library.applyAdd(ids) },
@@ -334,7 +400,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let r = rig(owned: true)
         let pid = r.lib.owned[teardrop.catalogueID]!
 
-        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client) }
+        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])) }
 
         XCTAssertEqual(outcome, .playing(title: "Teardrop", note: nil))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "an owned song is never added")
@@ -349,7 +415,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
     func testANotOwnedSongIsAddedBySpanDACThenResolvedAndPlayed() {
         let r = rig()
 
-        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client) }
+        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])) }
 
         XCTAssertEqual(outcome, .playing(title: "Teardrop", note: nil))
         XCTAssertEqual(r.mac.allOps.filter { $0 != "slice.status" }.first, "slice.libraryLookup",
@@ -371,7 +437,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let r = rig()
         r.lib.copiesPerAdd = 2
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         XCTAssertEqual(outcome, .playing(title: "Teardrop", note: nil))
         let aliased = r.lib.owned[teardrop.catalogueID]!
@@ -386,7 +452,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         r.lib.aliasVisible = false
         let other = r.lib.own(catalogueID: nil, name: "Teardrop", artist: "Elizabeth Fraser", album: "Demo")
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         XCTAssertEqual(outcome, .playing(title: "Teardrop", note: nil))
         let added = r.lib.owned[teardrop.catalogueID]!
@@ -398,7 +464,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let r = rig()
         r.lib.nameReadsFail = true
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         XCTAssertEqual(outcome, .refused("Could not read your library, so 'Teardrop' was not added and nothing was played."))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 0, "nothing is added over an unreadable baseline")
@@ -409,7 +475,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let r = rig()
         r.mac.adds = [.refuse("Apple Music didn't add that to your library.")]
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         guard case .refused(let why) = outcome else { return XCTFail("\(outcome)") }
         XCTAssertTrue(why.contains("Apple Music didn't add that to your library."), why)
@@ -425,7 +491,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
         r.lib.aliasVisible = false
         r.lib.copiesPerAdd = 2
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         XCTAssertEqual(outcome, .refused(catalogRowResolutionMessage(.ambiguous(count: 2, amongPreExisting: false),
                                                                      title: "Teardrop")!))
@@ -437,7 +503,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
     /// by any production backend; the add reached SpanDAC.
     func testNoDeveloperKeyIsReadOnTheSpanDACPath() {
         let r = rig()
-        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client) }
+        let (outcome, calls) = tripwired { r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])) }
         XCTAssertEqual(outcome, .playing(title: "Teardrop", note: nil))
         XCTAssertEqual(calls, [], "no REST or AppleScript backend was reached")
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "the add went to SpanDAC")
@@ -445,17 +511,35 @@ final class SpanDACLibraryAddTests: XCTestCase {
                       "the CLI's catalogue seam is the SpanDAC one, not the REST add")
     }
 
+    /// library.consent_v1 is REQUIRED (Phase 2): an older Companion that
+    /// serves the ops but does not validate the consent still plays what he
+    /// owns by identity, and a play that would add is refused with the update
+    /// sentence before any write.
+    func testAnOlderCompanionWithoutConsentValidationPlaysOwnedAndRefusesAnAdd() {
+        let owned = rig(owned: true)
+        owned.mac.validatesConsent = false
+        XCTAssertEqual(owned.player.play(teardrop, library: owned.mac.client), .playing(title: "Teardrop", note: nil))
+        XCTAssertTrue(owned.mac.ops("slice.libraryAdd").isEmpty)
+
+        let r = rig()
+        r.mac.validatesConsent = false
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])),
+                       .refused(updateCompanionToAddFromHere))
+        XCTAssertTrue(r.mac.ops("slice.libraryAdd").isEmpty, "nothing is written to an older Companion")
+        XCTAssertEqual(r.lib.allSeeded, [], "nothing played")
+    }
+
     func testASpanDACWithoutTheOpsSaysUpdate() {
         let r = rig()
         r.mac.offersOps = false
 
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .refused(updateSpanDACToPlayOnMusicTUI))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .refused(updateSpanDACToPlayOnMusicTUI))
         XCTAssertEqual(r.mac.allOps, ["slice.status"], "nothing but the capability check is sent")
 
         // A SpanDAC that advertises the ops but answers `unknown_op` says the same.
         XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in
             #"{"ok":false,"op":"slice.libraryAdd","error":{"kind":"unknown_op","detail":"no"}}"#
-        }).add(catalogueIDs: ["1"])) { XCTAssertEqual($0 as? SpanDACLibraryOpError, .notOffered) }
+        }, knownCapabilities: consentValidatingCapabilities).add(catalogueIDs: ["1"], consent: testAddConsent(["1"]))) { XCTAssertEqual($0 as? SpanDACLibraryOpError, .notOffered) }
     }
 
     // MARK: Unknown outcomes
@@ -467,12 +551,12 @@ final class SpanDACLibraryAddTests: XCTestCase {
         // Landed, reply lost.
         var r = rig()
         r.mac.adds = [.applyThenLoseReply]
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .outcomeUnknown(title: "Teardrop"))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .outcomeUnknown(title: "Teardrop"))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "no automatic retry")
         XCTAssertEqual(r.lib.allSeeded, [], "nothing played")
         XCTAssertTrue(r.player.isAwaitingReconciliation(teardrop.catalogueID))
 
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .playing(title: "Teardrop", note: nil))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .playing(title: "Teardrop", note: nil))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1, "the lookup found it: no second add")
         XCTAssertEqual(r.lib.allSeeded, [r.lib.owned[teardrop.catalogueID]!])
         XCTAssertFalse(r.player.isAwaitingReconciliation(teardrop.catalogueID))
@@ -480,15 +564,15 @@ final class SpanDACLibraryAddTests: XCTestCase {
         // Lost before SpanDAC read it: the lookup finds nothing, one more add.
         r = rig()
         r.mac.adds = [.loseBeforeApply]
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .outcomeUnknown(title: "Teardrop"))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .outcomeUnknown(title: "Teardrop"))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 1)
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .playing(title: "Teardrop", note: nil))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .playing(title: "Teardrop", note: nil))
         XCTAssertEqual(r.mac.ops("slice.libraryAdd").count, 2, "exactly one more add, on the person's retry")
 
         // SpanDAC's own `outcome: unknown` is the same state.
         r = rig()
         r.mac.adds = [.unknownReply]
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .outcomeUnknown(title: "Teardrop"))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .outcomeUnknown(title: "Teardrop"))
     }
 
     /// The first add landed but no alias is reported, and the row became
@@ -500,10 +584,10 @@ final class SpanDACLibraryAddTests: XCTestCase {
         r.lib.aliasVisible = false
         r.mac.adds = [.applyThenLoseReply]
 
-        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client), .outcomeUnknown(title: "Teardrop"))
+        XCTAssertEqual(r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID])), .outcomeUnknown(title: "Teardrop"))
         let firstAttempt = r.lib.allEvents.count
 
-        let outcome = r.player.play(teardrop, library: r.mac.client)
+        let outcome = r.player.play(teardrop, library: r.mac.client, consent: testAddConsent([teardrop.catalogueID]))
 
         let retry = Array(r.lib.allEvents[firstAttempt...])
         XCTAssertFalse(retry.prefix(upTo: retry.firstIndex(of: "add")!).contains("nameRead"),
@@ -519,7 +603,7 @@ final class SpanDACLibraryAddTests: XCTestCase {
     /// never a confirmed failure; a request that never left is confirmed.
     func testWriteOutcomesAreClassifiedHonestly() {
         func add(_ transport: @escaping (String, String) throws -> String) -> Error? {
-            do { try SpanDACLibraryAdd(path: "/x", transport: transport).add(catalogueIDs: ["1"]); return nil }
+            do { try SpanDACLibraryAdd(path: "/x", transport: transport, knownCapabilities: consentValidatingCapabilities).add(catalogueIDs: ["1"], consent: testAddConsent(["1"])); return nil }
             catch { return error }
         }
         XCTAssertNil(add { _, _ in #"{"ok":true,"op":"slice.libraryAdd"}"# })
@@ -540,8 +624,10 @@ final class SpanDACLibraryAddTests: XCTestCase {
             return XCTFail("a connect that failed sent nothing: confirmed")
         }
         // An ensure whose ok reply carries no playlist may have made one.
-        XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in #"{"ok":true,"created":true}"# })
-            .ensurePlaylist(name: "n", catalogueIDs: ["1"])) {
+        XCTAssertThrowsError(try SpanDACLibraryAdd(path: "/x", transport: { _, _ in #"{"ok":true,"created":true}"# },
+                                                   knownCapabilities: consentValidatingCapabilities)
+            .ensurePlaylist(name: "n", catalogueIDs: ["1"],
+                            consent: .explicitCommand(.playlistCreate, for: .createPlaylist("n", ids: ["1"])))) {
             guard case .outcomeUnknown? = $0 as? SpanDACLibraryOpError else { return XCTFail("\($0)") }
         }
     }
@@ -558,7 +644,9 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let actions = ActionRunner(status: status)
         let lib = FakeAppleLibrary()
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        wireOptionB(scene)
         let mac = FakeSpanDACMac(library: lib)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
@@ -593,7 +681,9 @@ final class SpanDACLibraryAddTests: XCTestCase {
         lib.catalogue["901"] = ("T1", "A", "Boom Bap")
         let mac = FakeSpanDACMac(library: lib)
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let read = DiscoverScene.RowsRead(try routing.choose(.discoverFeed, musicApp: { 0 }, source: { _ in 1 }))
@@ -607,7 +697,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
         XCTAssertEqual(status.current()?.text, "Playing T1")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901"])
         XCTAssertEqual(mac.ops("slice.libraryEnsurePlaylist").count, 0, "one song is not a container")
-        XCTAssertEqual(lib.allSeeded, [lib.owned["901"]!])
+        XCTAssertEqual(lib.allSeeded, [], "no bounded container (Option B, B4)")
+        XCTAssertEqual(queue.hexes, [[lib.owned["901"]!]], "that song, queued by identity")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
         XCTAssertEqual(calls, [])
@@ -627,7 +718,9 @@ final class SpanDACLibraryAddTests: XCTestCase {
         let mac = FakeSpanDACMac(library: lib)
         mac.outputDAC = "not_connected"
         let scene = DiscoverScene(feed: nil, status: status, actions: actions, api: nil,
-                                  lifecycle: inertLifecycle(), routing: routing, opener: SceneRecordingOpener())
+                                  routing: routing, opener: SceneRecordingOpener())
+        scene.libraryAddConsent = pressesA
+        let queue = wireOptionB(scene)
         scene.cataloguePlayer = SpanDACCataloguePlayer(seams: lib.seams)
         scene.libraryOps = mac.client
         let read = DiscoverScene.RowsRead(try routing.choose(.discoverFeed, musicApp: { 0 }, source: { _ in 1 }))
@@ -640,7 +733,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
 
         XCTAssertEqual(status.current()?.text, "Playing T1")
         XCTAssertEqual(mac.ops("slice.libraryAdd").first?["ids"] as? [String], ["901"])
-        XCTAssertEqual(lib.allSeeded, [lib.owned["901"]!])
+        XCTAssertEqual(lib.allSeeded, [], "no bounded container (Option B, B4)")
+        XCTAssertEqual(queue.hexes, [[lib.owned["901"]!]], "that song, queued by identity")
         XCTAssertEqual(rig.sent("slice.queue").count, 0)
         XCTAssertEqual(rig.outputBuilt, [])
         XCTAssertEqual(calls, [])
@@ -703,8 +797,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
 
     // MARK: The CLI
 
-    /// `music play N` of a SpanDAC catalogue row adds through SpanDAC and
-    /// plays, showing the shipped now-playing display; an unknown outcome
+    /// `music play N --add-to-library` of a SpanDAC catalogue row adds through
+    /// SpanDAC and plays, showing the shipped now-playing display; an unknown outcome
     /// says so and plays nothing.
     func testCLIPlayNAddsThroughSpanDACAndPlays() throws {
         let lib = FakeAppleLibrary()
@@ -720,7 +814,8 @@ final class SpanDACLibraryAddTests: XCTestCase {
         func play() -> [ExternalCall] {
             withTripwire {
                 _ = try? runPlay(args: ["1"], playlist: nil, album: nil, song: nil, artist: nil, json: false,
-                                 env: env, musicAppDeps: PlayMusicAppDeps(readSongs: { [] }, resolveIndexed: { _, _ in }))
+                                 env: env, musicAppDeps: PlayMusicAppDeps(readSongs: { [] }, resolveIndexed: { _, _ in }),
+                                 policy: CLILibraryAddPolicy(addToLibrary: true))
             }.calls
         }
 
@@ -737,16 +832,6 @@ final class SpanDACLibraryAddTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func inertLifecycle() -> DiscoverLifecycleCoordinator {
-        let seams = DiscoverLifecycleCoordinator.Seams(
-            runSweep: { _ in }, create: { _, _ in XCTFail("the web-service create ran") }, readCount: { _ in 0 },
-            play: { _ in XCTFail("played") }, confirmRead: { _ in "" }, post: { _ in },
-            scheduler: DiscoverScheduler(now: { Date() }, deadline: { _ in Date() }, delay: { _ in }))
-        let c = DiscoverLifecycleCoordinator(seams: seams)
-        c.completeLaunchSweep(.swept)
-        return c
-    }
-
     private func drain(_ actions: ActionRunner) {
         let done = DispatchSemaphore(value: 0)
         actions.run("barrier") { done.signal() }
@@ -754,12 +839,19 @@ final class SpanDACLibraryAddTests: XCTestCase {
     }
 }
 
+/// Capabilities of a Companion that validates the consent (required since
+/// Phase 2), for a wire test that writes without a capability check.
+let consentValidatingCapabilities = spandacLibraryOpNames + [companionLibraryConsentCapability]
+
 extension FakeSpanDACMac {
-    /// A `slice.status` reply that advertises the three library ops.
+    /// A `slice.status` reply that advertises the three library ops and
+    /// `library.consent_v1` (required since Phase 2).
     /// With `outputDAC` set, the reply also carries the `output` object, so a
     /// test can stand in a SpanDAC with no DAC on its cable.
     var statusWithOps: String {
         let output = outputDAC.map { #","output":{"dac":"\#($0)"}"# } ?? ""
-        return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","authorization":"authorized","contract":3,"capabilities":["slice.status","slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"]\#(output)}}"#
+        let consent = (validatesConsent ? #","library.consent_v1""# : "")
+            + extraCapabilities.map { ",\"\($0)\"" }.joined()
+        return #"{"ok":true,"op":"slice.status","status":{"playback":"idle","authorization":"authorized","contract":3,"capabilities":["slice.status","slice.libraryAdd","slice.libraryLookup","slice.libraryEnsurePlaylist"\#(consent)]\#(output)}}"#
     }
 }

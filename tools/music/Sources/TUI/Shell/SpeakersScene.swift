@@ -690,6 +690,27 @@ final class SpeakersScene: Scene {
     private var lastMutation = Date.distantPast       // handle()/tick() thread only
     private var everLoaded = false
 
+    /// Listening on this Mac without adding (Option B §2.3): the active line
+    /// under "Playing through". Set by the shell; nil draws nothing new.
+    var listenSession: ListenSessionController?
+
+    /// Whether a listening session holds MusicTUI now (read from the record).
+    private var listenHolds: Bool { listenSession?.refresh().holds ?? false }
+
+    /// The keys that change nothing on this tab: moving, leaving, and "no".
+    static func leavesOutputUnchanged(_ key: KeyPress) -> Bool {
+        switch key {
+        case .up, .down, .pageUp, .pageDown, .home, .end, .escape,
+             .char("j"), .char("k"), .char("g"), .char("G"), .char("n"), .char("N"),
+             .char("\u{04}"), .char("\u{15}"):
+            return true
+        case .mouse(let event):
+            return event.kind == .scrollUp || event.kind == .scrollDown
+        default:
+            return false
+        }
+    }
+
     init(backend: AppleScriptBackend, status: StatusStore, actions: ActionRunner,
          routing: RoutingCoordinator,
          confirmMusicAppPaused: @escaping () throws -> Bool,
@@ -1087,6 +1108,7 @@ final class SpeakersScene: Scene {
     private func selectMode(_ target: PlaybackMode, name targetName: String? = nil, onlyIfEpoch: Int? = nil,
                             macDACRoute: Bool = false,
                             leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
+        if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
         // Device names by id, read here on the caller's thread (the rows belong
         // to it, not to the action queue); the refusal looks up the id of the
         // output actually being left.
@@ -1271,11 +1293,22 @@ final class SpeakersScene: Scene {
     /// the selection is committed. Rate follow's wiring is a later step; the
     /// flag and its hook are all this step owns.
     private func applyMacDACRoute(_ client: SourceAppClient) {
-        routeMusicToComputer(backend)
-        makeMacOutputTheDAC(client)
-        macDACRouteOn = true
-        macRateFollowWanted = true
-        lastDACAbsentReported = nil
+        // B5 / S4: never `useDAC`, `mac-route.json` or rate follow in a
+        // session, checked where they apply, under the output lock. The rate
+        // follow hook runs after, outside it (its transition takes the lock,
+        // and refuses by itself while a session holds).
+        do {
+            try routing.whileNoListenSession {
+                routeMusicToComputer(backend)
+                makeMacOutputTheDAC(client)
+                macDACRouteOn = true
+                macRateFollowWanted = true
+                lastDACAbsentReported = nil
+            }
+        } catch {
+            status.post((error as? ActionError)?.message ?? listenOutputTabRefusal, error: true)   // Gemini O1
+            return
+        }
         onMacDACAbsent?(false)
         onMacRateFollowWanted?()
     }
@@ -1297,9 +1330,18 @@ final class SpeakersScene: Scene {
     /// (a switch to the MusicTUI output has always done so).
     private func leaveMacDACRoute(always: Bool = false) {
         guard macDACRouteOn || always else { return }
-        macDACRouteOn = false
-        macRateFollowWanted = false
-        lastDACAbsentReported = nil
+        // S4: `mac-route.json` written only with no session, under the output
+        // lock (a short wait: this can run on the input thread).
+        do {
+            try routing.whileNoListenSession(timeout: 1) {
+                macDACRouteOn = false
+                macRateFollowWanted = false
+                lastDACAbsentReported = nil
+            }
+        } catch {
+            status.post((error as? ActionError)?.message ?? listenOutputTabRefusal, error: true)   // Gemini O1
+            return
+        }
         onMacDACAbsent?(false)
         onMacRouteOff?()
     }
@@ -1741,6 +1783,12 @@ final class SpeakersScene: Scene {
             out += ANSICode.moveTo(row: y, col: 3) + line
             y += 2
         }
+        // Listening on this Mac (Option B §2.3): what is playing instead, and
+        // the way back ([o]).
+        if let listenLine = listenSession?.activeLine(width: max(0, frame.width - 4)) {
+            out += ANSICode.moveTo(row: y, col: 3) + "\(ANSICode.amber)\(listenLine)\(ANSICode.reset)"
+            y += 2
+        }
 
         let display = displayRows
         let placement = stopUsingPlacement
@@ -2121,6 +2169,13 @@ final class SpeakersScene: Scene {
 
     func handle(_ key: KeyPress) -> SceneAction {
         readinessLock.lock(); handledKeys += 1; readinessLock.unlock()
+        // B5: while listening on this Mac, nothing here changes: no output,
+        // speaker, Mac route, DAC, rate follow, volume or EQ. Moving, Esc and
+        // a "no" still work; `o` (the shell's) goes back.
+        if listenHolds, !Self.leavesOutputUnchanged(key) {
+            status.post(listenOutputTabRefusal, error: true)
+            return .redraw
+        }
         // The switch screen and the stop-using question come before
         // everything, before the vim aliases: they answer only their keys.
         if showingSwitchScreen {
@@ -2314,8 +2369,12 @@ final class SpeakersScene: Scene {
                 // (P8): same output, route off.
                 if routing.mode == .musicApp {
                     guard macDACRouteOn else { return .none }
-                    leaveMacDACRoute()
-                    status.post("Output: \(musicTUIOutputName)", ttl: 3)
+                    // On the action queue: it takes the ordering boundary and
+                    // the output lock (S4), never on the input thread.
+                    actions.run("Output") { [weak self] in
+                        self?.leaveMacDACRoute()
+                        if self?.macDACRouteOn == false { self?.status.post("Output: \(musicTUIOutputName)", ttl: 3) }
+                    }
                     return .redraw
                 }
                 selectMode(.musicApp)
@@ -2329,8 +2388,9 @@ final class SpeakersScene: Scene {
                     return .redraw
                 }
                 // A speaker or AirPlay output turns the Mac DAC route off (P8):
-                // no rate follow on a speaker.
-                leaveMacDACRoute()
+                // no rate follow on a speaker. On the action queue, before the
+                // toggle it enqueues next (S4).
+                actions.run("Output") { [weak self] in self?.leaveMacDACRoute() }
                 rows[i].active.toggle()
                 lastMutation = fetchNow()
                 setSelected(rows[i])
@@ -2428,8 +2488,13 @@ final class SpeakersScene: Scene {
                 }
                 if ready.wait(timeout: .now() + 0.35) == .success { preparation = prepared.get() }
             }
-            try require((try? self.backend.runMusicBlocking("set selected of AirPlay device \"\(esc)\" to \(active)", timeout: 8)) != nil,
-                        "Couldn't \(active ? "add" : "remove") '\(name)'.")
+            // S4: the session checked where the toggle applies, under the
+            // output lock: a toggle queued before a CLI listen start changes
+            // nothing.
+            try self.routing.whileNoListenSession {
+                try require((try? self.backend.runMusicBlocking("set selected of AirPlay device \"\(esc)\" to \(active)", timeout: 8)) != nil,
+                            "Couldn't \(active ? "add" : "remove") '\(name)'.")
+            }
             // Verify off the action queue; a later toggle or output switch
             // makes this verdict stale. Recovery stays a separate action.
             if let preparation, preparation.playing, let ip = preparation.ip, let baseline = preparation.baseline {
@@ -2581,7 +2646,10 @@ final class SpeakersScene: Scene {
         else { eqState?.enabled = on }
         lastMutation = fetchNow()
         actions.run("EQ") {
-            try Self.eqStep("Couldn't turn EQ \(on ? "on" : "off").") { try eqSetEnabled(self.backend, on) }
+            // C-I3: the session checked where the EQ change applies.
+            try self.routing.whileNoListenSession {
+                try Self.eqStep("Couldn't turn EQ \(on ? "on" : "off").") { try eqSetEnabled(self.backend, on) }
+            }
         }
     }
 
@@ -2613,12 +2681,15 @@ final class SpeakersScene: Scene {
             let target = self.eqTarget; self.eqTarget = nil
             self.eqTargetLock.unlock()
             guard let target else { return }
-            if let venue = VenuePack.preset(named: target) {
-                try require((try? eqEnsurePreset(self.backend, preset: venue)) != nil,
-                            "Couldn't create preset '\(target)'.")
+            // C-I3: the session checked where the EQ change applies.
+            try self.routing.whileNoListenSession {
+                if let venue = VenuePack.preset(named: target) {
+                    try require((try? eqEnsurePreset(self.backend, preset: venue)) != nil,
+                                "Couldn't create preset '\(target)'.")
+                }
+                try Self.eqStep("Couldn't select preset '\(target)'.") { try eqSetCurrent(self.backend, name: target) }
+                try Self.eqStep("Couldn't enable EQ.") { try eqSetEnabled(self.backend, true) }
             }
-            try Self.eqStep("Couldn't select preset '\(target)'.") { try eqSetCurrent(self.backend, name: target) }
-            try Self.eqStep("Couldn't enable EQ.") { try eqSetEnabled(self.backend, true) }
         }
     }
 }

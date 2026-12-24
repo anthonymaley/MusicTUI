@@ -79,6 +79,10 @@ struct RoutingReservation: Equatable {
     let epoch: Int
     let dataEpoch: Int
     let playSerial: Int
+    /// The durable listening-session fence at the reservation (B6): another
+    /// process's listen start or Return moves it, which this process's epochs
+    /// and play serial never see. Nil: no listening record composed.
+    var listenFence: Int? = nil
 }
 enum RoutingReservationCheck: Equatable { case holds, sourceChanged, superseded }
 
@@ -94,6 +98,16 @@ final class RoutingCoordinator {
     private let store: PlaybackModeStore
     /// The Mac DAC route choice, beside this coordinator's mode file (P8).
     var macRouteStore: MacRouteStore { MacRouteStore(beside: store) }
+    /// The write-ahead record of library adds on their way (Option B §1.3),
+    /// beside this coordinator's mode file.
+    var pendingLibraryAddsStore: PendingLibraryAddsStore { PendingLibraryAddsStore(beside: store) }
+    /// The listening session's record (Option B §2.2), beside this
+    /// coordinator's mode file. While it holds, every Music.app play and
+    /// transport routed here is refused (`listenRefusal`): the callers redirect
+    /// transport to the listen engine before they get here, and anything that
+    /// did not is refused rather than reaching a paused MusicTUI. Nil (every
+    /// coordinator a test builds directly) gates nothing; `live` always sets it.
+    var listenStore: ListenSessionStore?
     /// Builds the client for a source-backed mode: the Mac's own SpanDAC for
     /// `.source`, the paired network link for `.networkSource`.
     private let makeSource: (PlaybackMode) -> SourceAppClient
@@ -291,6 +305,7 @@ final class RoutingCoordinator {
                                          starter: starter,
                                          licence: licence,
                                          outputQueues: queues)
+        routing.listenStore = ListenSessionStore(beside: store)
         routing.primeLicenceAtComposition(
             socketExists: licenceSocketExists,
             readStatus: { _ = try SourceAppClient.macLicencePrime(observing: licence).control.status() })
@@ -547,7 +562,7 @@ final class RoutingCoordinator {
                  musicApp: () throws -> Void,
                  source: (SourceAppClient) throws -> Void,
                  unaffected: () throws -> Void) throws {
-        try route(action, expecting: expecting, expectingPlaySerial: nil, origin: nil, searchOrigin: false,
+        try route(action, expecting: expecting, expectingPlaySerial: nil, origin: nil,
                   shippedOnly: true, claim: nil,
                   musicApp: { _ in try musicApp() },
                   source: source, unaffected: unaffected)
@@ -567,14 +582,13 @@ final class RoutingCoordinator {
     ///   every body. `.source` runs `source` with the OUTPUT client, except a
     ///   pure read, which gets the DATA client (SpanDAC on this Mac): a read
     ///   has no output. Nothing falls back on either axis.
-    /// - `searchOrigin`: the play was started from Discover's catalogue search
-    ///   (a result, or a track of an album opened from one). On the MusicTUI
-    ///   output it refuses with `searchPlaysOnSpanDACOnly` here (except on the Mac
-    ///   DAC route, where it takes the `.add` path, P7), at admission
-    ///   and under the lock, before the path is chosen and before any body
-    ///   (phase A, an add, the lifecycle, a player) runs (ruling 2026-11-03
-    ///   17:40: search plays on the SpanDAC output only). Every other branch
-    ///   ignores it.
+    /// A play started from Discover's catalogue search routes exactly as any
+    /// other Discover play (Anthony's D4, 2026-12-20, lifting his ruling of
+    /// 2026-11-03 17:40 that kept search plays on the Companion output): on a
+    /// MusicTUI output with Companion's data it takes the catalogue `.add` or
+    /// `.addContainer` path on AirPlay, plain Mac and the Mac DAC route alike,
+    /// where membership, the planner and the [A]/[Esc] prompt decide. The
+    /// coordinator no longer needs to know a play came from search.
     /// - `expectingPlaySerial`: the play serial the caller's card was made
     ///   under. Checked with the two epochs, inside the same boundary and
     ///   before any branch: if another chosen-music play has been admitted
@@ -591,13 +605,12 @@ final class RoutingCoordinator {
                  expecting: (epoch: Int, dataEpoch: Int)?,
                  expectingPlaySerial: Int? = nil,
                  origin: PlayOrigin? = nil,
-                 searchOrigin: Bool = false,
                  claim: (() throws -> Void)? = nil,
                  musicApp: (MusicTUIPlayPath) throws -> Void,
                  source: (SourceAppClient) throws -> Void,
                  unaffected: () throws -> Void) throws {
         try route(action, expecting: expecting, expectingPlaySerial: expectingPlaySerial, origin: origin,
-                  searchOrigin: searchOrigin, shippedOnly: false, claim: claim,
+                  shippedOnly: false, claim: claim,
                   musicApp: musicApp, source: source, unaffected: unaffected)
     }
 
@@ -611,7 +624,6 @@ final class RoutingCoordinator {
                        expecting: (epoch: Int, dataEpoch: Int)?,
                        expectingPlaySerial: Int?,
                        origin: PlayOrigin?,
-                       searchOrigin: Bool,
                        shippedOnly: Bool,
                        claim: (() throws -> Void)?,
                        musicApp: (MusicTUIPlayPath) throws -> Void,
@@ -628,6 +640,7 @@ final class RoutingCoordinator {
                 throw ActionError(message: anotherPlayAdmittedNothingPlayed)
             }
             try claim?()
+            if action.heldByListenSession, let why = listenRefusal() { throw ActionError(message: why) }
             if let target = settled.playOut,
                try gatePlayOut(target, action: action, settled: settled, source: source) { return }
             let now = settled.selection
@@ -651,19 +664,13 @@ final class RoutingCoordinator {
                 admitAPlay()
                 try source(client)
             case .musicApp:
-                // A play from the catalogue search never reaches the MusicTUI
-                // output: refused before its path, so before any body runs.
-                // On the Mac DAC route (P7, D3) it does not refuse: it takes
-                // the catalogue `.add` path (added to the library through
-                // SpanDAC's data on this Mac, then played through MusicTUI's
-                // player). The route is the Mac row's saved choice AND the
-                // selection is SpanDAC data on the MusicTUI output; anything
-                // else still refuses.
-                if searchOrigin, action.playsChosenMusic, !isMacRouteSelection(now) {
-                    throw ActionError(message: searchPlaysOnSpanDACOnly)
-                }
-                // The DJ's artist mix likewise: SpanDAC output only, refused
-                // before its path and before any body runs.
+                // A play from the catalogue search takes the same path as any
+                // Discover play (D4, 2026-12-20, lifting the 2026-11-03
+                // ruling): membership, the planner and the [A]/[Esc] prompt,
+                // then a play by identity, on every MusicTUI output.
+                //
+                // The DJ's artist mix: SpanDAC output only, refused before its
+                // path and before any body runs.
                 if origin == .djArtistMix, action.playsChosenMusic { throw ActionError(message: djArtistMixSpanDACOnly) }
                 let path = try musicTUIPath(for: action, origin: origin, in: now)
                 if shippedOnly, path != .shipped { throw ActionError(message: pickASpanDACOutput) }
@@ -738,6 +745,14 @@ final class RoutingCoordinator {
     var playSerial: Int {
         state.lock(); defer { state.unlock() }
         return _playSerial
+    }
+
+    /// Both epochs and the play serial, read together: what a library-add
+    /// consent's fence binds to (`LibraryAddFence.routing`, review B3), so a
+    /// newer play on the SAME output supersedes a yes as a switch does.
+    var consentStamp: (epoch: Int, dataEpoch: Int, playSerial: Int) {
+        state.lock(); defer { state.unlock() }
+        return (_epoch, _dataEpoch, _playSerial)
     }
 
     // MARK: - The rows the current SpanDAC play sent
@@ -845,7 +860,30 @@ final class RoutingCoordinator {
         guard case .consistent(.spandacMac, .musicApp) = composedSelection() else {
             throw ActionError(message: sourceChangedNothingPlayed)
         }
-        return RoutingReservation(epoch: _epoch, dataEpoch: _dataEpoch, playSerial: _playSerial)
+        return RoutingReservation(epoch: _epoch, dataEpoch: _dataEpoch, playSerial: _playSerial,
+                                  listenFence: listenStore?.read().fence)
+    }
+
+    /// Whether `reservation` still holds, read without entering the ordering
+    /// boundary (only `state`): for work running OUTSIDE it (the library reads,
+    /// the add and the wait, review I1) to stop early. The same answers as
+    /// `whileReserved`, in the same order; only `whileReserved` may act on it.
+    func reservationCheck(_ reservation: RoutingReservation) -> RoutingReservationCheck {
+        state.lock(); defer { state.unlock() }
+        guard case .consistent(.spandacMac, .musicApp) = composedSelection(),
+              (_epoch, _dataEpoch) == (reservation.epoch, reservation.dataEpoch) else { return .sourceChanged }
+        guard _playSerial == reservation.playSerial else { return .superseded }
+        // A listening session started, or came and went, since: it speaks
+        // for itself, and this play says nothing.
+        return listenFenceHolds(reservation) ? .holds : .superseded
+    }
+
+    /// Whether no listening session holds and the durable session fence is
+    /// still the reservation's (B6).
+    private func listenFenceHolds(_ reservation: RoutingReservation) -> Bool {
+        guard let listenStore else { return true }
+        let read = listenStore.read()
+        return !read.holds && read.fence == reservation.listenFence
     }
 
     /// PHASE B's gate. Enters the ordering boundary with the same re-entry
@@ -855,9 +893,16 @@ final class RoutingCoordinator {
     /// order: `.sourceChanged` first, then `.superseded`. `body` ran only for
     /// `.holds`. Throws only the re-entry error, or what `body` throws.
     ///
-    /// It does not take the cross-process output lock: a play never does, only
-    /// a switch.
-    func whileReserved(_ reservation: RoutingReservation,
+    /// It takes the cross-process output lock only with `holdingOutputLock`
+    /// (below); otherwise, as before, only a switch does.
+    ///
+    /// B6: the durable listening-session fence is checked too (another
+    /// process's listen start or Return supersedes the reservation). With
+    /// `holdingOutputLock`, the check and `body` run under the output lock, so
+    /// no listen start can come between them; a body that takes the lock
+    /// itself (the Mac DAC route's transition, whose M3 checks the record
+    /// under it) passes false.
+    func whileReserved(_ reservation: RoutingReservation, holdingOutputLock: Bool = false,
                        _ body: () throws -> Void) throws -> RoutingReservationCheck {
         try exclusively {
             state.lock()
@@ -868,8 +913,20 @@ final class RoutingCoordinator {
             guard case .consistent(.spandacMac, .musicApp) = now,
                   epochs == (reservation.epoch, reservation.dataEpoch) else { return .sourceChanged }
             guard serial == reservation.playSerial else { return .superseded }
-            try body()
-            return .holds
+            guard listenFenceHolds(reservation) else { return .superseded }
+            guard holdingOutputLock, listenStore != nil, let outputLock else {
+                try body()
+                return .holds
+            }
+            do {
+                return try outputLock.withLock {
+                    guard listenFenceHolds(reservation) else { return .superseded }
+                    try body()
+                    return .holds
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
         }
     }
 
@@ -885,6 +942,8 @@ final class RoutingCoordinator {
     @discardableResult
     func acceptSpanDACData(readiness: () -> SourceReadiness) throws -> DataSwitchResult {
         try exclusively { try underOutputLock {
+            // Gemini O1: not while listening on this Mac.
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let store = try dataStore()
             if accepted { return .alreadySelected }
             let ready = readiness()
@@ -933,6 +992,7 @@ final class RoutingCoordinator {
     func stopUsingSpanDACData(pauseOutgoing: (PlaybackMode) throws -> Bool,
                               dropQueue: (PlaybackMode) throws -> Void) throws -> StopUsingSpanDACResult {
         try exclusively { try underOutputLock {
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let store = try dataStore()
             let outgoing = mode
             guard accepted || outgoing.usesSource else { return .alreadyOpen }
@@ -1012,6 +1072,12 @@ final class RoutingCoordinator {
                     pauseOutgoing: (PlaybackMode) throws -> Bool,
                     dropQueue: (PlaybackMode) throws -> Void) throws -> SwitchResult {
         try exclusively { try underOutputLock {
+            // A listening session holds MusicTUI: Return first, so the sound
+            // comes back to the route it saved before anything else moves.
+            // BEFORE the same-mode shortcut (B5): both Mac rows are `.musicApp`,
+            // and an `.alreadyInMode` answer would let the Output tab go on to
+            // write the Mac route.
+            if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let outgoing = mode
             guard target != outgoing else { return .alreadyInMode }
             // The repair block is decided first; the licence refusal applies
@@ -1026,6 +1092,95 @@ final class RoutingCoordinator {
             return try commitOutputSwitch(to: target, readiness: readiness,
                                           pauseOutgoing: pauseOutgoing, dropQueue: dropQueue)
         } }
+    }
+
+    // MARK: - The listening session (Option B §2.2)
+
+    /// The sentence a Music.app play or transport meets while the listening
+    /// record holds, or nil. Read from the file each time (it is small, and
+    /// another process may have written it): an unreadable record holds too
+    /// (fail closed), with its own way out.
+    func listenRefusal() -> String? {
+        guard let listenStore else { return nil }
+        switch listenStore.read() {
+        case .none: return nil
+        case .held(let record):
+            return listenHoldsMusicTUIRefusal(savedName: record.savedRoute.displayName, surface: surface)
+        case .unreadable(let why):
+            return listenRecordUnreadableRefusal(why, surface: surface)
+        }
+    }
+
+    /// A listening-session transition's fence: this coordinator's ordering
+    /// boundary, then the output lock, with the persisted output checked
+    /// against the one held in memory (another process that moved it refuses,
+    /// as a switch does). No coordinator branch may call it: it is not
+    /// re-entrant.
+    func withListenFence<T>(timeout: TimeInterval = OutputLock.defaultTimeout,
+                            _ body: () throws -> T) throws -> T {
+        try exclusively {
+            guard let outputLock else { return try body() }
+            do {
+                return try outputLock.withLock(timeout: timeout) {
+                    guard store.mode() == mode else {
+                        throw ActionError(message: surface == .cli ? OutputLock.cliModeChangedMessage(now: store.mode())
+                                                                   : OutputLock.tuiModeChangedMessage)
+                    }
+                    return try body()
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
+        }
+    }
+
+    /// S4: an Output mutation (a speaker toggle, the Mac DAC route) runs here,
+    /// with the session checked at the point it applies: in this
+    /// coordinator's ordering boundary and under the output lock (order lock
+    /// first, as everywhere). `body` must not take either itself: the DAC
+    /// route's rate transition runs outside it.
+    func whileNoListenSession<T>(timeout: TimeInterval = OutputLock.defaultTimeout,
+                                 _ body: () throws -> T) throws -> T {
+        try exclusively {
+            guard let outputLock else {
+                if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
+                return try body()
+            }
+            do {
+                return try outputLock.withLock(timeout: timeout) {
+                    if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
+                    return try body()
+                }
+            } catch let error as OutputLockError {
+                throw ActionError(message: error.message(for: surface))
+            }
+        }
+    }
+
+    /// C-B3 / G-I4: an off-route sound mutation (a play into MusicTUI's own
+    /// player, off the Mac DAC route) runs under the shared output lock with
+    /// the listening session checked fresh, so a CLI listen start that began
+    /// during a long verification read wins and nothing plays. Only the output
+    /// lock: the caller may already hold `order` (inside a branch), which keeps
+    /// the order-then-lock convention; nothing here takes `order`. A thread
+    /// that already holds the output lock (a CLI body) checks and runs in it.
+    func underOutputLockWithNoListenSession(timeout: TimeInterval = 5, _ body: () throws -> Void) throws {
+        guard let outputLock, listenStore != nil else {
+            if let why = listenRefusal() { throw ActionError(message: why) }
+            try body()
+            return
+        }
+        do {
+            try outputLock.withLock(timeout: timeout) {
+                if let why = listenRefusal() { throw ActionError(message: why) }
+                try body()
+            }
+        } catch let error as ActionError where error.message == OutputLock.reentryMessage {
+            if let why = listenRefusal() { throw ActionError(message: why) }
+            try body()
+        } catch let error as OutputLockError {
+            throw ActionError(message: error.message(for: surface))
+        }
     }
 
     // MARK: - private
@@ -1152,6 +1307,7 @@ final class RoutingCoordinator {
     /// cache, which can advance `_dataEpoch` and set or clear `playOut`.
     /// `perform` re-decides when the action runs; this is never the authority.
     func refusal(for action: MusicTUIAction) -> String? {
+        if action.heldByListenSession, let why = listenRefusal() { return why }
         let settled = settledState()
         if let why = playOutRefusal(for: action, settled) { return why }
         if case .refused(let why) = routeAction(action, selection: settled.selection, from: surface).sound {
@@ -1284,8 +1440,7 @@ final class RoutingCoordinator {
             self?.notePlayOutReply(reply)
             return reply
         }
-        return SourceAppClient(path: base.path, transport: tapped, libraryTransport: tapped,
-                               catalogPlaylistAddTransport: base.catalogPlaylistAddTransport)
+        return SourceAppClient(path: base.path, transport: tapped, libraryTransport: tapped)
     }
 
     private func notePlayOutReply(_ line: String) {
@@ -1330,13 +1485,6 @@ final class RoutingCoordinator {
         case .openData:
             break
         }
-    }
-
-    /// True when the Mac DAC route is the chosen route and the selection is
-    /// the one the route plays on: the MusicTUI output with SpanDAC data (P7).
-    private func isMacRouteSelection(_ selection: EffectiveSelection) -> Bool {
-        guard case .consistent(.spandacMac, .musicApp) = selection else { return false }
-        return macRouteStore.isOn
     }
 
     /// Which body the `.musicApp` branch runs. Everything is the shipped body
@@ -1463,3 +1611,5 @@ func macCompanionNotReadyMessage(_ readiness: SourceReadiness, then rest: String
     let sentence = rest.prefix(1).uppercased() + rest.dropFirst()
     return "\(clause). \(sentence)" + (sentence.hasSuffix(".") ? "" : ".")
 }
+
+extension RoutingCoordinator: ListenOrdering {}
