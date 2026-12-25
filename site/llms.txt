@@ -21,7 +21,7 @@ Launch: `music`
 
 ## Setup
 
-Requires macOS 14+ and Music.app. Homebrew pours a prebuilt binary on Apple Silicon Macs with macOS 15+; on Intel Macs and macOS 14 it builds from source, which needs Swift 5.9+.
+Requires macOS 14+ and Music.app. Homebrew pours a prebuilt binary on Apple Silicon Macs with macOS 15+. On Intel Macs and macOS 14, clone https://github.com/anthonymaley/MusicTUI and run `scripts/install.sh` instead, which needs Swift 5.9+: Homebrew has no prebuilt `chafa` there and may compile many dependencies. The current release has not been tested on those Macs.
 Playback, AirPlay, local library browsing, and local library search do not require an Apple Developer account. Music.app/MusicKit catalog search requires a developer token; catalog song playback and personalized discovery also require an Apple Music user token.
 
 MusicTUI Companion (coming soon) is an optional app for Mac, iPhone and iPad. It will add catalog access without a developer key, listening on Mac without adding songs, automatic USB DAC sample-rate switching on Mac, and playback on a paired iPhone or iPad. Catalog DJ mixes will require Companion data and a paired iPhone or iPad. See https://musictui.com/features/#companion and https://musictui.com/guide/#commands for planned controls and limits.

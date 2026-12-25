@@ -50,9 +50,23 @@ An optional [Claude Code plugin](#claude-code-plugin-optional) adds natural-lang
 brew install anthonymaley/musictui/musictui
 ```
 
-That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+, with no toolchain required. On Intel Macs and macOS 14 it builds from source (Swift 5.9+ / Command Line Tools).
+That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+, with no toolchain required.
 
 Everything in Tier 1 works with no Apple Developer account once Automation permission is granted for your terminal (and Accessibility permission if you use `music eq` or Genius Shuffle).
+
+### Intel Macs and macOS 14
+
+Use the install script here instead of Homebrew. It builds MusicTUI from source and needs only Swift 5.9+, which ships with Xcode and the Command Line Tools (`xcode-select --install`):
+
+```bash
+git clone https://github.com/anthonymaley/MusicTUI.git
+cd MusicTUI
+scripts/install.sh
+```
+
+It installs `music` in `~/.local/bin` and tells you if that folder isn't on your `PATH`. To update, run `git pull` and then `scripts/install.sh` again.
+
+Homebrew has no prebuilt `chafa` for these Macs, so `brew install` may first compile `chafa` and many of its dependencies, and Homebrew no longer supports Intel Macs. Without `chafa`, terminals that can't show pixel artwork use simpler blocks. We haven't tested the current release on an Intel Mac or on macOS 14.
 
 ### MusicTUI Companion (optional, coming soon — no $99 Apple Developer account)
 

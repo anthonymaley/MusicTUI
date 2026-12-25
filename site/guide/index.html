@@ -24,6 +24,7 @@
     <p class="guide-lead">On macOS 14 or later, run these commands in your terminal. Allow the terminal to control Music when macOS asks.</p>
     <div class="guide-code"><pre><code id="start-command">brew install anthonymaley/musictui/musictui
 music</code></pre><button type="button" class="guide-copy" data-copy-target="start-command" aria-label="Copy installation and launch commands">Copy</button></div>
+    <p>On an Intel Mac or macOS 14, use the <a href="https://github.com/anthonymaley/MusicTUI#intel-macs-and-macos-14">install script</a> instead.</p>
     <p>Use a real terminal for the interactive interface. You can run individual <code>music</code> commands from a shell or script.</p>
     <p class="guide-note">Already listening? Keep your Mac’s media keys for play, pause, and skipping tracks.</p></section>
     <section class="guide-section" id="capabilities" aria-labelledby="capabilities-title">
@@ -80,7 +81,7 @@ music</code></pre><button type="button" class="guide-copy" data-copy-target="sta
     <section class="guide-section" id="setup" aria-labelledby="setup-title">
     <h2 id="setup-title">Setup and permissions</h2>
     <p class="guide-lead">You can play your library and use AirPlay with the Music app on your Mac.</p><dl class="guide-rows">
-    <div><dt>Your Mac</dt><dd>macOS 14+ with the Music app. Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+. On Intel Macs and macOS 14 it builds from source, which needs Swift 5.9+.</dd></div>
+    <div><dt>Your Mac</dt><dd>macOS 14+ with the Music app. Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+. On Intel Macs and macOS 14, use the <a href="https://github.com/anthonymaley/MusicTUI#intel-macs-and-macos-14">install script</a> instead. It needs Swift 5.9+. We haven’t tested the current release on those Macs.</dd></div>
     <div><dt>Local listening</dt><dd>Playback, AirPlay, your existing library, library search, and local playlist operations do not need an Apple Developer account.</dd></div>
     <div><dt>Automation</dt><dd>Allow your terminal to control Music when macOS asks. You can review this in System Settings → Privacy &amp; Security → Automation.</dd></div>
     <div><dt>EQ</dt><dd>Give your terminal Accessibility permission to control Music’s live equalizer.</dd></div></dl>
