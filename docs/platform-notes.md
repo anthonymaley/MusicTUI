@@ -682,11 +682,11 @@ on macOS 14 has no bottle path and never will.
 
 MusicTUI removed its `macos-15-intel` job on 2026-12-24. In run 50629863864
 (2026-12-20, v3.30.0) `brew install --build-bottle` refused, because it will not
-build a bottle when a dependency has none, and `chafa` and 45 other formulae
-had no Intel bottle. Homebrew's own warning in that log says it no longer builds
-Intel bottles. Releases 3.30.0 and 3.31.0 have Apple Silicon bottles only. A
-plain `brew install` on an Intel Mac does not hit that refusal, but it compiles
-those dependencies first; it has not been tried here.
+build a bottle when a dependency has none, and on that runner Homebrew could not
+install `chafa` and 45 other dependencies from bottles. Its warning in that log
+says it no longer builds bottles for macOS on Intel. Releases 3.30.0 and 3.31.0
+have Apple Silicon bottles only. A plain `brew install` on an Intel Mac may need
+to build dependencies from source; that has not been tested here.
 
 One consequence worth stating plainly for anyone copying this: a bottle you can
 no longer rebuild is not coverage. The bottles already attached to a published
