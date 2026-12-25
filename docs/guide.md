@@ -476,13 +476,13 @@ All three are written owner-only: files `0600` in a `0700` directory (since 3.7.
 
 **The equalizer or Genius Shuffle asks for Accessibility.** Both work Music's own controls for you. Turn on your terminal app in System Settings > Privacy & Security > Accessibility, then try again.
 
-**A speaker is selected but silent.** While music is playing, run `music speaker verify`. It checks whether your Mac really has a connection to each speaker, not only whether Music says so. Then try `music speaker wake`.
+**An AirPlay speaker is selected but silent.** While music is playing, run `music speaker verify`. It checks whether your Mac really has a connection to each selected speaker, not only whether Music says so. If one is still silent, click the AirPlay icon in Music, deselect that speaker, then select it again.
 
-**Covers look blocky.** Your terminal can't show real pictures, so MusicTUI draws them with characters. Kitty, WezTerm, Ghostty and iTerm2 3.5 or later show true covers.
+**Covers look blocky.** MusicTUI draws covers with characters when it doesn't recognise a terminal that can show pictures. Open it directly in Kitty, WezTerm, Ghostty, or iTerm2 3.5 or later to see real covers.
 
-**`music` isn't found, or an old version runs.** Run `which -a music` to list every copy. The first one listed is the one that runs. If you used the install script, make sure `~/.local/bin` is in your `PATH`.
+**`music` isn't found, or an old version runs.** Run `which -a music` to list every copy. The first one listed is the one that runs. If the wrong one is first, remove the copy you don't want: `brew uninstall musictui` removes Homebrew's. If you used the install script and no copy is listed, add `~/.local/bin` to your `PATH`; the script prints the line to use.
 
-**Homebrew fails or takes very long on an Intel Mac or on macOS 14.** Homebrew has no ready-made copy there of everything MusicTUI needs. Use the install script in the [README](../README.md) instead.
+**Homebrew fails or takes very long on an Intel Mac or on macOS 14.** Homebrew may have to build some of what MusicTUI needs from source there. Use the [install script](../README.md#intel-macs-and-macos-14) instead.
 
 ## Known Gotchas
 
