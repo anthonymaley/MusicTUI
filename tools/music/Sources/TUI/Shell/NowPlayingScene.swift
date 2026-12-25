@@ -930,6 +930,14 @@ final class NowPlayingScene: Scene {
             if let bridge = snapshot.bridge {
                 return renderBridgeEmpty(bridge, frame: frame, into: out)
             }
+            if case .notPermitted = snapshot.outcome {
+                let lines = wrapPlainText(AutomationPermission.deniedMessage(), width: max(10, frame.width - 6))
+                for (i, line) in lines.prefix(frame.bodyHeight - 1).enumerated() {
+                    out += ANSICode.moveTo(row: frame.bodyY + 1 + i, col: 3)
+                    out += line
+                }
+                return out
+            }
             // The empty state is the on-ramp, not a dead end.
             out += ANSICode.moveTo(row: frame.bodyY + 1, col: 3)
             out += "\(ANSICode.dim)Nothing playing \u{2014} press \(ANSICode.reset)4\(ANSICode.dim) to browse playlists, \(ANSICode.reset)z\(ANSICode.dim) to shuffle.\(ANSICode.reset)"

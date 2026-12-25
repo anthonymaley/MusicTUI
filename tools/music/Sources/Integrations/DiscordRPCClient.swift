@@ -537,7 +537,7 @@ final class DiscordRPCWorker {
         switch outcome {
         case .unavailable:
             return
-        case .stopped:
+        case .stopped, .notPermitted:
             clearPresence()
         case .active(let np):
             guard np.state.lowercased() == "playing" else {

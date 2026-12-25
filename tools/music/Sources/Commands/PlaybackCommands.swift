@@ -1213,6 +1213,7 @@ func showNowPlaying(json: Bool = false, waitForPlay: Bool = false) {
                     if al is missing value then set al to ""
                     set info to t & fs & a & fs & al & fs & dTxt & fs & pTxt & fs & state & fs & lv
                     exit repeat
+                \(AutomationPermission.rethrowClause)
                 end try
                 delay 0.3
             end repeat
@@ -1230,7 +1231,12 @@ func showNowPlaying(json: Bool = false, waitForPlay: Bool = false) {
         """)
     } catch {
         if json {
-            print(#"{"error": "could not read now playing"}"#)
+            if case AppleScriptBackend.ScriptError.executionFailed(let why) = error,
+               AutomationPermission.deniedMessage(fromAppleScriptError: why) != nil {
+                print(#"{"error": "could not read now playing", "reason": "automation_not_permitted"}"#)
+            } else {
+                print(#"{"error": "could not read now playing"}"#)
+            }
         } else {
             errorOut("✗ Couldn't read now playing: \(error.localizedDescription)")
         }

@@ -53,6 +53,8 @@ enum PollOutcome: Equatable {
     case active(NowPlayingState)
     case stopped
     case unavailable
+    /// macOS refuses this terminal control of Music (`AutomationPermission`).
+    case notPermitted
 }
 
 /// Pure AppleScript source used by `pollNowPlaying(backend:)`.
@@ -86,6 +88,7 @@ let pollNowPlayingScript = """
             if p is not missing value then set pStr to ((round p) as text)
         end try
         return t & fs & a & fs & al & fs & dStr & fs & pStr & fs & pState
+    \(AutomationPermission.rethrowClause)
     end try
     return "STOPPED"
 """
@@ -117,8 +120,14 @@ func parsePollNowPlayingOutput(_ result: String) -> PollOutcome {
 /// no loved/disliked — nothing in the shell renders them, and this script runs
 /// every second.
 func pollNowPlaying(backend: AppleScriptBackend = AppleScriptBackend()) -> PollOutcome {
-    guard let result = try? backend.runMusicBlocking(pollNowPlayingScript) else { return .unavailable }
-    return parsePollNowPlayingOutput(result)
+    do {
+        return parsePollNowPlayingOutput(try backend.runMusicBlocking(pollNowPlayingScript))
+    } catch AppleScriptBackend.ScriptError.executionFailed(let why)
+        where AutomationPermission.deniedMessage(fromAppleScriptError: why) != nil {
+        return .notPermitted
+    } catch {
+        return .unavailable
+    }
 }
 
 func pollSurroundingTracks(backend: AppleScriptBackend = AppleScriptBackend()) -> [TrackListEntry] {

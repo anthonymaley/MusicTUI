@@ -991,6 +991,11 @@ final class PlaybackPoller {
             // Transient read failure: keep the last published snapshot. Never blank
             // on a single hiccup (the published snapshot is simply not overwritten).
             return
+
+        case .notPermitted:
+            // Not a hiccup: nothing can be read until the person changes the
+            // setting, and "Nothing playing" would be untrue.
+            store.write(snapshot(outcome: .notPermitted))
         }
     }
 }

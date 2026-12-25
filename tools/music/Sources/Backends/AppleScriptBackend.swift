@@ -55,7 +55,7 @@ struct AppleScriptBackend {
         var errorDescription: String? {
             switch self {
             case .executionFailed(let msg):
-                return "AppleScript error: \(msg)"
+                return AutomationPermission.deniedMessage(fromAppleScriptError: msg) ?? "AppleScript error: \(msg)"
             case .speakerNotFound(let name, let available):
                 let list = available.joined(separator: ", ")
                 return "Speaker \"\(name)\" not found. Available: \(list)"
