@@ -994,7 +994,13 @@ final class PlaybackPoller {
 
         case .notPermitted:
             // Not a hiccup: nothing can be read until the person changes the
-            // setting, and "Nothing playing" would be untrue.
+            // setting, and "Nothing playing" would be untrue. What was last seen
+            // is no evidence of a natural end once reading resumes: the person
+            // may have stopped Music meanwhile, and nothing may start by itself.
+            lastPosition = 0
+            lastDuration = 0
+            timingQueueID = nil
+            timingQueueGeneration = nil
             store.write(snapshot(outcome: .notPermitted))
         }
     }

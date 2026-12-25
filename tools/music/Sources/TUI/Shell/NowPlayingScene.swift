@@ -510,7 +510,9 @@ final class NowPlayingScene: Scene {
     // picking Quiet, which leaves playback stopped with queueEnded still set.
     private var dismissedSeed = ""
     private func menuActive(_ snapshot: NowPlayingSnapshot) -> Bool {
-        (snapshot.queueEnded && snapshot.endedTrack != dismissedSeed) || manualMenu
+        // Nothing on the menu can work until macOS allows control of Music.
+        if snapshot.outcome == .notPermitted { return false }
+        return (snapshot.queueEnded && snapshot.endedTrack != dismissedSeed) || manualMenu
     }
     var capturesAllInput: Bool { menuShownLastFrame || boxFocused }
 
@@ -932,7 +934,7 @@ final class NowPlayingScene: Scene {
             }
             if case .notPermitted = snapshot.outcome {
                 let lines = wrapPlainText(AutomationPermission.deniedMessage(), width: max(10, frame.width - 6))
-                for (i, line) in lines.prefix(frame.bodyHeight - 1).enumerated() {
+                for (i, line) in lines.prefix(max(0, frame.bodyHeight - 1)).enumerated() {
                     out += ANSICode.moveTo(row: frame.bodyY + 1 + i, col: 3)
                     out += line
                 }

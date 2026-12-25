@@ -8,10 +8,17 @@ enum AutomationPermission {
     static let settingsPath = "System Settings > Privacy & Security > Automation"
 
     /// The person-facing sentence for a refusal in osascript's stderr, or nil
-    /// for any other failure. Keyed on the number: the words are localised.
+    /// for any other failure. Keyed on the error's own code, which ends the
+    /// line: the words are localised, and a song's name can hold any number.
     static func deniedMessage(fromAppleScriptError stderr: String) -> String? {
-        guard stderr.contains("(\(deniedCode))") else { return nil }
-        let app = stderr.contains("System Events") ? "System Events" : "Music"
+        let line = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard line.hasSuffix("(\(deniedCode))") else { return nil }
+        // Messages and Mail are asked by `playlist share`. A localised name we
+        // don't know is not guessed at.
+        guard let app = ["System Events", "Messages", "Mail", "Music"].first(where: line.contains) else {
+            return "macOS isn't letting this terminal control another app. Turn that app on under your terminal in "
+                + "\(settingsPath), then try again."
+        }
         return deniedMessage(app: app)
     }
 
