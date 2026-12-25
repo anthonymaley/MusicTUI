@@ -216,6 +216,13 @@ jobs:
           # otool prints the filename as its first line; drop it or the scan
           # matches otool's own echo rather than a load command.
           loadcmds=$(otool -l "$bin" | tail -n +2)
+          # Read once, outside any `if` or `<(...)`: there a failed `strings`
+          # would look the same as "no matches" and pass as clean.
+          strs=$(strings -a "$bin")
+          if [ -z "$loadcmds" ] || [ -z "$strs" ]; then
+            echo "::error::otool or strings returned nothing for $bin" >&2
+            exit 1
+          fi
 
           hits=0
 
@@ -223,7 +230,7 @@ jobs:
           echo "--- Cellar in load commands ---"
           if grep -F -- "$cellar" <<<"$loadcmds"; then hits=1; else echo "(none)"; fi
           echo "--- Cellar in strings ---"
-          if strings -a "$bin" | grep -F -- "$cellar"; then hits=1; else echo "(none)"; fi
+          if grep -F -- "$cellar" <<<"$strs"; then hits=1; else echo "(none)"; fi
 
           # A prefix path in a load command is injected by the build.
           echo "--- prefix in load commands ---"
@@ -242,7 +249,7 @@ jobs:
               echo "unexplained, absent from Sources so the build injected it: $found"
               hits=1
             fi
-          done < <(strings -a "$bin" | grep -F -- "$prefix" | sort -u)
+          done < <(grep -F -- "$prefix" <<<"$strs" | sort -u)
 
           if [ "$hits" -ne 0 ]; then
             echo "::error::Binary carries a build-injected Cellar or prefix reference; a bottle of it is not relocatable and --skip-relocation would be a lie." >&2
@@ -315,7 +322,7 @@ jobs:
 
   collect:
     name: Merge bottle metadata
-    needs: bottle
+    needs: [setup, bottle]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -328,6 +335,8 @@ jobs:
           merge-multiple: true
 
       - name: Check structure and emit the bottle block
+        env:
+          MATRIX: ${{ needs.setup.outputs.matrix }}
         run: |
           set -euo pipefail
           cd bottles
@@ -377,7 +386,18 @@ jobs:
             fi
           done
 
-          # Every sha256 well-formed and matching the artifact it names.
+          # Exactly the requested tags, each once: a missing or extra bottle
+          # must not reach the block or the release.
+          want=$(jq -c 'map(.bottle_tag) | sort' <<<"$MATRIX")
+          got=$(jq -c '.tags | map(.tag) | sort' <<<"$merged")
+          if [ "$want" != "$got" ]; then
+            echo "::error::requested bottle tags $want, collected $got" >&2
+            exit 1
+          fi
+
+          # Every sha256 well-formed and matching the artifact it names. Only
+          # files that pass are staged, and publish uploads only that set.
+          mkdir verified
           while read -r tag sha filename; do
             if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
               echo "::error::malformed sha256 for $tag: $sha" >&2
@@ -389,6 +409,7 @@ jobs:
               echo "::error::$filename hashes to $actual, block claims $sha" >&2
               exit 1
             fi
+            cp "$filename" verified/
             echo "ok: $tag $sha $filename"
           done < <(jq -r '.tags[] | "\(.tag) \(.sha256) \(.filename)"' <<<"$merged")
 
@@ -421,6 +442,14 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY" > block.md
           cat block.md
 
+      - name: Upload the verified bottles
+        uses: actions/upload-artifact@v7
+        with:
+          name: verified-bottles
+          path: bottles/verified/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload the bottle block
         uses: actions/upload-artifact@v7
         with:
@@ -436,12 +465,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Download every bottle artifact
+      - name: Download the verified bottles
         uses: actions/download-artifact@v8
         with:
-          pattern: bottle-*
+          name: verified-bottles
           path: bottles
-          merge-multiple: true
 
       - name: Upload the bottles to the release
         env:
