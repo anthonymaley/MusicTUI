@@ -59,7 +59,7 @@ final class PlaybackPollerTests: XCTestCase {
 
     func testCleanupArtFilesRemovesOnlyCachedPaths() {
         let p = poller()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poller-cleanup-\(UUID().uuidString)")
+        let dir = TestTemporaryFolder.url.appendingPathComponent("poller-cleanup-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         // cleanupArtFiles() only touches paths it actually cached (artPathCache

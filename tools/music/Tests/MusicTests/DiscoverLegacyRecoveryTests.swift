@@ -64,7 +64,7 @@ final class DiscoverLegacyRecoveryTests: XCTestCase {
     private var clock = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUp() {
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("music-recovery-\(UUID().uuidString)")
+        directory = TestTemporaryFolder.url.appendingPathComponent("music-recovery-\(UUID().uuidString)")
         scripts = []; toasts = []; copiesAsked = []; copiesFound = []; queued = []
         spandacSelected = true
         answer = { _ in nil }

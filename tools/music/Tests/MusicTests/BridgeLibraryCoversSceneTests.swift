@@ -55,7 +55,7 @@ final class BridgeLibraryCoversSceneTests: XCTestCase {
             self.wire = wire
             flag = BridgeSelectedFlag(bridge)
             spandac = FakeSpanDAC(clock: clock, instance: BridgeLibraryCoversSceneTests.instanceA)
-            dir = FileManager.default.temporaryDirectory
+            dir = TestTemporaryFolder.url
                 .appendingPathComponent("covers-scene-test-\(UUID().uuidString)").path
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             let store = PlaybackModeStore(path: NSTemporaryDirectory() + "mode-\(UUID().uuidString).json")

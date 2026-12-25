@@ -154,7 +154,7 @@ final class LibraryCoverFetcherTests: XCTestCase {
             if let dir {
                 self.dir = dir
             } else {
-                self.dir = FileManager.default.temporaryDirectory
+                self.dir = TestTemporaryFolder.url
                     .appendingPathComponent("covers-test-\(UUID().uuidString)").path
                 try? FileManager.default.createDirectory(atPath: self.dir, withIntermediateDirectories: true)
             }

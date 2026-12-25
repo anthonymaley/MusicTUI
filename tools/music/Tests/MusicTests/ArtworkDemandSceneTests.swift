@@ -28,7 +28,7 @@ final class ArtworkDemandSceneTests: XCTestCase {
         static let urlA = "https://art.invalid/al.a.jpg"
 
         init() {
-            dir = FileManager.default.temporaryDirectory
+            dir = TestTemporaryFolder.url
                 .appendingPathComponent("art-demand-lib-\(UUID().uuidString)").path
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             let calls = self.calls, clock = self.clock
@@ -153,7 +153,7 @@ final class ArtworkDemandSceneTests: XCTestCase {
     // MARK: - Playlists: a return that lands on a different playlist
 
     func testReturningToPlaylistsOnADifferentPlaylistDoesNotRetryTheOldCover() {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("art-demand-pl-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }

@@ -14,7 +14,7 @@ final class ArtworkStoreLocalFileTests: XCTestCase {
     private let key = "sd_0123456789abcdef0123456789abcdef"
 
     private func tmpDir() -> String {
-        let d = FileManager.default.temporaryDirectory
+        let d = TestTemporaryFolder.url
             .appendingPathComponent("art-local-test-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
         return d

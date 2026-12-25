@@ -19,7 +19,7 @@ final class NoRealOsascriptTests: XCTestCase {
     }
 
     func testDenyAlsoCatchesAnAliasOfTheRealInterpreter() throws {
-        let link = FileManager.default.temporaryDirectory
+        let link = TestTemporaryFolder.url
             .appendingPathComponent("osa-alias-\(UUID().uuidString)")
         try FileManager.default.createSymbolicLink(atPath: link.path,
                                                    withDestinationPath: Self.interpreter)

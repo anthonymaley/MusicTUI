@@ -19,7 +19,7 @@ final class EQWindowParkingTests: XCTestCase {
     /// prints "CLOSED" for the background poll's read-only script (so that read
     /// takes its scripting-layer branch), nothing for anything else.
     private func fakeInterpreter() -> (backend: AppleScriptBackend, logPath: String) {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let id = UUID().uuidString
         let logPath = dir.appendingPathComponent("eq-parking-log-\(id).txt").path
         let scriptPath = dir.appendingPathComponent("eq-parking-fake-\(id).sh").path
@@ -190,7 +190,7 @@ final class EQWindowParkingTests: XCTestCase {
     /// not-opened sentence. (The fake cannot execute AppleScript, so the
     /// swallowing itself is pinned by the structural test above.)
     func testADenialAtTheClickSurfacesTheAccessibilityHint() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let id = UUID().uuidString
         let scriptPath = dir.appendingPathComponent("eq-click-denial-fake-\(id).sh").path
         let fake = """

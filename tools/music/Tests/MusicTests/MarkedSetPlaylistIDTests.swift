@@ -90,7 +90,7 @@ final class MarkedSetPlaylistIDTests: XCTestCase {
         let backend: AppleScriptBackend
         private let logPath: String
         init(reply: String, exitCode: Int32 = 0) {
-            let dir = FileManager.default.temporaryDirectory
+            let dir = TestTemporaryFolder.url
             let id = UUID().uuidString
             logPath = dir.appendingPathComponent("rail-ids-log-\(id).txt").path
             let replyPath = dir.appendingPathComponent("rail-ids-reply-\(id).txt").path

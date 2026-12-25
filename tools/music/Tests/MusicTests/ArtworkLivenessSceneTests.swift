@@ -16,7 +16,7 @@ final class ArtworkLivenessSceneTests: XCTestCase {
     private let idle = NowPlayingSnapshot(outcome: .stopped, history: [], surrounding: [])
 
     func testAnIdlePlaylistsHeroRecoversFromATemporaryFailureOnTicksAlone() {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("art-live-scene-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }

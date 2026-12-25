@@ -22,7 +22,7 @@ final class PendingLibraryAddsStoreTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("plas-\(UUID().uuidString)")
+        dir = TestTemporaryFolder.url.appendingPathComponent("plas-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 

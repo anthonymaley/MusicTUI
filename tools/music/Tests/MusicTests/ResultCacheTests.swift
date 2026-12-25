@@ -2,7 +2,7 @@ import XCTest
 @testable import music
 
 final class ResultCacheTests: XCTestCase {
-    let testDir = FileManager.default.temporaryDirectory.appendingPathComponent("music-test-\(UUID().uuidString)")
+    let testDir = TestTemporaryFolder.url.appendingPathComponent("music-test-\(UUID().uuidString)")
 
     override func setUp() {
         try? FileManager.default.createDirectory(at: testDir, withIntermediateDirectories: true)

@@ -182,7 +182,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
     }
 
     func testExtractPlaylistArtworkUsesContentDerivedKeyAndDistinguishesMissingVsTransient() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-extract-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -229,7 +229,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
         // transition with distinct source closures; prove surviving worker invokes
         // closure B (NOT stale closure A). Also prove moving to a cached row
         // cancels obsolete pending work!
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-pl-b1-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -328,7 +328,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
     func testMusicAppPlaylistsSameEpochPendingCancellationDoesNotRunObsoleteRow() throws {
         // O1: Independently verify same-epoch pending cancellation WITHOUT any
         // provenance/epoch reset.
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-pl-o1-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -396,7 +396,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
     }
 
     func testMusicAppPlaylistsSceneLocalFallbackNegativeCacheAndTransientRetryRecovery() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-pl-art-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -488,7 +488,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
     }
 
     func testBridgePlaylistsHeroKeepsFetchedCoverVisibleWhileDrilledIntoTracksWithoutNewFetch() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-bridge-pl-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -1448,7 +1448,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
         // to land before invoking local track-1 album-art fallback: playlists with
         // a REST playlist image use it directly (0 local fallback calls), while
         // playlists absent from REST fall back to local embedded album art.
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-pl-rest-first-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }
@@ -1529,7 +1529,7 @@ final class LiveFeedbackPolishTests: XCTestCase {
         // B1: Epoch A's slow REST artwork fetch completes AFTER Epoch B's fresh
         // REST fetch wrote `artMapInbox`, before the next `tick()`. Stale A must
         // NOT overwrite B; Epoch B's cover must still render cleanly.
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("polish-pl-rest-b1-\(UUID().uuidString)").path
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: dir) }

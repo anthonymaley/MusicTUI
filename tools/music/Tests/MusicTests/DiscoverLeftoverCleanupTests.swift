@@ -151,7 +151,7 @@ final class DiscoverLeftoverCleanupTests: XCTestCase {
 
     func testBothScriptsCompile() throws {
         for script in [discoverLeftoverListScript(), discoverLeftoverDeleteScript([a, b])] {
-            let out = FileManager.default.temporaryDirectory.appendingPathComponent("leftover-\(UUID().uuidString).scpt")
+            let out = TestTemporaryFolder.url.appendingPathComponent("leftover-\(UUID().uuidString).scpt")
             defer { try? FileManager.default.removeItem(at: out) }
             let r = try osa("/usr/bin/osacompile", ["-o", out.path, "-e", "tell application \"Music\"\n\(script)\nend tell"])
             XCTAssertEqual(r.status, 0, r.output)

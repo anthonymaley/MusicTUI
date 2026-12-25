@@ -9,7 +9,7 @@ final class AutomationPermissionTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("automation-\(UUID().uuidString)")
+        dir = TestTemporaryFolder.url.appendingPathComponent("automation-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }
 
