@@ -65,9 +65,9 @@ jobs:
           # built-tag assertion in the bottle job enforces that. The formula
           # floor stays `depends_on macos: :sonoma`, so Sonoma installs from
           # source. Homebrew pours the nearest older tag where one exists.
-          # Intel (sequoia/macos-15-intel) was removed on 2026-12-24: Homebrew
-          # ships no Intel Mac bottle for chafa, a dependency, so that job
-          # fails at install (run 50629863864). Intel Macs build from source.
+          # Intel (sequoia/macos-15-intel) was removed on 2026-12-24: chafa, a
+          # dependency, has no Intel Mac bottle, and --build-bottle refuses a
+          # formula with an unbottled dependency (run 50629863864).
           known='[
             {"bottle_tag":"arm64_sequoia","runner":"macos-15"},
             {"bottle_tag":"arm64_tahoe","runner":"macos-26"}

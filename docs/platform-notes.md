@@ -663,7 +663,7 @@ runner images exist, and two of them are on a clock:
 | `macos-14` | `arm64_sonoma` | Apple Silicon, macOS 14 and newer | 2026-11-02 |
 | `macos-15` | `arm64_sequoia` | Apple Silicon, macOS 15 and newer | while macOS 15 is supported |
 | `macos-26` | `arm64_tahoe` | Apple Silicon, macOS 26 and newer | current |
-| `macos-15-intel` | `sequoia` | Intel, macOS 15 and newer | August 2027 |
+| `macos-15-intel` | `sequoia` | Intel, macOS 15 and newer (MusicTUI no longer builds this) | August 2027 |
 
 `macos-14` began deprecation on 2026-07-06 and is fully unsupported on
 2026-11-02 (actions/runner-images#13518), so a bottle covering Apple Silicon
@@ -680,11 +680,13 @@ August 2027 (actions/runner-images#13045), after which x86_64 is unsupported on
 GitHub Actions entirely. There is no Intel Sonoma runner at all, so an Intel Mac
 on macOS 14 has no bottle path and never will.
 
-A runner is not enough on its own: the dependencies need bottles too. On
-2026-12-20 MusicTUI's `macos-15-intel` job failed at `brew install`, because
-Homebrew no longer ships an Intel Mac bottle for `chafa`. Releases from 3.30.0
-on have no Intel bottle, so Intel Macs build MusicTUI from source, and the job
-was removed on 2026-12-24.
+MusicTUI removed its `macos-15-intel` job on 2026-12-24. In run 50629863864
+(2026-12-20, v3.30.0) `brew install --build-bottle` refused, because it will not
+build a bottle when a dependency has none, and `chafa` and 45 other formulae
+had no Intel bottle. Homebrew's own warning in that log says it no longer builds
+Intel bottles. Releases 3.30.0 and 3.31.0 have Apple Silicon bottles only. A
+plain `brew install` on an Intel Mac does not hit that refusal, but it compiles
+those dependencies first; it has not been tried here.
 
 One consequence worth stating plainly for anyone copying this: a bottle you can
 no longer rebuild is not coverage. The bottles already attached to a published
