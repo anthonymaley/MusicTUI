@@ -38,7 +38,7 @@ An optional [Claude Code plugin](#claude-code-plugin-optional) adds natural-lang
 
 | Tier | What it gives you | Setup |
 |------|-------------------|-------|
-| **1. Free CLI + TUI** (`music`) | Native `Music.app` playback (with Apple Music lossless support), full Library browsing (`All / 12″·EP / Albums`), playlists, verified multi-room AirPlay, AirPods, venue EQ, radio favorites, scriptable `--json` CLI, optional Claude Code plugin | `brew install anthonymaley/musictui/musictui`, or the [install script](#intel-macs-and-macos-14) on Intel Macs and macOS 14 (no Apple Developer account; Automation permission required, Accessibility for EQ/Genius) |
+| **1. Free CLI + TUI** (`music`) | Native `Music.app` playback (with Apple Music lossless support), full Library browsing (`All / 12″·EP / Albums`), playlists, verified multi-room AirPlay, AirPods, venue EQ, radio favorites, scriptable `--json` CLI, optional Claude Code plugin | Apple Silicon with macOS 15+: `brew install anthonymaley/musictui/musictui`. Intel Macs or macOS 14: the [install script](#intel-macs-and-macos-14) (no Apple Developer account; Automation permission required, Accessibility for EQ/Genius) |
 | **2. MusicTUI Companion** *(optional, coming soon)* | Full Apple Music catalog search, Discover / For You, library-clean catalog playback when using Companion output, per-song USB DAC sample-rate switching on Mac, encrypted iPhone/iPad DAC endpoints, and catalog artist mixes in the on-device DJ | Signed native Mac / iPhone / iPad companion app *(coming soon)* — **$12 one-time** via Polar (3 Macs + paired iPhone/iPad, all v1.x updates) with an auto-starting **14-day free trial** (no email or card, **no $99/yr Apple Developer account**) |
 | **3. Self-Hosted REST API** *(advanced)* | Direct catalog search, playlist listing/creation/add, and discovery over Apple's REST API without the Companion app | Bring your own Apple Developer account ($99/yr) + MusicKit `.p8` key ([setup below](#self-hosted-rest-api-advanced)) |
 
@@ -52,7 +52,7 @@ On an Intel Mac or macOS 14, use the [install script](#intel-macs-and-macos-14) 
 brew install anthonymaley/musictui/musictui
 ```
 
-That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt `music`, so nothing is compiled on your Mac.
+That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt `music`, so MusicTUI itself isn't compiled on your Mac.
 
 Everything in Tier 1 works with no Apple Developer account once Automation permission is granted for your terminal (and Accessibility permission if you use `music eq` or Genius Shuffle).
 

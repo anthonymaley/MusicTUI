@@ -58,6 +58,8 @@ p{line-height:1.65;color:var(--muted);text-wrap:pretty}
 p a,.under a,article a{color:var(--ice);text-decoration:underline;text-decoration-color:#9fe3ed66;text-underline-offset:4px}
 p a:hover,article a:hover,.under a:hover{color:white}
 .intro p+p{margin-top:10px}
+.intro h1+p{margin-top:14px}
+.intro p+.command{margin-top:16px}
 .intro code{color:var(--pink)}
 #motion{position:absolute;right:4%;bottom:38px;border-radius:50%;width:44px;height:44px;background:#09111dc9;border:1px solid #ffffff66;display:grid;place-items:center}
 #motion svg{width:19px;fill:currentColor}
@@ -203,9 +205,9 @@ main .note{color:#c1cbd9}
 <header class="wrap"><a class="brand" href="#top"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 20v8m7-15v22m7-29v36m7-27v18m7-13v8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>Music<span>TUI</span><b>.</b></a><nav><a href="/features/">Features</a><a href="/tui/" title="TUI capabilities">TUI</a><a href="#companion">Companion</a><a class="extra" href="/guide/">Guide</a><a class="extra" href="https://github.com/anthonymaley/MusicTUI">GitHub ↗</a></nav></header>
 <div class="intro wrap" id="install">
 <h1>A terminal user interface for Apple Music on your Mac.</h1>
+<p>Install with Homebrew on Apple Silicon Macs with macOS 15 or later. On an Intel Mac or macOS 14, use the <a href="https://github.com/anthonymaley/MusicTUI#intel-macs-and-macos-14">install script</a>.</p>
 <div class="command"><span class="prompt" aria-hidden="true">$</span><code id="install-code">brew install anthonymaley/musictui/musictui</code><button id="copy" aria-live="polite" aria-label="Copy Homebrew command">Copy</button></div>
 <p>Run <code>music</code> and allow your terminal to control Music.</p>
-<p>Homebrew install for Apple Silicon Macs with macOS 15 or later. On an Intel Mac or macOS 14, use the <a href="https://github.com/anthonymaley/MusicTUI#intel-macs-and-macos-14">install script</a>.</p>
 <p>Free and open source for macOS 14+. &nbsp;<a href="/guide/#start">Install guide</a></p>
 </div>
 <div class="deck"><select id="mode" aria-label="Background scene or schedule">
