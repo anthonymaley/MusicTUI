@@ -470,6 +470,20 @@ music auth status
 
 All three are written owner-only: files `0600` in a `0700` directory (since 3.7.1; the embedded auth-page server writes the token the same way). Tighten a pre-3.7.1 install with `chmod 700 ~/.config/music && chmod 600 ~/.config/music/{config.json,user-token,AuthKey.p8}`.
 
+## Troubleshooting
+
+**It says macOS isn't letting this terminal control Music, or nothing works on the first run.** macOS asks once whether your terminal may control Music. If you chose Don't Allow, open System Settings > Privacy & Security > Automation, find your terminal app, and turn on Music under it. MusicTUI picks the change up by itself; if it doesn't, quit your terminal and open it again.
+
+**The equalizer or Genius Shuffle asks for Accessibility.** Both work Music's own controls for you. Turn on your terminal app in System Settings > Privacy & Security > Accessibility, then try again.
+
+**A speaker is selected but silent.** While music is playing, run `music speaker verify`. It checks whether your Mac really has a connection to each speaker, not only whether Music says so. Then try `music speaker wake`.
+
+**Covers look blocky.** Your terminal can't show real pictures, so MusicTUI draws them with characters. Kitty, WezTerm, Ghostty and iTerm2 3.5 or later show true covers.
+
+**`music` isn't found, or an old version runs.** Run `which -a music` to list every copy. The first one listed is the one that runs. If you used the install script, make sure `~/.local/bin` is in your `PATH`.
+
+**Homebrew fails or takes very long on an Intel Mac or on macOS 14.** Homebrew has no ready-made copy there of everything MusicTUI needs. Use the install script in the [README](../README.md) instead.
+
 ## Known Gotchas
 
 | Issue | Cause | Solution |
