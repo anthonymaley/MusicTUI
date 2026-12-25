@@ -480,7 +480,7 @@ All three are written owner-only: files `0600` in a `0700` directory (since 3.7.
 
 **Covers look blocky.** MusicTUI draws covers with characters when it doesn't recognise a terminal that can show pictures. Open it directly in Kitty, WezTerm, Ghostty, or iTerm2 3.5 or later to see real covers.
 
-**`music` isn't found, or an old version runs.** Run `which -a music` to list every copy. The first one listed is the one that runs. If the wrong one is first, remove the copy you don't want: `brew uninstall musictui` removes Homebrew's. If you used the install script and no copy is listed, add `~/.local/bin` to your `PATH`; the script prints the line to use.
+**`music` isn't found, or an old version runs.** Run `which -a music` to see the copies your terminal can find. The first one listed is the one that runs. If the wrong one is first, remove the copy you don't want: `brew uninstall musictui` removes Homebrew's. If you used the install script and `~/.local/bin/music` isn't listed, add `~/.local/bin` to your `PATH`; the script prints the line to use.
 
 **Homebrew fails or takes very long on an Intel Mac or on macOS 14.** Homebrew may have to build some of what MusicTUI needs from source there. Use the [install script](../README.md#intel-macs-and-macos-14) instead.
 
