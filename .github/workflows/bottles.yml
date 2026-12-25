@@ -224,17 +224,30 @@ jobs:
             exit 1
           fi
 
+          # Print the matching lines. No match (grep's 1) is fine; a grep that
+          # could not run (2 or more) must stop the job, not read as clean.
+          matches() {
+            local rc=0
+            grep -F -- "$1" <<<"$2" || rc=$?
+            [ "$rc" -le 1 ]
+          }
+          cellar_cmds=$(matches "$cellar" "$loadcmds")
+          cellar_strs=$(matches "$cellar" "$strs")
+          prefix_cmds=$(matches "$prefix" "$loadcmds")
+          prefix_strs=$(matches "$prefix" "$strs")
+          prefix_strs=$(sort -u <<<"$prefix_strs")
+
           hits=0
 
           # A Cellar path is always a build artifact: it carries the version.
           echo "--- Cellar in load commands ---"
-          if grep -F -- "$cellar" <<<"$loadcmds"; then hits=1; else echo "(none)"; fi
+          if [ -n "$cellar_cmds" ]; then echo "$cellar_cmds"; hits=1; else echo "(none)"; fi
           echo "--- Cellar in strings ---"
-          if grep -F -- "$cellar" <<<"$strs"; then hits=1; else echo "(none)"; fi
+          if [ -n "$cellar_strs" ]; then echo "$cellar_strs"; hits=1; else echo "(none)"; fi
 
           # A prefix path in a load command is injected by the build.
           echo "--- prefix in load commands ---"
-          if grep -F -- "$prefix" <<<"$loadcmds"; then hits=1; else echo "(none)"; fi
+          if [ -n "$prefix_cmds" ]; then echo "$prefix_cmds"; hits=1; else echo "(none)"; fi
 
           # A prefix path in a plain string may be source data rather than a
           # build artifact: findExecutable lists both Homebrew prefixes and
@@ -249,7 +262,7 @@ jobs:
               echo "unexplained, absent from Sources so the build injected it: $found"
               hits=1
             fi
-          done < <(grep -F -- "$prefix" <<<"$strs" | sort -u)
+          done <<<"$prefix_strs"
 
           if [ "$hits" -ne 0 ]; then
             echo "::error::Binary carries a build-injected Cellar or prefix reference; a bottle of it is not relocatable and --skip-relocation would be a lie." >&2
@@ -398,6 +411,7 @@ jobs:
           # Every sha256 well-formed and matching the artifact it names. Only
           # files that pass are staged, and publish uploads only that set.
           mkdir verified
+          rows=$(jq -r '.tags[] | "\(.tag) \(.sha256) \(.filename)"' <<<"$merged")
           while read -r tag sha filename; do
             if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
               echo "::error::malformed sha256 for $tag: $sha" >&2
@@ -411,7 +425,12 @@ jobs:
             fi
             cp "$filename" verified/
             echo "ok: $tag $sha $filename"
-          done < <(jq -r '.tags[] | "\(.tag) \(.sha256) \(.filename)"' <<<"$merged")
+          done <<<"$rows"
+          staged=$(find verified -name '*.tar.gz' | wc -l | tr -d ' ')
+          if [ "$staged" -ne "$(jq length <<<"$MATRIX")" ]; then
+            echo "::error::$staged verified bottles staged for $want" >&2
+            exit 1
+          fi
 
           {
             echo '### `bottle do` block for the tap formula'
