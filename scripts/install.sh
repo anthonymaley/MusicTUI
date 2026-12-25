@@ -40,17 +40,23 @@ mv -f "$INSTALL_DIR/.music.new" "$INSTALL_DIR/music"
 cp "$SCRIPT_DIR/statusline.sh" "$INSTALL_DIR/music-statusline"
 chmod +x "$INSTALL_DIR/music-statusline"
 
-if ! echo "$PATH" | tr ':' '\n' | grep -q "^${INSTALL_DIR}$"; then
+if ! echo "$PATH" | tr ':' '\n' | grep -qxF "$INSTALL_DIR"; then
     echo ""
     echo "Add to your shell profile:"
     echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
     echo ""
 fi
 
-if command -v music &>/dev/null; then
-    echo "✓ Installed: $(music --version 2>/dev/null || echo 'music ready')"
-else
-    echo "✓ Built and copied to $INSTALL_DIR/music"
-    echo "  Restart your shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\""
+# Ask the copy just installed, never whichever `music` comes first on PATH: an
+# older one there would be reported as this build.
+if ! INSTALLED_VERSION="$("$INSTALL_DIR/music" --version)"; then
+    echo "Error: $INSTALL_DIR/music was installed but does not run" >&2
+    exit 1
+fi
+echo "✓ Installed: $INSTALLED_VERSION ($INSTALL_DIR/music)"
+FOUND="$(command -v music || true)"
+if [ -n "$FOUND" ] && ! [ "$FOUND" -ef "$INSTALL_DIR/music" ]; then
+    echo "  Note: \`music\` currently runs a different copy: $FOUND"
+    echo "  Put $INSTALL_DIR before it on your PATH, or remove that copy."
 fi
 echo "✓ Status line: $INSTALL_DIR/music-statusline (point statusLine.command here)"
