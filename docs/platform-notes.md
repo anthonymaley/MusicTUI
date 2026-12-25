@@ -680,6 +680,12 @@ August 2027 (actions/runner-images#13045), after which x86_64 is unsupported on
 GitHub Actions entirely. There is no Intel Sonoma runner at all, so an Intel Mac
 on macOS 14 has no bottle path and never will.
 
+A runner is not enough on its own: the dependencies need bottles too. On
+2026-12-20 MusicTUI's `macos-15-intel` job failed at `brew install`, because
+Homebrew no longer ships an Intel Mac bottle for `chafa`. Releases from 3.30.0
+on have no Intel bottle, so Intel Macs build MusicTUI from source, and the job
+was removed on 2026-12-24.
+
 One consequence worth stating plainly for anyone copying this: a bottle you can
 no longer rebuild is not coverage. The bottles already attached to a published
 release keep working, but every new release needs its own, so a tag whose runner

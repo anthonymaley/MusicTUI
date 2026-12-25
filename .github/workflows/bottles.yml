@@ -31,7 +31,7 @@ on:
       tags:
         description: 'Comma-separated bottle tags to build'
         required: false
-        default: 'arm64_sequoia,arm64_tahoe,sequoia'
+        default: 'arm64_sequoia,arm64_tahoe'
         type: string
       publish:
         description: 'Upload the bottles to the release'
@@ -65,10 +65,12 @@ jobs:
           # built-tag assertion in the bottle job enforces that. The formula
           # floor stays `depends_on macos: :sonoma`, so Sonoma installs from
           # source. Homebrew pours the nearest older tag where one exists.
+          # Intel (sequoia/macos-15-intel) was removed on 2026-12-24: Homebrew
+          # ships no Intel Mac bottle for chafa, a dependency, so that job
+          # fails at install (run 50629863864). Intel Macs build from source.
           known='[
             {"bottle_tag":"arm64_sequoia","runner":"macos-15"},
-            {"bottle_tag":"arm64_tahoe","runner":"macos-26"},
-            {"bottle_tag":"sequoia","runner":"macos-15-intel"}
+            {"bottle_tag":"arm64_tahoe","runner":"macos-26"}
           ]'
           # Strip blanks, never newlines: '[:space:]' would undo the split above.
           req=$(printf '%s' "$REQUESTED" | tr ',' '\n' | tr -d ' \t\r' \
