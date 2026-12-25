@@ -30,6 +30,13 @@ fi
 mkdir -p "$INSTALL_DIR"
 cp "$BINARY" "$INSTALL_DIR/.music.new"
 chmod +x "$INSTALL_DIR/.music.new"
+# Run the new build before it replaces a working copy, and ask it for the
+# version rather than whichever `music` comes first on PATH.
+if ! INSTALLED_VERSION="$("$INSTALL_DIR/.music.new" --version)"; then
+    rm -f "$INSTALL_DIR/.music.new"
+    echo "Error: the new build does not run; $INSTALL_DIR/music was left as it was" >&2
+    exit 1
+fi
 mv -f "$INSTALL_DIR/.music.new" "$INSTALL_DIR/music"
 
 # Copy (don't symlink) the status line script to a stable, version-independent
@@ -47,12 +54,6 @@ if ! echo "$PATH" | tr ':' '\n' | grep -qxF "$INSTALL_DIR"; then
     echo ""
 fi
 
-# Ask the copy just installed, never whichever `music` comes first on PATH: an
-# older one there would be reported as this build.
-if ! INSTALLED_VERSION="$("$INSTALL_DIR/music" --version)"; then
-    echo "Error: $INSTALL_DIR/music was installed but does not run" >&2
-    exit 1
-fi
 echo "✓ Installed: $INSTALLED_VERSION ($INSTALL_DIR/music)"
 FOUND="$(command -v music || true)"
 if [ -n "$FOUND" ] && ! [ "$FOUND" -ef "$INSTALL_DIR/music" ]; then
