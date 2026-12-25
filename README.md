@@ -38,25 +38,27 @@ An optional [Claude Code plugin](#claude-code-plugin-optional) adds natural-lang
 
 | Tier | What it gives you | Setup |
 |------|-------------------|-------|
-| **1. Free CLI + TUI** (`music`) | Native `Music.app` playback (with Apple Music lossless support), full Library browsing (`All / 12″·EP / Albums`), playlists, verified multi-room AirPlay, AirPods, venue EQ, radio favorites, scriptable `--json` CLI, optional Claude Code plugin | `brew install anthonymaley/musictui/musictui` (no Apple Developer account; Automation permission required, Accessibility for EQ/Genius) |
+| **1. Free CLI + TUI** (`music`) | Native `Music.app` playback (with Apple Music lossless support), full Library browsing (`All / 12″·EP / Albums`), playlists, verified multi-room AirPlay, AirPods, venue EQ, radio favorites, scriptable `--json` CLI, optional Claude Code plugin | `brew install anthonymaley/musictui/musictui`, or the [install script](#intel-macs-and-macos-14) on Intel Macs and macOS 14 (no Apple Developer account; Automation permission required, Accessibility for EQ/Genius) |
 | **2. MusicTUI Companion** *(optional, coming soon)* | Full Apple Music catalog search, Discover / For You, library-clean catalog playback when using Companion output, per-song USB DAC sample-rate switching on Mac, encrypted iPhone/iPad DAC endpoints, and catalog artist mixes in the on-device DJ | Signed native Mac / iPhone / iPad companion app *(coming soon)* — **$12 one-time** via Polar (3 Macs + paired iPhone/iPad, all v1.x updates) with an auto-starting **14-day free trial** (no email or card, **no $99/yr Apple Developer account**) |
 | **3. Self-Hosted REST API** *(advanced)* | Direct catalog search, playlist listing/creation/add, and discovery over Apple's REST API without the Companion app | Bring your own Apple Developer account ($99/yr) + MusicKit `.p8` key ([setup below](#self-hosted-rest-api-advanced)) |
 
 ## Install
 
-### Homebrew (recommended)
+### Homebrew (Apple Silicon, macOS 15 or later)
+
+On an Intel Mac or macOS 14, use the [install script](#intel-macs-and-macos-14) instead.
 
 ```bash
 brew install anthonymaley/musictui/musictui
 ```
 
-That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt binary on Apple Silicon Macs with macOS 15+, with no toolchain required.
+That installs the `music` binary and `chafa` (cover-art fallback for terminals without Kitty graphics). Homebrew installs a prebuilt `music`, so nothing is compiled on your Mac.
 
 Everything in Tier 1 works with no Apple Developer account once Automation permission is granted for your terminal (and Accessibility permission if you use `music eq` or Genius Shuffle).
 
 ### Intel Macs and macOS 14
 
-Use the install script here instead of Homebrew. It builds MusicTUI from source and needs only Swift 5.9+, which ships with Xcode and the Command Line Tools (`xcode-select --install`):
+Use the install script here instead of Homebrew. It builds MusicTUI from source, so install the latest Xcode or Command Line Tools your Mac supports first (`xcode-select --install`). The oldest version we've built this release with is Xcode 16.4.
 
 ```bash
 git clone https://github.com/anthonymaley/MusicTUI.git
@@ -64,9 +66,9 @@ cd MusicTUI
 scripts/install.sh
 ```
 
-It installs `music` in `~/.local/bin` and tells you if that folder isn't on your `PATH`. To update, run `git pull` and then `scripts/install.sh` again.
+It installs `music` in `~/.local/bin` and tells you if that folder isn't on your `PATH`. To update, run `git pull` and then `scripts/install.sh` again from the `MusicTUI` folder.
 
-Homebrew has no prebuilt `chafa` for these Macs, so `brew install` may first compile `chafa` and many of its dependencies, and Homebrew no longer supports Intel Macs. Without `chafa`, terminals that can't show pixel artwork use simpler blocks. We haven't tested the current release on an Intel Mac or on macOS 14.
+Homebrew has no prebuilt `chafa` for these Macs, so `brew install` may first compile `chafa` and many of its dependencies, and Homebrew no longer supports Intel Macs. Without `chafa`, terminals that can't show pixel artwork use simpler blocks. We haven't built or run the current release on an Intel Mac or on macOS 14.
 
 ### MusicTUI Companion (optional, coming soon — no $99 Apple Developer account)
 
@@ -100,7 +102,7 @@ Adds natural-language control (`/music`) and a zero-token status line on top of 
 
 **Claude Desktop App (Cowork):** Click **+** next to the prompt box → **Plugins** → **Add plugin** → select **Apple Music**.
 
-If you installed via the plugin rather than Homebrew, build the CLI once (Swift 5.9+, ships with Xcode / Command Line Tools):
+If you installed via the plugin rather than Homebrew, build the CLI once (needs a recent Xcode or Command Line Tools):
 
 ```bash
 # The trailing version segment changes on each plugin update
@@ -125,7 +127,7 @@ Venue EQ presets created in Music (Nightclub, Dungeon, …) live in Music's own 
 
 ## Apple Music TUI
 
-Run bare `music` in a real terminal (requires a TTY). Cover art renders as true pixels on Kitty, WezTerm, Ghostty, and iTerm2 3.5+, falling back to `chafa` half-blocks elsewhere.
+Run bare `music` in a real terminal (requires a TTY). Cover art renders as true pixels on Kitty, WezTerm, Ghostty, and iTerm2 3.5+, falling back to `chafa` half-blocks elsewhere, or simpler blocks if `chafa` isn't installed.
 
 **Unified shell** (`music`): six tabs — **Now**, **Discover**, **Library**, **Playlists**, **Radio**, and **Output**.
 
@@ -366,10 +368,10 @@ Credentials are stored as owner-only plain files under `~/.config/music/` (`0700
 
 ## Requirements & Credits
 
-- **macOS 14+** (Apple Silicon and macOS 15+ for prebuilt Homebrew bottles; macOS 26+ with Apple Intelligence for the on-device DJ)
+- **macOS 14+** (Homebrew install: Apple Silicon and macOS 15+; [install script](#intel-macs-and-macos-14) on Intel Macs and macOS 14; macOS 26+ with Apple Intelligence for the on-device DJ)
 - **Apple Music** + **Automation permission** (`System Settings → Privacy & Security → Automation`), plus **Accessibility permission** for `music eq` and Genius Shuffle
 - **AirPods** must be connected via Bluetooth to appear as an output device
-- **Swift 5.9+** (only when building from source)
+- **A recent Xcode or Command Line Tools** (only when building from source; oldest version built with: Xcode 16.4)
 - **Single external dependency:** [swift-argument-parser](https://github.com/apple/swift-argument-parser) (Apache 2.0), plus [chafa](https://github.com/hpjansson/chafa) (installed by Homebrew) for non-Kitty cover-art fallback and the [Kitty terminal graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/). Everything else uses Apple's native frameworks (`Foundation`, `CryptoKit`, `CoreGraphics`, `ImageIO`, `Network`, `Security`, `AppKit`, `ScriptingBridge`, `FoundationModels`, `SystemConfiguration`, `os`).
 
 ## License
