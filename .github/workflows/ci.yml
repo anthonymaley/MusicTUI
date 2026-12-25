@@ -24,3 +24,9 @@ jobs:
 
       - name: Test
         run: swift test
+
+      # The run's one temporary folder must be gone once the tests have exited.
+      - name: No test leftovers
+        run: |
+          left="$(find "$(getconf DARWIN_USER_TEMP_DIR)" -maxdepth 1 -name 'musictui-tests-*')"
+          [ -z "$left" ] || { echo "left behind: $left"; exit 1; }

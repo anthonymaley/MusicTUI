@@ -7,40 +7,30 @@ import XCTest
 /// hundreds of thousands of them on one Mac by 2026-12-25, which every other
 /// program using that folder pays for.
 enum TestTemporaryFolder {
-    static let url = URL(fileURLWithPath: path, isDirectory: true)
-
-    /// Ends in "/", like Foundation's own.
-    static let path: String = {
-        let path = Foundation.NSTemporaryDirectory()
-            + "musictui-tests-\(getpid())-\(UUID().uuidString.prefix(8))/"
-        do {
-            try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-        } catch {
-            fatalError("no temporary folder for the tests: \(error)")
+    /// Made by `mkdtemp`: a new, private folder that is certainly this run's own.
+    static let url: URL = {
+        var template = Array((Foundation.NSTemporaryDirectory() + "musictui-tests-XXXXXX").utf8CString)
+        guard mkdtemp(&template) != nil else {
+            fatalError("no temporary folder for the tests: \(String(cString: strerror(errno)))")
         }
-        atexit { TestTemporaryFolder.remove() }
-        return path
+        let path = template.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        atexit { autoreleasepool { TestTemporaryFolder.remove() } }
+        return url
     }()
 
+    /// Best effort: a crashed or killed run leaves its one folder behind. A
+    /// test that makes a folder unwritable restores it itself.
     private static func remove() {
-        let files = FileManager.default
-        if (try? files.removeItem(atPath: path)) != nil { return }
-        // A test may have left a folder it made unwritable on purpose.
-        for case let item as String in files.enumerator(atPath: path) ?? .init() {
-            var isFolder: ObjCBool = false
-            let full = path + item
-            if (try? files.destinationOfSymbolicLink(atPath: full)) == nil,
-               files.fileExists(atPath: full, isDirectory: &isFolder), isFolder.boolValue {
-                chmod(full, 0o700)
-            }
+        do { try FileManager.default.removeItem(at: url) } catch {
+            FileHandle.standardError.write(Data("test folder not removed: \(error)\n".utf8))
         }
-        try? files.removeItem(atPath: path)
     }
 }
 
 /// Stands in for Foundation's function everywhere in this test target.
-func NSTemporaryDirectory() -> String { TestTemporaryFolder.path }
+/// Ends in "/", like Foundation's own.
+func NSTemporaryDirectory() -> String { TestTemporaryFolder.url.path + "/" }
 
 final class TestTemporaryFolderTests: XCTestCase {
     func testTheTestsUseTheRunsOwnFolder() {
@@ -50,15 +40,19 @@ final class TestTemporaryFolderTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: TestTemporaryFolder.url.path))
     }
 
-    /// Nothing can stand in for this property, so no test may use it.
+    /// Nothing can stand in for the `temporaryDirectory` properties, and
+    /// Foundation's own function is the shared folder: no test may use either.
     func testNoTestAsksForTheSharedFolder() throws {
         let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let banned = "FileManager.default" + ".temporaryDirectory"
+        let own = URL(fileURLWithPath: #filePath).lastPathComponent
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" }
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != own }
         XCTAssertGreaterThan(files.count, 100, "the scan lost its files")
         for file in files {
-            XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains(banned), file.lastPathComponent)
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for banned in [".temporaryDirectory", "Foundation.NSTemporaryDirectory"] {
+                XCTAssertFalse(text.contains(banned), "\(file.lastPathComponent): \(banned)")
+            }
         }
     }
 }
