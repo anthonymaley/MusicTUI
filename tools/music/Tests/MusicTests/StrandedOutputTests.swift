@@ -24,7 +24,7 @@ final class StrandedOutputTests: XCTestCase {
         try? FileManager.default.removeItem(atPath: dir)
     }
 
-    private enum Device { case noAnswer(SpanDACLinkFailure), playing, paused }
+    private enum Device { case noAnswer(SpanDACLinkFailure), playing, paused, noAccess(String, playback: String) }
 
     /// What the outgoing device does, changeable between presses.
     private final class Wire {
@@ -64,16 +64,28 @@ final class StrandedOutputTests: XCTestCase {
         case .noAnswer(let why): throw SourceAppError.link(why)
         case .playing: return reply("playing")
         case .paused: return reply("paused")
+        case .noAccess(let word, let playback):
+            return #"{"ok":true,"status":{"playback":"\#(playback)","authorization":"\#(word)","contract":3,"capabilities":[]}}"#
         }
+    }
+
+    /// A device without Apple Music access answers a status read and refuses
+    /// every command, as Companion does.
+    private func respond(_ d: Device, to line: String) throws -> String {
+        if case .noAccess = d, !line.contains("slice.status") {
+            return #"{"ok":false,"error":{"kind":"bad_request","detail":"not authorized"}}"#
+        }
+        return try respond(d)
     }
 
     private var fake: FakeSpanDACOutputs!
 
-    private func rig(mode: PlaybackMode, wire: Wire, phone: String = "iPhone",
+    private func rig(mode: PlaybackMode, wire: Wire, phone: String = "iPhone", listed: Bool = true,
                      speakers: Int = 0) -> (SpeakersScene, StatusStore, Finished) {
         let status = StatusStore()
-        fake = FakeSpanDACOutputs([spandacRow(ipad, phone, .ready), spandacRow(other, "Kitchen iPad", .ready),
-                                   spandacRow(third, "New iPad", .notPaired(pairable: true), paired: false)])
+        fake = FakeSpanDACOutputs((listed ? [spandacRow(ipad, phone, .ready)] : [])
+                                  + [spandacRow(other, "Kitchen iPad", .ready),
+                                     spandacRow(third, "New iPad", .notPaired(pairable: true), paired: false)])
         let s = makeOutputTabScene(
             dir: dir, mode: mode, spandac: fake,
             speakers: (0..<speakers).map { ["name": "Speaker \($0)", "selected": false, "volume": 50] },
@@ -90,7 +102,7 @@ final class StrandedOutputTests: XCTestCase {
                         if case .noAnswer = stop { return try respond(stop) }
                         return #"{"ok":false,"error":"nope","detail":"stop refused"}"#
                     }
-                    return try respond(wire.device)
+                    return try respond(wire.device, to: line)
                 })
             },
             outputLock: OutputLock(path: dir + "/mode.json.lock"))
@@ -317,7 +329,7 @@ final class StrandedOutputTests: XCTestCase {
 
     // MARK: - What counts as no answer
 
-    func testEveryNoAnswerKindAsksAndARefusalNeverDoes() {
+    func testEveryNoAnswerKindAsksAndABrokenPairOrOldBuildNeverDoes() {
         for why in [SpanDACLinkFailure.noAnswer, .asleep, .notFound, .localNetworkDenied] {
             let wire = Wire(); wire.device = .noAnswer(why)
             let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire)
@@ -325,7 +337,7 @@ final class StrandedOutputTests: XCTestCase {
             XCTAssertEqual(mode(), .networkSource(ipad), "\(why)")
             try? FileManager.default.removeItem(atPath: dir + "/mode.json")
         }
-        for why in [SpanDACLinkFailure.refused(-9858), .notPaired, .forgotten, .unsafeCipher] {
+        for why in [SpanDACLinkFailure.refused(-9858), .refused(-9820), .refused(-9846), .unsafeCipher] {
             let wire = Wire(); wire.device = .noAnswer(why)
             let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
             enter(s, on: .spandac(other), finished)
@@ -430,5 +442,126 @@ final class StrandedOutputTests: XCTestCase {
         XCTAssertTrue(shown.contains("may still be playing"), lines.joined(separator: "\n"))
         XCTAssertTrue(shown.contains("y Yes n No"), lines.joined(separator: "\n"))
         XCTAssertTrue(shown.contains("Kitchen iPad?"), lines.joined(separator: "\n"))
+    }
+
+    // MARK: - No longer paired, or without Apple Music access
+
+    private func prose(_ s: SpeakersScene) -> String {
+        screen(s, width: 200).joined(separator: " ").split(separator: " ").joined(separator: " ")
+    }
+
+    func testAForgottenPhoneAsksAndYLeaves() {
+        for why in [SpanDACLinkFailure.notPaired, .forgotten, .refused(-9864)] {
+            let wire = Wire(); wire.device = .noAnswer(why)
+            let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+            ask(s, on: .musicApp, finished)
+            XCTAssertTrue(prose(s).contains("This Mac is no longer paired with iPhone. It may still be playing. "
+                                            + "Leave it and use \(musicTUIOutputName)? y Yes n No"), prose(s))
+            XCTAssertNil(status.current())
+            XCTAssertEqual(mode(), .networkSource(ipad), "\(why)")
+            answer(s, .char("y"), finished)
+            XCTAssertEqual(mode(), .musicApp, "\(why)")
+            XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing.")
+            try? FileManager.default.removeItem(atPath: dir + "/mode.json")
+        }
+    }
+
+    func testAForgottenPhoneThatIsNoLongerListedIsThatDevice() {
+        let wire = Wire(); wire.device = .noAnswer(.notPaired)
+        let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire, listed: false)
+        ask(s, on: .musicApp, finished)
+        XCTAssertTrue(prose(s).contains("This Mac is no longer paired with that device. It may"), prose(s))
+    }
+
+    /// Playing or not: without access the phone cannot clear its queue either.
+    func testAPhoneWithoutAppleMusicAccessAsksAndYLeaves() {
+        for word in ["denied", "restricted", "not_determined"] {
+            for playback in ["playing", "paused", "idle"] {
+                let wire = Wire(); wire.device = .noAccess(word, playback: playback)
+                let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+                ask(s, on: .spandac(other), finished)
+                XCTAssertTrue(prose(s).contains("Apple Music access is off on iPhone, so MusicTUI can't stop it. "
+                                                + "It may still be playing. Leave it and use Kitchen iPad? y Yes n No"), prose(s))
+                XCTAssertEqual(mode(), .networkSource(ipad))
+                answer(s, .char("y"), finished)
+                XCTAssertEqual(mode(), .networkSource(other), "\(word) \(playback)")
+                XCTAssertEqual(said(status), reminder)
+                try? FileManager.default.removeItem(atPath: dir + "/mode.json")
+            }
+        }
+    }
+
+    func testAnUnknownAccessWordKeepsTheStrictRule() {
+        let wire = Wire(); wire.device = .noAccess("something new", playback: "playing")
+        let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+        enter(s, on: .spandac(other), finished)
+        tick(s)
+        XCTAssertFalse(s.askingLeaveForTest)
+        XCTAssertEqual(said(status), today)
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
+    // MARK: - "Stop using SpanDAC for music data" asks the same question
+
+    private func data() -> DataProviderSelection { DataProviderStore(path: dir + "/data.json").read().data }
+
+    /// Enter on the row, y to its own question, and the attempt's end.
+    private func stopUsing(_ s: SpeakersScene) -> Finished {
+        let done = Finished()
+        s.dataActionFinishedForTest = { done.bump() }
+        move(s, to: .stopUsingSpanDAC)
+        _ = s.handle(.enter)
+        _ = s.handle(.char("y"))
+        wait(done, count: 1)
+        return done
+    }
+
+    func testStopUsingAsksBeforeAnythingChangesAndYFinishesIt() {
+        let cases: [(Device, String)] = [
+            (.noAnswer(.asleep), "Can't reach iPhone."),
+            (.noAnswer(.notPaired), "This Mac is no longer paired with iPhone."),
+            (.noAccess("denied", playback: "playing"), "Apple Music access is off on iPhone, so MusicTUI can't stop it."),
+        ]
+        for (device, why) in cases {
+            let wire = Wire(); wire.device = device
+            let (s, status, _) = rig(mode: .networkSource(ipad), wire: wire)
+            let before = data()
+            let done = stopUsing(s)
+            XCTAssertTrue(tick(s) { s.askingLeaveForTest }, why)
+            XCTAssertTrue(prose(s).contains("\(why) It may still be playing. Leave it and use \(musicTUIOutputName)? y Yes n No"), prose(s))
+            XCTAssertEqual(data(), before, "\(why) nothing changes before the answer")
+            XCTAssertEqual(mode(), .networkSource(ipad), why)
+            _ = s.handle(.char("y"))
+            wait(done, count: 2)
+            XCTAssertEqual(data(), .open, why)
+            XCTAssertEqual(mode(), .musicApp, why)
+            XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing.")
+            try? FileManager.default.removeItem(atPath: dir + "/mode.json")
+        }
+    }
+
+    func testStopUsingThenNChangesNothing() {
+        let wire = Wire(); wire.device = .noAnswer(.notPaired)
+        let (s, _, _) = rig(mode: .networkSource(ipad), wire: wire)
+        let before = data()
+        let done = stopUsing(s)
+        XCTAssertTrue(tick(s) { s.askingLeaveForTest })
+        XCTAssertEqual(s.handle(.char("n")), .redraw)
+        XCTAssertFalse(s.askingLeaveForTest)
+        XCTAssertEqual(done.count, 1, "no second attempt")
+        XCTAssertEqual(data(), before)
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
+    /// A phone that can be controlled and will not pause is not left: music
+    /// data still returns and the output stays, as before.
+    func testStopUsingWithAPhoneThatKeepsPlayingIsTheStrictResult() {
+        let wire = Wire(); wire.device = .playing
+        let (s, _, _) = rig(mode: .networkSource(ipad), wire: wire)
+        _ = stopUsing(s)
+        tick(s)
+        XCTAssertFalse(s.askingLeaveForTest)
+        XCTAssertEqual(data(), .open)
+        XCTAssertEqual(mode(), .networkSource(ipad))
     }
 }

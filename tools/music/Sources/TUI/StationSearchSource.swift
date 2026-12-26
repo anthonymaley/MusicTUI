@@ -709,6 +709,11 @@ struct SourceStatus: Equatable {
     /// Rate follow's state (`SpanDACRateFollow.swift`). Nil from an older
     /// SpanDAC, off the Mac's socket, or when the object is not readable whole.
     var rateFollow: SourceRateFollowStatus? = nil
+    /// SpanDAC has no Apple Music access (denied, restricted or not granted
+    /// yet): it answers, and refuses every command, pause and stop included.
+    /// Read whatever the licence or contract says; an absent or unknown word is
+    /// false.
+    var appleMusicAccessOff: Bool = false
 }
 
 /// The wire ops for SpanDAC's own shuffle and repeat.
@@ -1251,7 +1256,9 @@ struct SourceAppControl: SourceControlling {
                             readinessIgnoringPlayer: control.readiness(from: status, includingPlayer: false),
                             queueToken: Self.queueToken(status["queue_token"]),
                             licence: SpanDACLicenceInfo(status: status),
-                            rateFollow: SourceRateFollowStatus(status: status))
+                            rateFollow: SourceRateFollowStatus(status: status),
+                            appleMusicAccessOff: ["denied", "restricted", "not_determined"]
+                                .contains(status["authorization"] as? String ?? ""))
     }
 
     /// True only for the exact word `disconnected`; absent, null, any other
