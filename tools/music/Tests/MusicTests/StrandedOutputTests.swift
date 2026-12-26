@@ -83,7 +83,10 @@ final class StrandedOutputTests: XCTestCase {
     private func rig(mode: PlaybackMode, wire: Wire, phone: String = "iPhone", listed: Bool = true,
                      speakers: Int = 0) -> (SpeakersScene, StatusStore, Finished) {
         let status = StatusStore()
-        fake = FakeSpanDACOutputs((listed ? [spandacRow(ipad, phone, .ready)] : [])
+        // The selected output always has a row; a forgotten device that isn't
+        // on the network carries only the app's name (`spandacOutputRows`).
+        fake = FakeSpanDACOutputs([listed ? spandacRow(ipad, phone, .ready)
+                                          : spandacRow(ipad, companionName, .unreachable("not found on this network"), paired: false)]
                                   + [spandacRow(other, "Kitchen iPad", .ready),
                                      spandacRow(third, "New iPad", .notPaired(pairable: true), paired: false)])
         let s = makeOutputTabScene(
@@ -329,7 +332,7 @@ final class StrandedOutputTests: XCTestCase {
 
     // MARK: - What counts as no answer
 
-    func testEveryNoAnswerKindAsksAndABrokenPairOrOldBuildNeverDoes() {
+    func testEveryNoAnswerKindAsksAndAWrongKeyOrOldBuildNeverDoes() {
         for why in [SpanDACLinkFailure.noAnswer, .asleep, .notFound, .localNetworkDenied] {
             let wire = Wire(); wire.device = .noAnswer(why)
             let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire)
@@ -468,9 +471,11 @@ final class StrandedOutputTests: XCTestCase {
 
     func testAForgottenPhoneThatIsNoLongerListedIsThatDevice() {
         let wire = Wire(); wire.device = .noAnswer(.notPaired)
-        let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire, listed: false)
+        let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire, listed: false)
         ask(s, on: .musicApp, finished)
         XCTAssertTrue(prose(s).contains("This Mac is no longer paired with that device. It may"), prose(s))
+        answer(s, .char("y"), finished)
+        XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on that device may still be playing.")
     }
 
     /// Playing or not: without access the phone cannot clear its queue either.
@@ -550,6 +555,40 @@ final class StrandedOutputTests: XCTestCase {
         XCTAssertFalse(s.askingLeaveForTest)
         XCTAssertEqual(done.count, 1, "no second attempt")
         XCTAssertEqual(data(), before)
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
+    /// The person already said y to "Stop using"; when they moved on before
+    /// the second question could show, the tab says that nothing changed.
+    func testStopUsingSaysSoWhenItsQuestionCameTooLate() {
+        for leavesTheTab in [false, true] {
+            let wire = Wire(); wire.device = .noAnswer(.asleep)
+            let (s, status, _) = rig(mode: .networkSource(ipad), wire: wire)
+            let before = data()
+            _ = stopUsing(s)            // delivered, not drained
+            if leavesTheTab { s.resignedActive(); s.becameActive() } else { _ = s.handle(.down) }
+            tick(s) { status.current() != nil }
+            XCTAssertFalse(s.askingLeaveForTest)
+            XCTAssertEqual(said(status), stopUsingSpanDACWaits)
+            XCTAssertEqual(data(), before)
+            XCTAssertEqual(mode(), .networkSource(ipad))
+        }
+    }
+
+    /// Nothing could be saved: the phone's queue was never cleared, so no
+    /// sentence may say it was.
+    func testStopUsingWithAFailedSaveNeverClaimsTheQueueWasCleared() {
+        let wire = Wire(); wire.device = .noAnswer(.asleep)
+        let (s, status, _) = rig(mode: .networkSource(ipad), wire: wire)
+        let done = stopUsing(s)
+        XCTAssertTrue(tick(s) { s.askingLeaveForTest })
+        chmod(dir, 0o555)
+        _ = s.handle(.char("y"))
+        wait(done, count: 2)
+        XCTAssertTrue(tick(s) { status.current() != nil })
+        let text = said(status) ?? ""
+        XCTAssertTrue(text.contains("still using \(companionName) on iPhone, which could not be reached."), text)
+        XCTAssertFalse(text.contains("queue was cleared"), text)
         XCTAssertEqual(mode(), .networkSource(ipad))
     }
 

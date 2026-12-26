@@ -44,6 +44,8 @@ enum NoMacSpanDACCopy {
 }
 
 /// The way back to MusicTUI's own music data (Anthony, 2026-09-28 12:19).
+/// "Stop using" needed one more answer and the person had moved on.
+let stopUsingSpanDACWaits = "Still using \(companionName) for music data. Choose Stop using again to finish."
 let stopUsingSpanDACText = "Stop using \(companionName) for music data"
 /// Asked before anything happens. CHOSEN wording (score default); drawn as
 /// the sentence, then its keys, which never break apart.
