@@ -440,7 +440,7 @@ final class SpanDACOutputTabTests: XCTestCase {
 
         XCTAssertNil(driver.save?(pairResult(other, name: "Kitchen iPad")), "the save succeeds")
         driver.events?(.finished(.success(pairResult(other, name: "Kitchen iPad"))))
-        XCTAssertEqual(posts.texts.last, "Paired with Kitchen iPad.")
+        XCTAssertEqual(posts.texts.last, "Paired with Kitchen iPad. Checking the connection\u{2026}")
         XCTAssertEqual(pairs.pairs().map(\.sourceID), [other])
         XCTAssertFalse(o.isPairing)
         waitUntil { self.row(o, self.other)?.state == .ready }
@@ -605,8 +605,8 @@ final class SpanDACOutputTabTests: XCTestCase {
         }
     }
 
-    /// The device's person taps Don't allow, or the key confirmation
-    /// mismatches: nothing is saved and the failure is said in words.
+    /// The device's person taps Don't Allow, or the key confirmation
+    /// mismatches: nothing is saved and each failure is said in its own words.
     func testARejectionOrAMismatchSavesNothingAndSaysSo() {
         let pairs = store()
         let browser = FakeSpanDACBrowser(), driver = FakePairingDriver(), posts = Posts()
@@ -616,8 +616,13 @@ final class SpanDACOutputTabTests: XCTestCase {
         o.pair(other)
         driver.events?(.code("482 913", sourceName: "Kitchen iPad"))
         XCTAssertEqual(driver.handle.answers, [true], "MusicTUI answers its own confirmation automatically")
+        driver.events?(.finished(.failure(.notAllowed)))
+        XCTAssertEqual(posts.all.last?.0, "The iPhone or iPad didn't allow this Mac; nothing was paired. Wait a minute, then press Enter on its row to try again.")
+        XCTAssertEqual(posts.all.last?.1, true)
+        XCTAssertEqual(pairs.pairs(), [])
+        o.pair(other)
         driver.events?(.finished(.failure(.codesDiffer)))
-        XCTAssertEqual(posts.all.last?.0, "Codes differ; nothing was paired. Try again from \(companionName).")
+        XCTAssertEqual(posts.all.last?.0, "The pairing check failed; nothing was paired. Press Enter on the device's row to try again.")
         XCTAssertEqual(posts.all.last?.1, true)
         XCTAssertEqual(pairs.pairs(), [])
         XCTAssertEqual(row(o, other)?.state, .notPaired(pairable: true))
@@ -636,7 +641,7 @@ final class SpanDACOutputTabTests: XCTestCase {
 
     /// No sentence or note this Mac shows names a Pair button or a window.
     func testNoSentenceMentionsAPairButtonOrAWindow() {
-        let failures: [SpanDACPairFailure] = [.windowClosed, .busy, .tooMany, .version, .codesDiffer, .timedOut,
+        let failures: [SpanDACPairFailure] = [.windowClosed, .busy, .tooMany, .version, .notAllowed, .codesDiffer, .timedOut,
                                               .broken("x"), .disconnected, .notSaved("x"), .cancelled]
         let links: [SpanDACLinkFailure] = [.notPaired, .pairingsUnavailable("x"), .notFound, .asleep,
                                            .refused(-9864), .refused(-9820), .refused(-9846), .refused(-9858),

@@ -637,7 +637,7 @@ final class SpanDACLicenceRoutingTests: XCTestCase {
                 XCTAssertThrowsError(try run(c, action, log, origin: origin), label) {
                     XCTAssertEqual(($0 as? ActionError)?.message, iPhoneIPadNeedsLicensedMac, label)
                 }
-                XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed.")
+                XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) on this Mac, open and licensed.")
                 XCTAssertEqual(log.log, [], "nothing started: \(label)")
                 XCTAssertEqual(rig.sent.count, sentBefore, "nothing sent to the device: \(label)")
                 XCTAssertEqual(c.playSerial, serial, label)

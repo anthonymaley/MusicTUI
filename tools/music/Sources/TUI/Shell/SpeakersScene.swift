@@ -288,7 +288,9 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
     case .waitingForAllow(let deadline):
         return SpanDACRowDetail(text: "Tap Allow on \(device).  \(minutesSecondsLeft(until: deadline, now: now)) left",
                                 tone: .active,
-                                secondLine: "It plays there as soon as you allow it. Nothing else to pick.")
+                                // Two lines: whole at 80 columns.
+                                secondLine: "After you allow it, check that it is the output,",
+                                thirdLine: "then choose your music.")
     case .forgotten:
         return SpanDACRowDetail(text: "forgot this Mac  Enter to pair again", tone: .warning)
     case .needsRepair:

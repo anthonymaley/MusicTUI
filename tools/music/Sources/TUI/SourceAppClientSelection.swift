@@ -102,7 +102,7 @@ extension SourceAppClient {
             guard let outputQueues else { return send }
             return observingOutputQueue(send, sourceID: sourceID, queues: outputQueues)
         }
-        return SourceAppClient(path: "spandac:\(sourceID)",
+        return SourceAppClient(path: networkPathPrefix + sourceID,
                                transport: sender(SourceAppStationSearch.timeoutSeconds),
                                libraryTransport: sender(SourceAppControl.libraryReadTimeoutSeconds))
     }

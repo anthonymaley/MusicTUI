@@ -555,6 +555,10 @@ struct SourceAppPlayback: SourcePlaying {
 /// independently of any client, and a TUI and a CLI process would each hold a
 /// different copy (Codex B3, 2026-09-13).
 struct SourceAppClient {
+    /// A client for a SpanDAC on the network has this before its source id in
+    /// `path`; the Mac's own has its socket's path.
+    static let networkPathPrefix = "spandac:"
+
     let playback: SourcePlaying
     let stationSearch: StationSearching
     let control: SourceControlling
@@ -2018,7 +2022,9 @@ struct SourceAppControl: SourceControlling {
         case "authorized":     break
         case "not_determined": return .unavailable("\(companionName) has not been granted Apple Music access yet")
         case "denied":         return .unavailable("\(companionName) was denied Apple Music access")
-        case "restricted":     return .unavailable("Apple Music access is restricted on this Mac")
+        case "restricted":
+            let place = path.hasPrefix(SourceAppClient.networkPathPrefix) ? "that device" : "this Mac"
+            return .unavailable("Apple Music access is restricted on \(place)")
         default:               return .unavailable("\(companionName) could not read its Apple Music access")
         }
         let output = Self.outputInfo(from: status)

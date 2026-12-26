@@ -365,9 +365,17 @@ final class SpanDACPairingTests: XCTestCase {
     func testTheSourcesAbortsBecomeSentences() {
         XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "closed"), .windowClosed)
         XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "busy"), .busy)
-        XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "rejected"), .codesDiffer)
+        XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "rejected"), .notAllowed)
+        for check in ["commit", "confirm"] {
+            XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: check), .codesDiffer, check)
+        }
         XCTAssertEqual(SpanDACPairingController.failure(forSourceAbort: "timeout"), .timedOut)
-        XCTAssertEqual(SpanDACPairFailure.codesDiffer.sentence, "Codes differ; nothing was paired. Try again from \(companionName).")
+        XCTAssertEqual(SpanDACPairFailure.notAllowed.sentence,
+                       "The iPhone or iPad didn't allow this Mac; nothing was paired. Wait a minute, then press Enter on its row to try again.")
+        XCTAssertEqual(SpanDACPairFailure.codesDiffer.sentence,
+                       "The pairing check failed; nothing was paired. Press Enter on the device's row to try again.")
+        XCTAssertEqual(SpanDACPairFailure.timedOut.sentence,
+                       "Pairing timed out; nothing was paired. Press Enter on the device's row to try again.")
     }
 
     /// Ten seconds for messages 1 to 6; the confirm phase is bounded by the
