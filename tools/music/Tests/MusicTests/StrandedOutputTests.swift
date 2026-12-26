@@ -575,6 +575,27 @@ final class StrandedOutputTests: XCTestCase {
         }
     }
 
+    /// The usual order: the tab is left while the phone is still being tried.
+    /// Nothing ticks this scene then, and the message still comes.
+    func testStopUsingSaysSoWhenTheTabWasLeftBeforeThePhoneGaveUp() {
+        let wire = Wire(); wire.device = .noAnswer(.asleep); wire.hold = true
+        let (s, status, _) = rig(mode: .networkSource(ipad), wire: wire)
+        let done = Finished()
+        s.dataActionFinishedForTest = { done.bump() }
+        move(s, to: .stopUsingSpanDAC)
+        _ = s.handle(.enter)
+        _ = s.handle(.char("y"))
+        s.resignedActive()
+        XCTAssertNil(status.current())
+        wire.hold = false
+        wait(done, count: 1)
+        XCTAssertEqual(said(status), stopUsingSpanDACWaits)
+        s.becameActive()
+        tick(s)
+        XCTAssertFalse(s.askingLeaveForTest)
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
     /// Nothing could be saved: the phone's queue was never cleared, so no
     /// sentence may say it was.
     func testStopUsingWithAFailedSaveNeverClaimsTheQueueWasCleared() {

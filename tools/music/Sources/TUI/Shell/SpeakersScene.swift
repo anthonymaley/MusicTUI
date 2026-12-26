@@ -981,13 +981,17 @@ final class SpeakersScene: Scene {
                     asksFirst: { phone.refusedFor != nil })
             } catch let error as ActionError {
                 if let reason = phone.refusedFor {
+                    let question = LeaveQuestion(outgoing: outgoingNow, target: .musicApp,
+                                                 targetName: musicTUIOutputName, device: outgoingDevice,
+                                                 epoch: epochNow, keyCount: keysAtAnswer,
+                                                 activation: activationAtAnswer, reason: reason,
+                                                 stopsUsing: true)
                     self.readinessLock.lock()
-                    self.inboxLeaveQuestion = LeaveQuestion(outgoing: outgoingNow, target: .musicApp,
-                                                            targetName: musicTUIOutputName, device: outgoingDevice,
-                                                            epoch: epochNow, keyCount: keysAtAnswer,
-                                                            activation: activationAtAnswer, reason: reason,
-                                                            stopsUsing: true)
+                    // The tab was left meanwhile: nothing drains the inbox there.
+                    let here = self.activationGeneration == activationAtAnswer
+                    if here { self.inboxLeaveQuestion = question }
                     self.readinessLock.unlock()
+                    if !here { self.sayStopWaits(question) }
                     return
                 }
                 var message = error.message
@@ -1141,9 +1145,10 @@ final class SpeakersScene: Scene {
     }
 
     /// "Stop using" could not finish without an answer, and the question for it
-    /// is no longer current: nothing changed, and this says so.
+    /// is no longer current: nothing changed, and this says so, unless the output
+    /// was left some other way since. Main loop or action queue.
     private func sayStopWaits(_ q: LeaveQuestion) {
-        guard q.stopsUsing else { return }
+        guard q.stopsUsing, routing.epoch == q.epoch else { return }
         status.post(stopUsingSpanDACWaits, error: true, untilStateChange: true)
     }
 
