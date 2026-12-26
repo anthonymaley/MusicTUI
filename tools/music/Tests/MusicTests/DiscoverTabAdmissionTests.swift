@@ -26,4 +26,38 @@ final class DiscoverTabAdmissionTests: XCTestCase {
                                           hasUserToken: true))
         XCTAssertTrue(discoverTabAdmitted(selection: .outputBlocked(stored: .source), hasUserToken: true))
     }
+
+    // MARK: - Tab and Shift-Tab pass over a screen that cannot be opened
+
+    private let tabs: [SceneID] = [.nowPlaying, .discover, .library, .playlists, .radio, .speakers]
+
+    func testTabSkipsADiscoverThatCannotBeOpenedInBothDirections() {
+        let closed: (SceneID) -> Bool = { $0 != .discover }
+        XCTAssertEqual(tabToCycleTo(from: .nowPlaying, step: 1, in: tabs, opens: closed), .library)
+        XCTAssertEqual(tabToCycleTo(from: .library, step: -1, in: tabs, opens: closed), .nowPlaying)
+    }
+
+    func testTabVisitsEveryScreenAndComesRoundWhenDiscoverOpens() {
+        for (step, wanted) in [(1, Array(tabs.dropFirst()) + [tabs[0]]), (-1, Array(tabs.reversed()))] {
+            var at = SceneID.nowPlaying
+            let visited: [SceneID] = tabs.map { _ in
+                at = tabToCycleTo(from: at, step: step, in: tabs, opens: { _ in true }) ?? at
+                return at
+            }
+            XCTAssertEqual(visited, wanted, "step \(step)")
+        }
+    }
+
+    func testTabStaysWhenNothingElseOpensOrTheScreenIsNotATab() {
+        XCTAssertNil(tabToCycleTo(from: .nowPlaying, step: 1, in: tabs, opens: { _ in false }))
+        XCTAssertNil(tabToCycleTo(from: .nowPlaying, step: 1, in: [.nowPlaying], opens: { _ in true }))
+        XCTAssertNil(tabToCycleTo(from: .queue, step: 1, in: tabs, opens: { _ in true }))
+    }
+
+    func testOnlyTabAndShiftTabCycle() {
+        XCTAssertEqual(tabStep(.char("\t")), 1)
+        XCTAssertEqual(tabStep(.shiftTab), -1)
+        XCTAssertNil(tabStep(.char("2")))
+        XCTAssertNil(tabStep(.enter))
+    }
 }
