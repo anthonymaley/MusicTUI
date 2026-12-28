@@ -33,12 +33,24 @@ final class StrandedOutputTests: XCTestCase {
         private var _stop: Device?
         private var _hold = false
         private var _macDown = false
+        private var _afterPause: Device?
+        private var _pauses = 0
         private var _macReply: String?
         var device: Device { get { lock.lock(); defer { lock.unlock() }; return _device }
                              set { lock.lock(); _device = newValue; lock.unlock() } }
         /// When set, `slice.stop` answers this (a refusal, unless silent) instead of `device`.
         var stopAnswer: Device? { get { lock.lock(); defer { lock.unlock() }; return _stop }
                                   set { lock.lock(); _stop = newValue; lock.unlock() } }
+        /// When set, the device becomes this once it has taken a pause.
+        var afterPause: Device? { get { lock.lock(); defer { lock.unlock() }; return _afterPause }
+                                  set { lock.lock(); _afterPause = newValue; lock.unlock() } }
+        /// Pause commands sent to the iPhone.
+        var pauses: Int { lock.lock(); defer { lock.unlock() }; return _pauses }
+        func sawPause() {
+            lock.lock(); defer { lock.unlock() }
+            _pauses += 1
+            if let next = _afterPause { _device = next }
+        }
         /// While true every request to the iPhone waits: a response in flight.
         var hold: Bool { get { lock.lock(); defer { lock.unlock() }; return _hold }
                          set { lock.lock(); _hold = newValue; lock.unlock() } }
@@ -73,7 +85,7 @@ final class StrandedOutputTests: XCTestCase {
     /// every command, as Companion does.
     private func respond(_ d: Device, to line: String) throws -> String {
         if case .noAccess = d, !line.contains("slice.status") {
-            return #"{"ok":false,"error":{"kind":"bad_request","detail":"not authorized"}}"#
+            return #"{"ok":false,"error":{"kind":"unauthorized","detail":"not authorized"}}"#
         }
         return try respond(d)
     }
@@ -101,6 +113,7 @@ final class StrandedOutputTests: XCTestCase {
                 SourceAppClient(path: "/fake", transport: { [self] _, line in
                     if id != ipad { return reply("paused") }
                     while wire.hold { usleep(1_000) }
+                    if line.contains("slice.pause") { defer { wire.sawPause() }; return try respond(wire.device, to: line) }
                     if line.contains("slice.stop"), let stop = wire.stopAnswer {
                         if case .noAnswer = stop { return try respond(stop) }
                         return #"{"ok":false,"error":"nope","detail":"stop refused"}"#
@@ -168,7 +181,7 @@ final class StrandedOutputTests: XCTestCase {
 
     private let today = "Couldn't confirm \(companionName) paused; still using it"
     private let strictMac = "Couldn't confirm \(companionName) on this Mac paused; still using it"
-    private let reminder = "Now using \(companionName) on Kitchen iPad. \(companionName) on iPhone may still be playing."
+    private let reminder = "iPhone may still be playing. Now using \(companionName) on Kitchen iPad."
     private let keys = "y Yes  n No"
 
     // MARK: - The question
@@ -399,7 +412,7 @@ final class StrandedOutputTests: XCTestCase {
         ask(s, on: .musicApp, finished)
         answer(s, .char("y"), finished)
         XCTAssertEqual(mode(), .musicApp)
-        XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing. "
+        XCTAssertEqual(said(status), "iPhone may still be playing. Now using \(musicTUIOutputName). "
                        + "Mac sound still on DAC; check Sound settings (SSL 2+).")
     }
 
@@ -464,7 +477,7 @@ final class StrandedOutputTests: XCTestCase {
             XCTAssertEqual(mode(), .networkSource(ipad), "\(why)")
             answer(s, .char("y"), finished)
             XCTAssertEqual(mode(), .musicApp, "\(why)")
-            XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing.")
+            XCTAssertEqual(said(status), "iPhone may still be playing. Now using \(musicTUIOutputName).")
             try? FileManager.default.removeItem(atPath: dir + "/mode.json")
         }
     }
@@ -475,7 +488,7 @@ final class StrandedOutputTests: XCTestCase {
         ask(s, on: .musicApp, finished)
         XCTAssertTrue(prose(s).contains("This Mac is no longer paired with that device. It may"), prose(s))
         answer(s, .char("y"), finished)
-        XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on that device may still be playing.")
+        XCTAssertEqual(said(status), "That device may still be playing. Now using \(musicTUIOutputName).")
     }
 
     /// Playing or not: without access the phone cannot clear its queue either.
@@ -503,6 +516,76 @@ final class StrandedOutputTests: XCTestCase {
         tick(s)
         XCTAssertFalse(s.askingLeaveForTest)
         XCTAssertEqual(said(status), today)
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
+    /// The question comes before anything is sent, so "n" has changed nothing
+    /// on the phone either.
+    func testNothingIsSentToThePhoneBeforeTheQuestion() {
+        for device in [Device.noAnswer(.asleep), .noAnswer(.notPaired), .noAccess("denied", playback: "playing")] {
+            let wire = Wire(); wire.device = device
+            let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire)
+            ask(s, on: .spandac(other), finished)
+            _ = s.handle(.char("n"))
+            XCTAssertEqual(wire.pauses, 0)
+        }
+    }
+
+    /// It answered, took the pause and then went silent: the question says that
+    /// it may be paused.
+    func testAPhoneLostAfterThePauseSaysItMayBePaused() {
+        let wire = Wire(); wire.device = .playing; wire.afterPause = .noAnswer(.noAnswer)
+        let (s, _, finished) = rig(mode: .networkSource(ipad), wire: wire)
+        ask(s, on: .spandac(other), finished)
+        XCTAssertEqual(wire.pauses, 1)
+        XCTAssertTrue(prose(s).contains("Can't reach iPhone. It may be paused or still playing. Leave it and use Kitchen iPad?"), prose(s))
+        _ = s.handle(.char("n"))
+        XCTAssertEqual(mode(), .networkSource(ipad))
+    }
+
+    /// Access was off when it was left and a refused stop has another cause:
+    /// kept only while its own status still says access is off.
+    func testAnotherStopRefusalCountsOnlyWhileAccessIsStillOff() {
+        for (later, leaves) in [(Device.noAccess("denied", playback: "playing"), true), (.playing, false)] {
+            let wire = Wire(); wire.device = .noAccess("denied", playback: "playing")
+            let control = SourceAppClient(path: "/fake", transport: { [self] _, line in
+                if line.contains("slice.stop") {
+                    wire.device = later
+                    return #"{"ok":false,"error":{"kind":"bad_request","detail":"refused"}}"#
+                }
+                return try respond(wire.device, to: line)
+            }).control
+            let phone = NetworkLeave(leaving: true)
+            XCTAssertEqual(try? phone.pause(control), true)
+            XCTAssertEqual(phone.leftFor, .noMusicAccess)
+            if leaves { XCTAssertNoThrow(try phone.stop(control)) } else { XCTAssertThrowsError(try phone.stop(control)) }
+        }
+    }
+
+    /// The reminder is readable where the footer is short.
+    func testTheReminderSurvivesANarrowFooter() {
+        let said = SpeakersScene.leftReminder("iPhone", now: "\(companionName) on Kitchen iPad")
+        XCTAssertTrue(truncFooterText(said, to: 46).hasPrefix("iPhone may still be playing."), said)
+        XCTAssertLessThanOrEqual(terminalDisplayWidth(said), 76, "whole at 80 columns")
+    }
+
+    /// A device paired earlier turns ready while a y/n question is open: it is
+    /// said, nothing switches, and the question keeps its keys.
+    func testAPairingThatFinishesDuringAQuestionNeverSwitchesOrAsks() {
+        let wire = Wire(); wire.device = .noAnswer(.asleep)
+        let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+        move(s, to: .spandac(third))
+        _ = s.handle(.enter)                    // starts pairing "New iPad"
+        XCTAssertEqual(fake.pairCalls, [third])
+        move(s, to: .stopUsingSpanDAC)
+        _ = s.handle(.enter)                    // "Stop using ...?" is open
+        XCTAssertEqual(s.footerHint, keys)
+        fake.onPairedAndReady?(third, "New iPad")
+        XCTAssertEqual(said(status), "Paired with New iPad. Press Enter to play there.")
+        tick(s)
+        XCTAssertEqual(finished.count, 0, "no switch was tried")
+        XCTAssertFalse(s.askingLeaveForTest)
+        XCTAssertEqual(s.footerHint, keys, "the question that was open still is")
         XCTAssertEqual(mode(), .networkSource(ipad))
     }
 
@@ -540,7 +623,7 @@ final class StrandedOutputTests: XCTestCase {
             wait(done, count: 2)
             XCTAssertEqual(data(), .open, why)
             XCTAssertEqual(mode(), .musicApp, why)
-            XCTAssertEqual(said(status), "Now using \(musicTUIOutputName). \(companionName) on iPhone may still be playing.")
+            XCTAssertEqual(said(status), "iPhone may still be playing. Now using \(musicTUIOutputName).")
             try? FileManager.default.removeItem(atPath: dir + "/mode.json")
         }
     }

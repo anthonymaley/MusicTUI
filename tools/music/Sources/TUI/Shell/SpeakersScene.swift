@@ -843,7 +843,10 @@ final class SpeakersScene: Scene {
         let pending = pendingPair
         if pending?.sourceID == sourceID { pendingPair = nil }
         pairLock.unlock()
-        guard let pending, pending.sourceID == sourceID else {
+        // A y or n on screen is about something else: nothing switches under it,
+        // and no second question may take its key. Main loop (this tab's tick).
+        let answering = askingStopUsing || askingLeave != nil || showingSwitchScreen
+        guard let pending, pending.sourceID == sourceID, !answering else {
             status.post("Paired with \(name). Press Enter to play there.")
             return
         }
@@ -952,7 +955,7 @@ final class SpeakersScene: Scene {
             }
             let macAbsent = { !starter.isRunning && !socketExists() }
             let outgoingNow = self.routing.mode, epochNow = self.routing.epoch
-            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? "that device"
+            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? Self.unnamedDevice
             let phone = NetworkLeave(leaving: leaveUnreached.map { $0.outgoing == outgoingNow && $0.epoch == epochNow } ?? false)
             let result: StopUsingSpanDACResult
             do {
@@ -985,7 +988,7 @@ final class SpeakersScene: Scene {
                                                  targetName: musicTUIOutputName, device: outgoingDevice,
                                                  epoch: epochNow, keyCount: keysAtAnswer,
                                                  activation: activationAtAnswer, reason: reason,
-                                                 stopsUsing: true)
+                                                 stopsUsing: true, pauseSent: phone.pauseSent)
                     self.readinessLock.lock()
                     // The tab was left meanwhile: nothing drains the inbox there.
                     let here = self.activationGeneration == activationAtAnswer
@@ -1015,7 +1018,7 @@ final class SpeakersScene: Scene {
                 let notice = macSoundStillOnTheDAC(output)
                 if phone.leftFor != nil {
                     // As `selectMode`: the reminder first.
-                    let head = "Now using \(musicTUIOutputName). \(companionName) on \(outgoingDevice) may still be playing."
+                    let head = Self.leftReminder(outgoingDevice, now: musicTUIOutputName)
                     self.status.post(notice.map { head + " " + $0 } ?? head, ttl: macSoundNoticeSeconds)
                 } else if let notice {
                     self.status.post(notice, ttl: macSoundNoticeSeconds)
@@ -1044,6 +1047,14 @@ final class SpeakersScene: Scene {
         Dictionary(spandacRows.filter { $0.name != companionName }.map { ($0.sourceID, $0.name) },
                    uniquingKeysWith: { first, _ in first })
     }
+
+    /// Said after an unconfirmed leave. What may still be playing comes first:
+    /// the footer is one line, and a narrow window cuts its end.
+    static func leftReminder(_ device: String, now output: String) -> String {
+        let name = device == unnamedDevice ? "That device" : device
+        return "\(name) may still be playing. Now using \(output)."
+    }
+    static let unnamedDevice = "that device"
 
     /// The coordinator's save-failure sentence says the queue was cleared;
     /// after an unconfirmed leave it was not. Any other message is unchanged.
@@ -1075,6 +1086,8 @@ final class SpeakersScene: Scene {
         /// Asked on the way out of "Stop using SpanDAC for music data": y
         /// finishes that, not a plain choice of an output.
         var stopsUsing: Bool = false
+        /// It was asked to pause before control was lost, so it may have.
+        var pauseSent: Bool = false
     }
     /// The open question. Main loop only; modal like `askingStopUsing`.
     private var askingLeave: LeaveQuestion? = nil
@@ -1112,7 +1125,8 @@ final class SpeakersScene: Scene {
         case .notPaired: why = "This Mac is no longer paired with \(q.device)."
         case .noMusicAccess: why = "Apple Music access is off on \(q.device), so MusicTUI can't stop it."
         }
-        return "\(why) It may still be playing. Leave it and use \(q.targetName ?? companionName)?"
+        let playing = q.pauseSent ? "It may be paused or still playing." : "It may still be playing."
+        return "\(why) \(playing) Leave it and use \(q.targetName ?? companionName)?"
     }
 
     private func currentKeyAndActivation() -> (keys: Int, activation: Int) {
@@ -1208,7 +1222,7 @@ final class SpeakersScene: Scene {
             // The person's y holds only for the output and epoch they were ASKED about
             // (recorded with the question, not re-read at the y).
             let leaving = leaveUnreached.map { $0.outgoing == outgoingNow && $0.epoch == epochNow } ?? false
-            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? "that device"
+            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? Self.unnamedDevice
             if let expected = onlyIfEpoch, self.routing.epoch != expected {
                 self.status.post("Paired with \(targetName ?? companionName). Press Enter to play there.")
                 return
@@ -1256,7 +1270,7 @@ final class SpeakersScene: Scene {
                     self.inboxLeaveQuestion = LeaveQuestion(outgoing: outgoingNow, target: target, targetName: targetLabel,
                                                             device: outgoingDevice, epoch: epochNow, keyCount: keysAtEnter,
                                                             activation: activationAtEnter, macDACRoute: macDACRoute,
-                                                            reason: reason)
+                                                            reason: reason, pauseSent: phone.pauseSent)
                     self.readinessLock.unlock()
                     return
                 }
@@ -1269,7 +1283,7 @@ final class SpeakersScene: Scene {
             let leftUnconfirmed = phone.leftFor != nil
             let reminder: (String) -> Bool = { newOutput in
                 guard leftUnconfirmed else { return false }
-                self.status.post("Now using \(newOutput). \(companionName) on \(outgoingDevice) may still be playing.",
+                self.status.post(Self.leftReminder(outgoingDevice, now: newOutput),
                                  ttl: macSoundNoticeSeconds)
                 return true
             }
@@ -1312,7 +1326,7 @@ final class SpeakersScene: Scene {
                     let notice = macSoundStillOnTheDAC(read.macOutput)
                     if leftUnconfirmed {
                         // Both facts, the reminder first.
-                        let head = "Now using \(musicTUIOutputName). \(companionName) on \(outgoingDevice) may still be playing."
+                        let head = Self.leftReminder(outgoingDevice, now: musicTUIOutputName)
                         self.status.post(notice.map { head + " " + $0 } ?? head, ttl: macSoundNoticeSeconds)
                     } else {
                         self.status.post(musicTUIOutputLine(read.macOutput), ttl: notice == nil ? 3 : macSoundNoticeSeconds)
@@ -2820,37 +2834,52 @@ enum LeaveReason: Equatable {
 /// queue. When it cannot be controlled (`LeaveReason`) the attempt is refused
 /// and `refusedFor` says why, unless the person already said to leave it
 /// (`leaving`): then it counts as left and `leftFor` says why it is unconfirmed.
+/// Whether it can be controlled is read BEFORE anything is sent, so a question
+/// answered "n" has changed nothing. Losing it between the pause and the second
+/// read is the one exception, and `pauseSent` lets the question say so.
 /// Used on the action queue, by one switch.
 final class NetworkLeave {
     private let leaving: Bool
     private(set) var refusedFor: LeaveReason?
     private(set) var leftFor: LeaveReason?
+    private(set) var pauseSent = false
 
     init(leaving: Bool) { self.leaving = leaving }
 
-    /// Whether to go on.
-    private func uncontrolled(_ reason: LeaveReason) -> Bool {
+    private func note(_ reason: LeaveReason) {
         if leaving { leftFor = reason } else { refusedFor = reason }
-        return leaving
     }
 
     func pause(_ control: SourceControlling) throws -> Bool {
+        guard try status(control) != nil else { return leaving }
+        pauseSent = true
         try? control.pause()
+        guard let after = try status(control) else { return leaving }
+        return isNotPlaying(after)
+    }
+
+    /// Its status, or nil when it cannot be controlled (noted). Without Apple
+    /// Music access it cannot clear its queue either, playing or not.
+    private func status(_ control: SourceControlling) throws -> SourceStatus? {
         let status: SourceStatus
         do { status = try control.status() } catch {
             guard let reason = LeaveReason(error) else { throw error }
-            return uncontrolled(reason)
+            note(reason)
+            return nil
         }
-        // Without access it cannot clear its queue either, playing or not.
-        if status.appleMusicAccessOff { return uncontrolled(.noMusicAccess) }
-        return isNotPlaying(status)
+        if status.appleMusicAccessOff { note(.noMusicAccess); return nil }
+        return status
     }
 
     func stop(_ control: SourceControlling) throws {
         do { try control.stop() } catch {
             // Expected after an unconfirmed leave: still out of reach, or
-            // still without access. Any other refusal is a real one.
-            if leftFor == .noMusicAccess || (leftFor != nil && LeaveReason(error) != nil) { return }
+            // still without access, by its refusal or by its status. Any
+            // other refusal is a real one, from a device that can be controlled.
+            guard leftFor != nil else { throw error }
+            if LeaveReason(error) != nil { return }
+            if case SourceAppError.notAuthorized = error { return }
+            if leftFor == .noMusicAccess, (try? control.status())?.appleMusicAccessOff == true { return }
             throw error
         }
     }
