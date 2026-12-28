@@ -63,7 +63,7 @@ final class SpanDACStatusOutputTests: XCTestCase {
             let client = SourceAppClient(path: path, transport: { _, _ in reply })
             XCTAssertEqual(client.readiness(), .unavailable("Apple Music access is restricted on \(place)"), path)
         }
-        let network = SourceAppClient.network(sourceID: "A1B2", pairs: SpanDACPairedStore(directory: NSTemporaryDirectory() + UUID().uuidString))
+        let network = SourceAppClient.network(sourceID: "A1B2", pairs: SpanDACPairedStore(path: NSTemporaryDirectory() + UUID().uuidString + "/paired.json"))
         XCTAssertEqual(network.path, "spandac:A1B2")
     }
 
