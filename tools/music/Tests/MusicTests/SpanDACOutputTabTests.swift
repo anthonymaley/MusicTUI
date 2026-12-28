@@ -963,7 +963,8 @@ final class SpanDACOutputTabTests: XCTestCase {
         XCTAssertEqual(modeOnDisk(), .networkSource(ipad))
 
         fake.onPairedAndReady?(other, "Kitchen iPad")
-        XCTAssertTrue(waitFor(finished, count: 2))
+        usleep(200_000)
+        XCTAssertEqual(finished.count, 1, "the later choice ended the pairing's own switch")
         XCTAssertEqual(modeOnDisk(), .networkSource(ipad), "the later choice stands")
         XCTAssertEqual(status.current()?.text, "Paired with Kitchen iPad. Press Enter to play there.")
 

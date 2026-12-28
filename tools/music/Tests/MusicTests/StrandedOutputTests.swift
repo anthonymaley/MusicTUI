@@ -567,6 +567,35 @@ final class StrandedOutputTests: XCTestCase {
         let said = SpeakersScene.leftReminder("iPhone", now: "\(companionName) on Kitchen iPad")
         XCTAssertTrue(truncFooterText(said, to: 46).hasPrefix("iPhone may still be playing."), said)
         XCTAssertLessThanOrEqual(terminalDisplayWidth(said), 76, "whole at 80 columns")
+        for name in [String(repeating: "n", count: 23), String(repeating: "n", count: 24), String(repeating: "long ", count: 12)] {
+            let shown = truncFooterText(SpeakersScene.leftReminder(name, now: companionName), to: 46)
+            XCTAssertTrue(shown.contains("may still be playing."), shown)
+        }
+    }
+
+    /// The same while an answered "Stop using", or another choice of output, is
+    /// still being tried: the late pairing never queues a switch behind it.
+    func testAPairingThatFinishesDuringAnAttemptNeverReplacesItsQuestion() {
+        for stops in [true, false] {
+            let wire = Wire(); wire.device = .noAnswer(.asleep)
+            let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+            let done = Finished()
+            s.dataActionFinishedForTest = { done.bump() }
+            move(s, to: .spandac(third))
+            _ = s.handle(.enter)                // starts pairing "New iPad"
+            wire.hold = true
+            move(s, to: stops ? .stopUsingSpanDAC : .spandac(other))
+            _ = s.handle(.enter)
+            if stops { _ = s.handle(.char("y")) }
+            fake.onPairedAndReady?(third, "New iPad")
+            XCTAssertEqual(said(status), "Paired with New iPad. Press Enter to play there.")
+            wire.hold = false
+            wait(stops ? done : finished, count: 1)
+            XCTAssertTrue(tick(s) { s.askingLeaveForTest })
+            XCTAssertTrue(prose(s).contains("Leave it and use \(stops ? musicTUIOutputName : "Kitchen iPad")?"), prose(s))
+            usleep(100_000)
+            XCTAssertEqual(finished.count, stops ? 0 : 1, "no switch of the pairing's own")
+        }
     }
 
     /// A device paired earlier turns ready while a y/n question is open: it is

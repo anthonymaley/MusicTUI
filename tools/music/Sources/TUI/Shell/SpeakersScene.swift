@@ -853,6 +853,13 @@ final class SpeakersScene: Scene {
         selectMode(.networkSource(sourceID), name: name, onlyIfEpoch: pending.epoch)
     }
 
+    /// The person chose something else since the Enter that started a pairing:
+    /// when it finishes it is only said. Its own switch, queued behind a choice
+    /// still in flight, could otherwise replace that choice's question.
+    private func forgetPendingPair() {
+        pairLock.lock(); pendingPair = nil; pairLock.unlock()
+    }
+
     /// Starts SpanDAC on this Mac for a person's Enter: a new attempt, off the
     /// main loop, one at a time. The outcome comes back through the inbox;
     /// on ready the switch screen follows.
@@ -941,6 +948,7 @@ final class SpeakersScene: Scene {
     /// "Leave it?" question as `selectMode`, before anything changes; y comes
     /// back here as `leaveUnreached`, under the same conditions.
     private func stopUsingSpanDAC(leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
+        forgetPendingPair()
         let starter = routing.macStarter
         let deviceNames = networkDeviceNames()
         let (keysAtAnswer, activationAtAnswer) = currentKeyAndActivation()
@@ -1049,9 +1057,10 @@ final class SpeakersScene: Scene {
     }
 
     /// Said after an unconfirmed leave. What may still be playing comes first:
-    /// the footer is one line, and a narrow window cuts its end.
+    /// the footer is one line, and a narrow window cuts its end. A long device
+    /// name would push it out again (whole from 50 columns up).
     static func leftReminder(_ device: String, now output: String) -> String {
-        let name = device == unnamedDevice ? "That device" : device
+        let name = device == unnamedDevice || terminalDisplayWidth(device) > 23 ? "That device" : device
         return "\(name) may still be playing. Now using \(output)."
     }
     static let unnamedDevice = "that device"
@@ -1206,6 +1215,7 @@ final class SpeakersScene: Scene {
                             macDACRoute: Bool = false,
                             leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
         if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
+        if onlyIfEpoch == nil { forgetPendingPair() }
         // Device names by id, read here on the caller's thread (the rows belong
         // to it, not to the action queue); the refusal looks up the id of the
         // output actually being left.
