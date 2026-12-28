@@ -1118,13 +1118,15 @@ final class SpeakersScene: Scene {
     }
     func resignedActive() {
         isActive = false
+        let open = askingLeave
         askingLeave = nil
         // A question already delivered but not yet drained goes too.
         readinessLock.lock()
         activationGeneration += 1
         let dropped = inboxLeaveQuestion; inboxLeaveQuestion = nil
         readinessLock.unlock()
-        if let dropped { sayStopWaits(dropped) }
+        // Unanswered, on screen or not: a "Stop using" did not finish.
+        if let q = dropped ?? open { sayStopWaits(q) }
     }
 
     static func leaveQuestionText(_ q: LeaveQuestion) -> String {

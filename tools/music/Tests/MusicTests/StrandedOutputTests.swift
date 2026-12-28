@@ -687,6 +687,21 @@ final class StrandedOutputTests: XCTestCase {
         }
     }
 
+    /// The same when the question was on screen and the tab was left without an
+    /// answer. A plain choice of output is still dropped silently.
+    func testLeavingTheTabWithTheStopUsingQuestionOpenSaysSo() {
+        for stops in [true, false] {
+            let wire = Wire(); wire.device = .noAnswer(.asleep)
+            let (s, status, finished) = rig(mode: .networkSource(ipad), wire: wire)
+            if stops { _ = stopUsing(s) } else { ask(s, on: .spandac(other), finished) }
+            XCTAssertTrue(tick(s) { s.askingLeaveForTest })
+            s.resignedActive()
+            XCTAssertFalse(s.askingLeaveForTest)
+            XCTAssertEqual(status.current()?.text, stops ? stopUsingSpanDACWaits : nil)
+            XCTAssertEqual(mode(), .networkSource(ipad))
+        }
+    }
+
     /// The usual order: the tab is left while the phone is still being tried.
     /// Nothing ticks this scene then, and the message still comes.
     func testStopUsingSaysSoWhenTheTabWasLeftBeforeThePhoneGaveUp() {
