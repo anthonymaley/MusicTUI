@@ -58,40 +58,36 @@ The music CLI has two backends:
 - **AppleScript**: playback, speakers, volume, now playing, library browsing (no auth needed)
 - **REST API**: catalog search, library writes, playlists via API, discovery (needs auth)
 
-## When Bridge is the selected output
+## With MusicTUI Companion (coming soon)
 
-MusicTUI can also play through MusicTUI Companion (coming soon, called Bridge
-below), a separate app that is both a data source and an output, instead of
-Music.app. It is chosen from the TUI's **Output** tab. Check which one is active
-with `music now --json`: Bridge selected adds `"output": "bridge"`; nothing
-there means Music.app.
+MusicTUI Companion is a separate, licensed app. Don't offer it as available
+today. It adds two separate things, both chosen on the TUI's **Output** tab:
 
-With Bridge selected, transport and `music play`'s named forms play only from
-Bridge's own library:
+- **Music data.** Companion on this Mac supplies search, Discover, the library
+  and playlists, with no developer key. MusicTUI still plays through Apple's
+  Music player, also when the row "MusicTUI Companion on this Mac" is chosen;
+  that row only matches a USB DAC's sample rate to each song.
+- **An iPhone or iPad as the output.** The paired device plays the music itself.
+  Companion then supplies the music data too.
+
+`music now --json` tells you about the output only: `"output": "bridge"` means
+an iPhone or iPad plays, `"output": "listen_mac"` means Listen on this Mac (see
+the standing rule), and no `output` key means MusicTUI plays. It doesn't say
+where the music data comes from; a refusal that names MusicTUI Companion does.
+
+### Whenever Companion supplies the music data, on either output
 
 ```bash
-music now --json                                  # look for "output": "bridge"
-music play                                        # resume
-music play --playlist "Top 25 Most Played"        # plays in order
-music play --playlist "Top 25 Most Played" shuffle # trailing "shuffle" shuffles it
-music play --album "Kid A" --artist "Radiohead"   # in order; trailing shuffle works here too
+music play --playlist "Top 25 Most Played"         # plays in order
+music play --playlist "Top 25 Most Played" shuffle  # trailing "shuffle" shuffles it; also for --album
+music play --album "Kid A" --artist "Radiohead"
 music play --song "Idioteque" --artist "Radiohead"
 music play --artist "Radiohead"
-music search --library "Idioteque"                # numbered results, playable on Bridge
-music play 2                                      # play result #2 from that search
-music pause / music skip / music back / music stop / music seek +30
-```
-
-Bridge also serves catalog and discovery reads directly — no developer key
-needed for any of these — and plays back what they find:
-
-```bash
-music search "Idioteque"                          # catalog search: songs and albums only
-music play "https://music.apple.com/...?i=1440830346"  # a song link plays via Bridge
-music play "https://music.apple.com/us/song/idioteque/1440830346"  # the /song/ link form works too
+music search --library "Idioteque"                 # songs only; then: music play N
+music search "Idioteque"                           # catalog: songs and albums only
+music play "https://music.apple.com/us/song/idioteque/1440830346"  # song links only
 music radio search "apple music"
-music radio play "apple music 1"                  # exact favorite name, or one unambiguous hit
-music radio add "https://music.apple.com/station/..."  # favorites locally either way
+music radio play "apple music 1"
 music discover --json --limit 4
 music playlist list
 music playlist tracks "Top 25 Most Played"
@@ -100,73 +96,42 @@ music recent
 music rotation
 ```
 
-What's different from Music.app mode:
+- **Plain `music play <words>` refuses.** There is no fast path here (speaker
+  names, filler words, volume). Name what to play with `--playlist`, `--album`,
+  `--song` or `--artist`, or search and run `music play N`.
+- The named forms play from the library only, with no catalog fallback. A name
+  that matches more than one item refuses with a list; use the exact name or
+  add `--artist`.
+- **A catalog song** plays without being added on an iPhone or iPad. On the
+  MusicTUI output it follows the standing rule at the top.
+- **Companion results can't feed `music add N` or a playlist write.** The whole
+  command refuses if one of the numbers came from Companion.
+- `music radio play` never picks between two matches; it refuses with the list.
+- **Refused:** bare `music similar`, `music suggest`, `music new-releases`,
+  `music discover --recent` and `music playlist temp`. Some messages say to
+  switch Output to MusicTUI. That is not enough while Companion supplies the
+  music data: the user must also choose **Stop using MusicTUI Companion for
+  music data** on the Output tab. Say so, and leave the choice to them.
 
-- **Plain `music play <words>` refuses.** There's no fast-path parsing
-  (speaker names, filler words, volume) and no bare-word search-and-play.
-  Name what you want with `--song`, `--album`, `--playlist`, or `--artist`,
-  run `music search --library "<query>"` then `music play N`, or search the
-  catalog and play a song link (above).
-- `--playlist`/`--album`/`--song`/`--artist` still play only from Bridge's own
-  library — no catalog fallback for those forms.
-- **Catalog search returns songs and albums only.** `music search --types
-  artists` (or `playlists`) with Bridge selected refuses: `Bridge catalogue
-  search returns songs and albums only in this version.`
-- **Catalog playback is two forms only:** `music play N` on a catalog search
-  result, and a one-argument Apple Music **song** link. Any other link
-  (album, playlist, station) is treated as free words and refuses like plain
-  `play <words>`.
-- **Numbered results** depend on the data source. With MusicTUI Companion (coming soon) as the data source and MusicTUI as the output, `music play N` accepts Companion library and catalog songs. Apply the standing rule above to a catalog song. If the listing came from another source, search again with the selected source.
-- **Bridge catalog results can't feed `add N` or a playlist write.** If any
-  resolved index came from Bridge (library or catalog search, or `similar`),
-  the whole command refuses: `Result(s) N[, M] came from Bridge. Adding
-  Bridge rows to your library or a playlist isn't supported yet; search again
-  with Output set to Music.app.`
-- **`radio play` never picks between two matches.** A favorite name (exact,
-  then a unique substring) is tried first, then a station search; one match
-  plays, but two or more refuse with the list instead of picking the first
-  one (Music.app mode keeps its shipped first-match behavior).
-- **`playlist list`/`playlist tracks`** list Bridge's own library; an
-  ambiguous playlist name refuses the same way `play --playlist` does —
-  exact name, then a unique substring, else a list and a request for the
-  exact name.
-- **`suggest` and `new-releases` still refuse in every form** — Bridge has no
-  op for them, naming the Music.app switch.
-- **`discover --recent` refuses**, naming the same fix: `Bridge doesn't serve
-  the Recently Played rail. Switch Output to Music.app to use music discover
-  --recent.`
-- **Over 100 matching songs refuses** rather than queueing a huge list.
-- **Volume and speaker commands refuse** (`music volume`, `music speaker
-  ...`): there's no AirPlay routing from the CLI on Bridge yet. Use MusicTUI's
-  Output tab, or switch Output back to Music.app.
-- **`music playlist temp` refuses** the same way. `music shuffle [on|off]`
-  and `music repeat off|one|all` work on Bridge, as the Now tab's Shuffle and
-  Repeat cells do. If SpanDAC does not offer these controls, MusicTUI says
-  `Shuffle and repeat aren't available on SpanDAC.` and changes nothing.
-- `music eq` is a Music.app setting either way; it doesn't touch what Bridge
-  plays.
-- `music now --json` on Bridge never carries `album`, `duration`, `position`,
-  `speakers`, or `live`; it adds a `queue` object while a play is still
-  building. Text output tags the title `[Bridge]`, or says `Bridge is
-  <state>.`/`Nothing playing on Bridge.` when idle. A play command's result
-  line can say fewer were queued than requested (e.g. "Playing 39 of 42
-  tracks") when Bridge skipped a song it doesn't have or a video-only track.
+### Only when an iPhone or iPad is the output
 
-**Plays.** Library songs Bridge plays to the end are recorded in Music.app's
-play count and last-played date via `music sync-plays`, same as before.
-Catalog and Discover plays from Bridge — a catalog search result, a song
-link, `similar`, `recent`, `rotation`, or a track played from the Discover
-tab — are now recorded too, but only when the song has exactly one copy in
-your library; with zero copies or more than one, the play isn't counted.
-Radio station plays are never counted.
+- `music play` (resume), `pause`, `skip`, `back`, `stop`, `seek`, `shuffle
+  [on|off]` and `repeat off|one|all` control the device. If it doesn't offer the
+  last two, MusicTUI says `No shuffle or repeat on Companion.` and changes nothing.
+- `music volume` and `music speaker` refuse. Set the volume on the device.
+- Commands that act on the current track refuse, because MusicTUI's own current
+  track isn't what is playing: `music love`, `music unlove`, `music remove` and
+  `music add --to` with no song. For `add --to`, name the song.
+- `music eq` still changes only Apple's Music player, not the device.
+- `music now --json` has no `album`, `duration`, `position`, `speakers` or
+  `live`; a `queue` object can appear. Text output tags the title `[Companion]`.
+- A play can queue fewer songs than asked, when the device doesn't have some or
+  they are videos. The result line gives the counts; pass them on.
 
-**Commands that read the current track still refuse**, because Music.app's
-current track isn't what Bridge is playing: bare `music similar`, `music
-suggest`, `music new-releases --like-current`, `music add --to` with no song,
-`music remove`, `music love`/`music unlove`. Name the song explicitly instead.
-
-With MusicTUI as both data source and output, none of the above applies. With
-Companion as the data source, its data limits apply on the MusicTUI output too.
+**Plays are not counted.** What an iPhone or iPad plays is not added to the play
+counts in Apple's Music player. `music sync-plays` reads only a play record on
+this Mac, and Companion no longer plays a library on the Mac. Never tell the
+user that it will count a device's plays.
 
 ## Playback (no auth for local playback)
 
@@ -200,7 +165,7 @@ music shuffle                                 # toggle (or: music shuffle on|off
 music repeat off|one|all
 music love                                    # favorite the current track
 music unlove                                  # unfavorite
-music sync-plays                              # record Bridge's finished library plays in Music.app
+music sync-plays                              # older Companion plays on this Mac only; never an iPhone's or iPad's
 ```
 
 ## Speakers (no auth)
@@ -419,7 +384,7 @@ music auth set-token <TOKEN>                  # save user token from browser
 | No auth | play, pause, skip, back, stop, now, shuffle, repeat, speaker, volume, radio list/play/add, search --library | search, add, playlist (API), similar, suggest, new-releases, mix, radio search |
 | Developer token only | Above + search, radio search | add, playlist (API), similar, suggest, new-releases, mix |
 | Both tokens | Everything | — |
-| Bridge selected (any token tier) | play (named forms and `N`), search (catalog and `--library`), a song link, shuffle and repeat, radio list/search/play/add, discover, playlist list/tracks, similar, recent, rotation — none of these need a developer key | speaker, volume, playlist temp, suggest, new-releases, mix, add, playlist (API) |
+| MusicTUI Companion as music data (coming soon; no tokens) | play (named forms, `N`, a song link), search (songs and albums; `--library` songs), radio, discover, playlist list/tracks, `similar` with a title, recent, rotation | plain `play <words>`, playlist temp, bare similar, suggest, new-releases, `discover --recent`; on an iPhone or iPad output also speaker, volume, love. `add`, `mix` and playlist writes keep the needs in the rows above |
 
 ## Workflow: Complex Requests
 
@@ -478,21 +443,22 @@ Always use `--json` when you need to parse the output programmatically.
 - **"Listening on this Mac without adding needs a MusicTUI Companion licence."** The licence does not allow Mac listening. Companion may supply its own licence message. Explain it and offer ordinary playback under the standing rule.
 - **"Listening on this Mac without adding. Run music output return to go back to ... first."** The saved output name replaces `...`. An active listening session blocks another play. Ask whether to return. Only on yes, run `music output return`, then retry the requested play under the standing rule.
 - **"Config not found"**: Run `music auth setup`
-- **"User token required"**: Run `music auth`
-- **"API request failed with status 401/403"**: Token expired, run `music auth` again
+- **"This command requires Apple Music authorization. Run: music auth"**: Run `music auth`
+- **"User token expired or invalid (status 401)..."** (or 403): Run `music auth` again
 - **"No tracks found"**: Try a broader search query
 - **"No station found for..."**: Radio search is shallow; ask the user for the station's share URL from music.apple.com and use `music radio play <url>` / `music radio add <url>` instead
 - **Speaker commands fail**: Check exact speaker name with `music speaker list`
-- **"Bridge output is selected, and ... isn't available from the CLI on Bridge yet."**: That command isn't wired to Bridge (volume, speakers, `playlist temp`, plain `play <words>` and any non-song Apple Music link). Use MusicTUI, or switch Output to Music.app on the Output tab.
-- **"Bridge output is selected, and music suggest needs Apple Music account reads Bridge doesn't serve."** / **"...music new-releases needs a catalogue artist lookup Bridge doesn't serve."**: Bridge has no op for either read. Switch Output to Music.app to use them.
-- **"Bridge doesn't serve the Recently Played rail. Switch Output to Music.app to use music discover --recent."**: same reason, for `discover --recent` specifically; plain `music discover` is served.
-- **"Bridge catalogue search returns songs and albums only in this version."**: drop `--types artists`/`playlists` when Bridge is selected, or switch Output to Music.app.
-- **"Bridge output is selected, so Music.app's current track is not what you are hearing."**: The command reads the "current track" (bare `similar`, `suggest`, `new-releases --like-current`, `add --to` with no song, `remove`, `love`/`unlove`), which would be wrong while Bridge plays something else. Name the song explicitly instead.
+- **"MusicTUI Companion output is selected, and ... isn't available from the CLI on MusicTUI Companion yet."**: an iPhone or iPad is the output and doesn't take that command (volume, speakers, `playlist temp`, plain `play <words>`, a link that isn't a song). Use another form, or let the user choose another output.
+- **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist); add shuffle to shuffle it."**: plain words don't play while Companion supplies the music data. Retry with the matching flag.
+- **"Not available with MusicTUI Companion data in this version."**, or a message that `music suggest` or `music new-releases` needs something Companion "doesn't serve", or **"MusicTUI Companion doesn't serve the Recently Played rail. ..."**: only available without Companion's music data (see "With MusicTUI Companion"). Plain `music discover` does work.
+- **"MusicTUI Companion catalogue search returns songs and albums only in this version."** / **"MusicTUI Companion library search returns songs only in this version."**: drop the other `--types`.
+- **"MusicTUI hasn't finished switching to MusicTUI Companion. ..."**: the user has to finish or stop it on the Output tab.
+- **"MusicTUI Companion output is selected, so MusicTUI's current track is not what you are hearing. ..."**: name the song, or let the user switch Output. `love`, `unlove` and `remove` can't name a song.
 - **"Result N came from a MusicTUI or catalogue listing, so MusicTUI Companion can't play it by its own id."** Search again with Companion selected and use the new result number.
 - **"Result N came from MusicTUI Companion's library, and that saved result can't be used on this route."** Search again with `music search --library` on the selected route.
 - **"Result N came from MusicTUI Companion's catalogue search, and that saved result can't be used on this route."** Repeat the catalog search without `--library` on the selected route.
 - **"Result N came from before MusicTUI switched to MusicTUI Companion; search again."** Refresh the search before using a number.
-- **"Result(s) N came from Bridge. Adding Bridge rows to your library or a playlist isn't supported yet; search again with Output set to Music.app."**: `add N` and `playlist create/add` can't take a Bridge row (library or catalog) by index yet.
-- **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` on Bridge never guesses between two or more matches; use the exact name or paste the station URL.
-- **"Output is being switched; nothing was changed. Try again."** / **"Output changed to Music.app/Bridge while this command ran; nothing was changed."**: Another MusicTUI process (the TUI, most likely) changed the Output tab at the same moment. Retry the command.
-- **"Bridge is still playing."** (from `music pause`): Bridge didn't confirm it stopped playing. Try `music pause` again, or check MusicTUI.
+- **"Result(s) N came from MusicTUI Companion. Adding MusicTUI Companion rows to your library or a playlist isn't supported yet; ..."**: `add N` and `playlist create/add` can't take a Companion row by number. For a song the user asked to add, `music add "<title>" "<artist>"` still works with both tokens.
+- **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` with Companion never guesses between two or more matches; use the exact name or paste the station URL.
+- **"Output is being switched; nothing was changed. Try again."** / **"Output changed to ... while this command ran; nothing was changed."**: Another MusicTUI process (the TUI, most likely) changed the Output tab at the same moment. Retry the command.
+- **"MusicTUI Companion is still playing."** (from `music pause`): the device didn't confirm that it paused. Try `music pause` again, or check the device.
