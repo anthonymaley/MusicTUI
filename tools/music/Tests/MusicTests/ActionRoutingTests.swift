@@ -284,7 +284,7 @@ final class ActionRoutingTests: XCTestCase {
             if s7Dispatched.contains(action) {
                 XCTAssertEqual(route, .source, "\(action) is dispatched to \(companionName)")
             } else if action.readsMusicAppCurrentTrack {
-                XCTAssertEqual(route, .refused(currentTrackIsStaleInBridge), "\(action)")
+                XCTAssertEqual(route, .refused(cliRefusedWithSpanDACData(action) ?? currentTrackIsStaleInBridge), "\(action)")
             } else if cliBridgeExceptions.contains(action) {
                 XCTAssertEqual(route, routeAction(action, in: .musicApp, from: .cli),
                                "\(action) is a named exception and runs as it ships")
@@ -404,14 +404,15 @@ final class ActionRoutingTests: XCTestCase {
             XCTAssertFalse(requiresOutputLock(action), "\(action) is a read")
         }
         XCTAssertEqual(routeAction(.suggest, in: .source, from: .cli),
-                       .refused("\(companionName) output is selected, and music suggest needs Apple Music account reads \(companionName) doesn't serve. Switch Output to MusicTUI to use it."))
+                       .refused("music suggest doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab."))
         XCTAssertEqual(routeAction(.newReleases, in: .source, from: .cli),
-                       .refused("\(companionName) output is selected, and music new-releases needs a catalogue artist lookup \(companionName) doesn't serve. Switch Output to MusicTUI to use it."))
+                       .refused("music new-releases doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab."))
         for action in [MusicTUIAction.discoverFeed, .playlistListing, .similar, .suggest, .newReleases] {
             XCTAssertEqual(routeAction(action, in: .musicApp, from: .cli), .musicApp, "\(action)")
         }
         for action in [MusicTUIAction.similarToCurrentTrack, .suggestFromCurrentTrack, .newReleasesLikeCurrentTrack] {
-            XCTAssertEqual(routeAction(action, in: .source, from: .cli), .refused(currentTrackIsStaleInBridge), "\(action)")
+            XCTAssertEqual(routeAction(action, in: .source, from: .cli),
+                           .refused(cliRefusedWithSpanDACData(action) ?? "no sentence"), "\(action)")
         }
     }
 
@@ -536,7 +537,7 @@ final class ActionRoutingTests: XCTestCase {
             XCTAssertNotEqual(cliBridgeNotServedReason(a), "Shuffle and repeat modes are MusicTUI only for now.")
         }
         XCTAssertEqual(routeAction(.cliPlayQuery, in: .source, from: .cli),
-                       .refused("\(companionName) output is selected, and music play <words> isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI."))
+                       .refused(playWordsNeedAKind))
         XCTAssertEqual(routeAction(.cliPlayCatalogSong, in: .source, from: .cli), .source, "P6: dispatched")
         XCTAssertEqual(cliBridgeNotServedReason(.radioStationPlay),
                        "\(companionName) output is selected, and music radio play isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
@@ -698,7 +699,7 @@ final class ActionRoutingTests: XCTestCase {
             guard case .refused(let reason) = routeAction(action, in: .source, from: .cli) else {
                 return XCTFail("\(action) reads Music.app's current track and must refuse")
             }
-            XCTAssertEqual(reason, currentTrackIsStaleInBridge,
+            XCTAssertEqual(reason, cliRefusedWithSpanDACData(action) ?? currentTrackIsStaleInBridge,
                            "\(action) refused without saying why the track is wrong")
         }
     }
@@ -736,7 +737,7 @@ final class ActionRoutingTests: XCTestCase {
         guard case .refused(let reason) = routeAction(.playlistTemp, in: .source, from: .cli) else {
             return XCTFail("playlist temp starts Music.app playback and must refuse")
         }
-        XCTAssertEqual(reason, "\(companionName) output is selected, and music playlist temp isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
+        XCTAssertEqual(reason, "music playlist temp doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab.")
     }
 
     /// A split variant pair must not both claim the same behaviour: the point of

@@ -27,9 +27,8 @@ import Foundation
 
 // MARK: - discover
 
-/// D10, verbatim.
-let bridgeDiscoverRecentRefusal =
-    "\(companionName) doesn't serve the Recently Played rail. Switch Output to MusicTUI to use music discover --recent."
+/// `--recent` needs MusicTUI's own music data, whatever the output is.
+let bridgeDiscoverRecentRefusal = cliNeedsOwnMusicData("music discover --recent")
 
 /// What the Bridge feed is asked for: the Discover tab's own rail limit
 /// (`DiscoverScene`), so the CLI curates from the same feed the TUI does.

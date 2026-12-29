@@ -269,7 +269,11 @@ func cliDispatch(_ action: MusicTUIAction, json: Bool, env: CLIBridgeEnv,
             source: { client in
                 let readiness = cliReadiness(for: action, client: client, env: env)
                 guard readiness == .ready else {
-                    throw ActionError(message: cliBridgeNotReadySentence(readiness))
+                    // A read asks Companion on this Mac for data whatever the
+                    // output is, so switching Output would not help it.
+                    let reads = action.readsMusicData && env.routing.data == .spandacMac
+                    throw ActionError(message: reads ? cliSpanDACDataNotReadySentence(readiness)
+                                                     : cliBridgeNotReadySentence(readiness))
                 }
                 let session = CLIBridgeSession(client: client, env: env)
                 do {

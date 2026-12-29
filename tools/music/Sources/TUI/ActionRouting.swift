@@ -336,21 +336,40 @@ let cliBridgeExceptions: Set<MusicTUIAction> = [
     .eq,
 ]
 
+/// What the CLI says for a command that needs MusicTUI's own music data. It is
+/// the same on every output: switching Output alone leaves Companion supplying
+/// the data, so the way out is the Output tab's own row, named as it reads.
+func cliNeedsOwnMusicData(_ command: String) -> String {
+    "\(command) doesn't work while \(companionName) supplies the music data. To use it, choose \"\(stopUsingSpanDACText)\" on the Output tab."
+}
+
+/// Bare `music similar` reads MusicTUI's current track. Naming the song works
+/// on every output, so that is the advice.
+let similarNeedsASong =
+    "music similar needs a song while \(companionName) supplies the music data: music similar \"<song>\"."
+
+/// The CLI's sentence for an action no output serves while Companion supplies
+/// the music data, or nil for an action that is not one of them. One table for
+/// the Companion output and for the MusicTUI output, so the advice can't differ.
+func cliRefusedWithSpanDACData(_ action: MusicTUIAction) -> String? {
+    switch action {
+    case .suggest, .suggestFromCurrentTrack:         return cliNeedsOwnMusicData("music suggest")
+    case .newReleases, .newReleasesLikeCurrentTrack: return cliNeedsOwnMusicData("music new-releases")
+    case .playlistTemp:                              return cliNeedsOwnMusicData("music playlist temp")
+    case .similarToCurrentTrack:                     return similarNeedsASong
+    case .cliPlayQuery:                              return playWordsNeedAKind
+    default:                                         return nil
+    }
+}
+
 /// D7's reason for a CLI action Bridge does not serve. Volume and AirPlay keep
 /// the TUI table's reasons; everything else names what is not available.
 func cliBridgeNotServedReason(_ action: MusicTUIAction) -> String {
     switch action {
     case .volume, .airplayRoute:
         if case .refused(let why) = routeAction(action, in: .source, from: .tui) { return why }
-    // Part 2 P8, Q1 default (D10, verbatim): Bridge serves no op for these,
-    // so the reason names what is missing rather than "yet". The
-    // current-track variants never reach here; they keep their own reason.
-    case .suggest:
-        return "\(companionName) output is selected, and music suggest needs Apple Music account reads \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
-    case .newReleases:
-        return "\(companionName) output is selected, and music new-releases needs a catalogue artist lookup \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
     default:
-        break
+        if let why = cliRefusedWithSpanDACData(action) { return why }
     }
     return "\(companionName) output is selected, and \(cliBridgeNotServedWhat(action)) isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI."
 }
@@ -448,7 +467,9 @@ func routeAction(_ action: MusicTUIAction,
     // refuses as playback.
     if surface == .cli {
         if cliDispatchedOnBridge.contains(action) { return .source }
-        if action.readsMusicAppCurrentTrack { return .refused(currentTrackIsStaleInBridge) }
+        if action.readsMusicAppCurrentTrack {
+            return .refused(cliRefusedWithSpanDACData(action) ?? currentTrackIsStaleInBridge)
+        }
         if cliBridgeExceptions.contains(action) { return routeAction(action, in: .musicApp, from: .cli) }
         return .refused(cliBridgeNotServedReason(action))
     }
@@ -875,8 +896,9 @@ private func routeWhileOutputBlocked(_ action: MusicTUIAction,
 private func routeOnMusicTUIWithSpanDACData(_ action: MusicTUIAction,
                                             from surface: InvocationSurface) -> RoutedAction {
     let shipped = routeAction(action, in: .musicApp, from: surface)
-    let refusedRead = RoutedAction(data: .refused(notAvailableWithSpanDACData),
-                                   sound: .refused(notAvailableWithSpanDACData))
+    let cliReason = surface == .cli ? cliRefusedWithSpanDACData(action) : nil
+    let refusedReason = cliReason ?? notAvailableWithSpanDACData
+    let refusedRead = RoutedAction(data: .refused(refusedReason), sound: .refused(refusedReason))
     switch action {
 
     // Reads from SpanDAC on this Mac. Served exactly where the SpanDAC column
@@ -923,7 +945,7 @@ private func routeOnMusicTUIWithSpanDACData(_ action: MusicTUIAction,
     case .cliPlayQuery:
         return RoutedAction(data: .none, sound: .refused(playWordsNeedAKind))
     case .playlistTemp:
-        return RoutedAction(data: .none, sound: .refused(pickASpanDACOutput))
+        return RoutedAction(data: .none, sound: .refused(cliReason ?? pickASpanDACOutput))
 
     // MusicTUI's own state and navigation.
     case .radioFavourite, .radioAddURL, .auth, .libraryArtistTierFilter, .playlistsOpenNowPlaying:

@@ -130,6 +130,10 @@ final class DataOutputRoutingTests: XCTestCase {
         .cliPlayPlaylist, .cliPlayAlbum, .cliPlaySong, .cliPlayArtist, .cliPlayCatalogSong,
     ]
     private let col4RefusedPlays: Set<MusicTUIAction> = [.cliPlayQuery, .playlistTemp]
+    /// The CLI says what works; the TUI keeps its short sentence.
+    private func col4RefusedReason(_ action: MusicTUIAction, from surface: InvocationSurface) -> String {
+        (surface == .cli ? cliRefusedWithSpanDACData(action) : nil) ?? notAvailableWithSpanDACData
+    }
     private let col4Local: Set<MusicTUIAction> = [
         .radioFavourite, .radioAddURL, .auth, .libraryArtistTierFilter, .playlistsOpenNowPlaying,
     ]
@@ -277,7 +281,7 @@ final class DataOutputRoutingTests: XCTestCase {
                     continue
                 }
                 guard col4ServesRead(action, from: surface) else {
-                    XCTAssertEqual(routed.data, .refused(notAvailableWithSpanDACData), "\(action) \(surface)")
+                    XCTAssertEqual(routed.data, .refused(col4RefusedReason(action, from: surface)), "\(action) \(surface)")
                     continue
                 }
                 XCTAssertEqual(routed.data, .spandacMac, "\(action) \(surface)")
@@ -293,7 +297,7 @@ final class DataOutputRoutingTests: XCTestCase {
             }
             for action in col4RefusedReads {
                 XCTAssertEqual(routeAction(action, selection: col4, from: surface).data,
-                               .refused(notAvailableWithSpanDACData), "\(action) \(surface)")
+                               .refused(col4RefusedReason(action, from: surface)), "\(action) \(surface)")
             }
             XCTAssertEqual(rig.outputBuilt, [], "the MusicTUI output has no SpanDAC client")
         }
@@ -378,7 +382,9 @@ final class DataOutputRoutingTests: XCTestCase {
                 for origin in [PlayOrigin.spandacLibrary, .spandacCatalogue, .spandacDiscoverContainer] {
                     let log = BranchLog()
                     XCTAssertThrowsError(try run(c, action, log, origin: origin)) {
-                        XCTAssertEqual(self.message($0), action == .cliPlayQuery ? playWordsNeedAKind : pickASpanDACOutput,
+                        XCTAssertEqual(self.message($0),
+                                       surface == .tui && action == .playlistTemp
+                                       ? pickASpanDACOutput : cliRefusedWithSpanDACData(action),
                                        "\(action): free words never play")
                     }
                     XCTAssertEqual(log.log, [])

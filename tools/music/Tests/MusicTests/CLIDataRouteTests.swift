@@ -199,11 +199,11 @@ final class CLIDataRouteTests: XCTestCase {
              .similar, .playlistListing, .discoverFeed:
             return .spandacRead
         case .newReleases, .newReleasesLikeCurrentTrack, .suggest, .suggestFromCurrentTrack, .similarToCurrentTrack:
-            return .refused(notAvailableWithSpanDACData)
+            return .refused(cliRefusedWithSpanDACData(action) ?? "no sentence")
         case .cliPlayQuery:
             return .refused(playWordsNeedAKind)
         case .playlistTemp:
-            return .refused(pickASpanDACOutput)
+            return .refused(cliNeedsOwnMusicData("music playlist temp"))
         case .cliPlayIndex, .cliPlayPlaylist, .cliPlayAlbum, .cliPlaySong, .cliPlayArtist, .cliPlayCatalogSong,
              .radioStationPlay:
             return .musicTUIRowPath
@@ -532,6 +532,20 @@ final class CLIDataRouteTests: XCTestCase {
             XCTAssertEqual(h.outputWire.requestCount, 0, label)
             XCTAssertEqual(h.outputClientsBuilt, 0, "\(label): a read never builds an output client")
             XCTAssertEqual(try h.env.cache.readSongs().map(\.origin), [.bridgeCatalog, .bridgeCatalog], label)
+        }
+    }
+
+    /// A read that finds Companion on this Mac not ready says where the data
+    /// comes from. Switching Output would not help, so it isn't suggested.
+    func testAReadWithCompanionNotReadyDoesNotSuggestSwitchingOutput() {
+        for output in [PlaybackMode.musicApp, .networkSource("D2C4A6E8-1B3D-4F5A-8C7E-9A0B2C4D6E8F")] {
+            let h = CLIDataRouteHarness(output: output, data: .accepted,
+                                        dataReplies: ["slice.status": [CLIBridgeReplies.status(authorization: "denied")]])
+            let (error, calls) = search(h, ["angel"])
+            XCTAssertNotNil(error, "\(output)")
+            XCTAssertEqual(calls, [], "\(output)")
+            XCTAssertEqual(h.io.out, ["\(companionName) was denied Apple Music access. MusicTUI gets its music data from \(companionName) on this Mac."],
+                           "\(output)")
         }
     }
 

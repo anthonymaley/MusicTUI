@@ -118,10 +118,10 @@ music rotation
 - `music radio play` tries the user's favorites first, then a station search. It
   never picks between two matches; it refuses with the list.
 - **Refused:** bare `music similar`, `music suggest`, `music new-releases`,
-  `music discover --recent` and `music playlist temp`. Some messages say to
-  switch Output to MusicTUI. That is not enough while Companion supplies the
-  music data: the user must also choose **Stop using MusicTUI Companion for
-  music data** on the Output tab. Say so, and leave the choice to them.
+  `music discover --recent` and `music playlist temp`. For `similar`, name the
+  song. For the others the message names the way out: **Stop using MusicTUI
+  Companion for music data** on the Output tab. Switching Output alone isn't
+  enough. Leave the choice to the user.
 
 ### Only when an iPhone or iPad is the output
 
@@ -459,17 +459,17 @@ Always use `--json` when you need to parse the output programmatically.
 - **"No station found for..."**: Radio search is shallow; ask the user for the station's share URL from music.apple.com and use `music radio play <url>` / `music radio add <url>` instead
 - **Speaker commands fail**: Check exact speaker name with `music speaker list`
 - **"Volume is MusicTUI only; ..."** / **"AirPlay applies on the MusicTUI output; ..."**: an iPhone or iPad is the output. Volume is set on the device; speakers need the MusicTUI output.
-- **"MusicTUI Companion output is selected, and ... isn't available from the CLI on MusicTUI Companion yet."**: plain `play <words>`, a link that isn't a song, or `playlist temp`. For the first two, use a named form or a song link. Switching Output alone doesn't bring them back while Companion supplies the music data.
-- **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist); add shuffle to shuffle it."**: plain words don't play while Companion supplies the music data. Retry with the matching flag.
-- **"Not available with MusicTUI Companion data in this version."**, or a message that `music suggest` or `music new-releases` needs something Companion "doesn't serve", or **"MusicTUI Companion doesn't serve the Recently Played rail. ..."**: only available without Companion's music data (see "With MusicTUI Companion"). Plain `music discover` does work.
+- **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist); add shuffle to shuffle it."**: plain words, and links that aren't songs, don't play while Companion supplies the music data. Retry with the matching flag or a song link; for a station, use `music radio play`.
+- **"music ... doesn't work while MusicTUI Companion supplies the music data. ..."**: `suggest`, `new-releases`, `discover --recent` and `playlist temp`. The message names the way out on the Output tab; leave that choice to the user. Plain `music discover` does work.
+- **"music similar needs a song while MusicTUI Companion supplies the music data: ..."**: name the song.
 - **"MusicTUI Companion catalogue search returns songs and albums only in this version."** / **"MusicTUI Companion library search returns songs only in this version."**: drop the other `--types`.
 - **"MusicTUI hasn't finished switching to MusicTUI Companion. ..."**: the user has to finish or stop it on the Output tab.
-- **"MusicTUI Companion output is selected, so MusicTUI's current track is not what you are hearing. ..."**: for `similar` and `add --to`, name the song. `love`, `unlove` and `remove` can't name one and need the MusicTUI output. `suggest` and `new-releases` don't work with Companion's music data at all, whatever the message advises.
+- **"MusicTUI Companion output is selected, so MusicTUI's current track is not what you are hearing. ..."**: for `add --to`, name the song. `love`, `unlove` and `remove` can't name one and need the MusicTUI output.
 - **"Result N came from a MusicTUI or catalogue listing, so MusicTUI Companion can't play it by its own id."** Search again with Companion selected and use the new result number.
 - **"Result N came from MusicTUI Companion's library, and that saved result can't be used on this route."** Search again with `music search --library` on the selected route.
 - **"Result N came from MusicTUI Companion's catalogue search, and that saved result can't be used on this route."** Repeat the catalog search without `--library` on the selected route.
 - **"Result N came from before MusicTUI switched to MusicTUI Companion; search again."** Refresh the search before using a number.
-- **"Result(s) N came from MusicTUI Companion. Adding MusicTUI Companion rows to your library or a playlist isn't supported yet; ..."**: `add N` and `playlist create/add` can't take a Companion row by number. For a song the user asked to add, `music add "<title>" "<artist>"` still works with both tokens.
+- **"Result(s) N came from MusicTUI Companion and can't be added to your library or a playlist yet. ..."**: `add N` and `playlist create/add` can't take a Companion row by number. For a song the user asked to add, `music add "<title>" "<artist>"` still works with both tokens.
 - **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` with Companion never guesses between two or more matches; for favorites, use the exact name or the station URL; for search results, paste the station URL.
 - **"Output is being switched; nothing was changed. Try again."** / **"Output changed to ... while this command ran; nothing was changed."**: Another MusicTUI process (the TUI, most likely) changed the Output tab at the same moment. Retry the command.
 - **"MusicTUI Companion is still playing."** (from `music pause`): the device didn't confirm that it paused. Try `music pause` again, or check the device.

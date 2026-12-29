@@ -82,7 +82,7 @@ func bridgeRowsRefusal(_ rows: [SongResult]) -> String? {
     }
     guard !bridgeIndices.isEmpty else { return nil }
     let list = bridgeIndices.map(String.init).joined(separator: ", ")
-    return "Result(s) \(list) came from \(companionName). Adding \(companionName) rows to your library or a playlist isn't supported yet; search again with Output set to MusicTUI."
+    return "Result(s) \(list) came from \(companionName) and can't be added to your library or a playlist yet. Search again with MusicTUI's own music data; if \(companionShortName) still supplies it, first choose \"\(stopUsingSpanDACText)\" on the Output tab."
 }
 
 /// Print a cached-row refusal the way the Bridge gate prints its refusals
