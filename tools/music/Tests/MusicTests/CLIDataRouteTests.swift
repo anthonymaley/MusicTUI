@@ -572,8 +572,19 @@ final class CLIDataRouteTests: XCTestCase {
         XCTAssertNotNil(error)
         XCTAssertEqual(calls, [])
         XCTAssertEqual(licence.snapshot().serving, false, "the reply was observed")
-        XCTAssertEqual(h.io.out, [cliSpanDACDataNotReadySentence(.unavailable(spanDACNotLicensedLine("Licence text.")))])
+        XCTAssertEqual(h.io.out, [spanDACNotLicensedLine("Licence text.")], "Companion's reason stands alone")
         XCTAssertFalse(h.io.out.joined().contains("Switch Output"))
+    }
+
+    /// Gemini review of 7c9de27: these two reasons already say what to do, and
+    /// "check it there" would point at the wrong app.
+    func testReasonsThatSayWhatToDoStandAlone() {
+        let mismatch = sourceContractMismatchReason(sourceContractVersion + 1)
+        XCTAssertEqual(cliSpanDACDataNotReadySentence(.unavailable(mismatch)), mismatch + ".")
+        for detail in ["", "Licence text."] {
+            let line = spanDACNotLicensedLine(detail)
+            XCTAssertEqual(cliSpanDACDataNotReadySentence(.unavailable(line)), line)
+        }
     }
 
     /// OUTPUT readiness is unchanged: playing on this Mac's SpanDAC still
