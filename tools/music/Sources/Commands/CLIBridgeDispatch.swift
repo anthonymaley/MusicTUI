@@ -267,11 +267,13 @@ func cliDispatch(_ action: MusicTUIAction, json: Bool, env: CLIBridgeEnv,
                 }
             },
             source: { client in
-                let readiness = cliReadiness(for: action, client: client, env: env)
+                // Decided once, before the status request: its reply can say the
+                // licence lapsed, and `routing.data` then reads open.
+                let reads = action.readsMusicData && env.routing.data == .spandacMac
+                let readiness = cliReadiness(reads: reads, client: client)
                 guard readiness == .ready else {
                     // A read asks Companion on this Mac for data whatever the
                     // output is, so switching Output would not help it.
-                    let reads = action.readsMusicData && env.routing.data == .spandacMac
                     throw ActionError(message: reads ? cliSpanDACDataNotReadySentence(readiness)
                                                      : cliBridgeNotReadySentence(readiness))
                 }
@@ -305,12 +307,8 @@ func cliMusicTUIMutation<T>(env: CLIBridgeEnv, _ body: () throws -> T) throws ->
 /// (`cliDataReadiness`), even when sound goes to a SpanDAC on the network or
 /// on this Mac. Everything else plays, and keeps the shipped readiness, DAC
 /// included.
-private func cliReadiness(for action: MusicTUIAction, client: SourceAppClient,
-                          env: CLIBridgeEnv) -> SourceReadiness {
-    guard action.readsMusicData, env.routing.data == .spandacMac else {
-        return client.readiness()
-    }
-    return cliDataReadiness(client)
+private func cliReadiness(reads: Bool, client: SourceAppClient) -> SourceReadiness {
+    reads ? cliDataReadiness(client) : client.readiness()
 }
 
 /// SpanDAC on this Mac as a DATA source (`SourceStatus.dataReadiness`): a

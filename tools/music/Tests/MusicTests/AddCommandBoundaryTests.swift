@@ -23,7 +23,7 @@ final class AddCommandBoundaryTests: XCTestCase {
         return (captured.output, captured.error, calls)
     }
 
-    private let refusal2 = "Result(s) 2 came from \(companionName) and can't be added to your library or a playlist yet. Search again with MusicTUI's own music data; if Companion still supplies it, first choose \"Stop using \(companionName) for music data\" on the Output tab."
+    private let refusal2 = "Result(s) 2 came from \(companionName) and can't be added to your library or a playlist yet. To add them, stop using \(companionName) for music data on the Output tab if you haven't already, then search again."
 
     func testBridgeRowIsRefusedBeforeAnyTokenOrExternalCall() throws {
         try h.cache.writeSongs([.row(1, .catalog), .row(2, .bridgeLibrary, bridgeID: "12345")])

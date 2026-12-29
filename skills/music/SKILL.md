@@ -121,7 +121,8 @@ music rotation
   `music discover --recent` and `music playlist temp`. For `similar`, name the
   song. For the others the message names the way out: **Stop using MusicTUI
   Companion for music data** on the Output tab. Switching Output alone isn't
-  enough. Leave the choice to the user.
+  enough. While the user is listening on this Mac, they must run `music output
+  return` first. Leave both choices to them.
 
 ### Only when an iPhone or iPad is the output
 
@@ -459,7 +460,7 @@ Always use `--json` when you need to parse the output programmatically.
 - **"No station found for..."**: Radio search is shallow; ask the user for the station's share URL from music.apple.com and use `music radio play <url>` / `music radio add <url>` instead
 - **Speaker commands fail**: Check exact speaker name with `music speaker list`
 - **"Volume is MusicTUI only; ..."** / **"AirPlay applies on the MusicTUI output; ..."**: an iPhone or iPad is the output. Volume is set on the device; speakers need the MusicTUI output.
-- **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist); add shuffle to shuffle it."**: plain words, and links that aren't songs, don't play while Companion supplies the music data. Retry with the matching flag or a song link; for a station, use `music radio play`.
+- **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist). For a playlist or album, add shuffle to shuffle it."**: plain words, and links that aren't songs, don't play while Companion supplies the music data. Retry with the matching flag or a song link; for a station, use `music radio play`.
 - **"music ... doesn't work while MusicTUI Companion supplies the music data. ..."**: `suggest`, `new-releases`, `discover --recent` and `playlist temp`. The message names the way out on the Output tab; leave that choice to the user. Plain `music discover` does work.
 - **"music similar needs a song while MusicTUI Companion supplies the music data: ..."**: name the song.
 - **"MusicTUI Companion catalogue search returns songs and albums only in this version."** / **"MusicTUI Companion library search returns songs only in this version."**: drop the other `--types`.

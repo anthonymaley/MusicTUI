@@ -108,13 +108,13 @@ final class BridgeProvenanceTests: XCTestCase {
         XCTAssertNil(bridgeRowsRefusal([]))
         XCTAssertNil(bridgeRowsRefusal([.row(1, .catalog), .row(2, .library)]))
         XCTAssertEqual(bridgeRowsRefusal([.row(1, .catalog), .row(2, .bridgeLibrary, bridgeID: "7")]),
-                       "Result(s) 2 came from \(companionName) and can't be added to your library or a playlist yet. Search again with MusicTUI's own music data; if Companion still supplies it, first choose \"Stop using \(companionName) for music data\" on the Output tab.")
+                       "Result(s) 2 came from \(companionName) and can't be added to your library or a playlist yet. To add them, stop using \(companionName) for music data on the Output tab if you haven't already, then search again.")
         XCTAssertEqual(bridgeRowsRefusal([.row(3, .bridgeLibrary), .row(1, .catalog), .row(5, .bridgeLibrary, bridgeID: "x")]),
-                       "Result(s) 3, 5 came from \(companionName) and can't be added to your library or a playlist yet. Search again with MusicTUI's own music data; if Companion still supplies it, first choose \"Stop using \(companionName) for music data\" on the Output tab.")
+                       "Result(s) 3, 5 came from \(companionName) and can't be added to your library or a playlist yet. To add them, stop using \(companionName) for music data on the Output tab if you haven't already, then search again.")
         // D10, Q3's default: a Bridge CATALOGUE row is refused the same way (P6A is out).
         XCTAssertEqual(bridgeRowsRefusal([.row(1, .catalog), .row(2, .bridgeCatalog, bridgeID: "1440"),
                                           .row(3, .bridgeLibrary, bridgeID: "b")]),
-                       "Result(s) 2, 3 came from \(companionName) and can't be added to your library or a playlist yet. Search again with MusicTUI's own music data; if Companion still supplies it, first choose \"Stop using \(companionName) for music data\" on the Output tab.")
+                       "Result(s) 2, 3 came from \(companionName) and can't be added to your library or a playlist yet. To add them, stop using \(companionName) for music data on the Output tab if you haven't already, then search again.")
     }
 
     // MARK: - The existing origin helpers, now exhaustive
