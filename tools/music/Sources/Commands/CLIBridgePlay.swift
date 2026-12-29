@@ -223,15 +223,17 @@ func cliPlayOrigin(_ form: PlayForm, env: CLIBridgeEnv) throws -> PlayOrigin? {
 /// CHOSEN wording: SpanDAC on this Mac cannot serve MusicTUI's music data
 /// right now. Unlike `cliBridgeNotReadySentence` it offers no output switch:
 /// the MusicTUI output is already selected, and the data comes from this Mac.
-/// It ends on what to do: open Companion when it is closed; otherwise the
-/// reason came from a Companion that is there, so look at it.
+/// It ends on what to do. "Not running" also covers a failed start and an app
+/// that isn't installed (`retryingOnceAfterAStart`), so it names both; any other
+/// reason came from a Companion that is there. "This needs", not "MusicTUI
+/// gets": a lapsed licence has already turned the data to open.
 func cliSpanDACDataNotReadySentence(_ readiness: SourceReadiness) -> String {
     let label = readiness.label
     let closed = label.hasSuffix(".") || label.hasSuffix("!") || label.hasSuffix("?") ? label : label + "."
     guard readiness != .notRunning else {
-        return closed + " Open it on this Mac, then try again."
+        return closed + " Check that it's installed and open on this Mac, then try again."
     }
-    return closed + " MusicTUI gets its music data from \(companionName) on this Mac; check it there, then try again."
+    return closed + " This needs music data from \(companionName) on this Mac; check it there, then try again."
 }
 
 /// `music play` on the MusicTUI output with SpanDAC data, on the path the

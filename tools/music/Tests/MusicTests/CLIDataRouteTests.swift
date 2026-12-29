@@ -546,18 +546,18 @@ final class CLIDataRouteTests: XCTestCase {
             let (error, calls) = search(h, ["angel"])
             XCTAssertNotNil(error, "\(output)")
             XCTAssertEqual(calls, [], "\(output)")
-            XCTAssertEqual(h.io.out, ["\(companionName) was denied Apple Music access. MusicTUI gets its music data from \(companionName) on this Mac; check it there, then try again."],
+            XCTAssertEqual(h.io.out, ["\(companionName) was denied Apple Music access. This needs music data from \(companionName) on this Mac; check it there, then try again."],
                            "\(output)")
         }
     }
 
-    func testAReadWithCompanionClosedSaysToOpenIt() {
+    func testAReadWithCompanionClosedSaysWhatToCheck() {
         let h = CLIDataRouteHarness(output: .musicApp, data: .accepted,
                                     dataTransport: { _, _ in throw SourceAppError.notRunning })
         let (error, calls) = search(h, ["angel"])
         XCTAssertNotNil(error)
         XCTAssertEqual(calls, [])
-        XCTAssertEqual(h.io.out, ["\(companionName) is not running. Open it on this Mac, then try again."])
+        XCTAssertEqual(h.io.out, ["\(companionName) is not running. Check that it's installed and open on this Mac, then try again."])
     }
 
     /// Codex review of 59ed518, finding 1: the status reply itself says the
