@@ -67,7 +67,7 @@ today. It adds two separate things, both chosen on the TUI's **Output** tab:
   and playlists, with no developer key. MusicTUI still plays through Apple's
   Music player. Choosing the user's Mac in the MusicTUI Companion section keeps
   that player, but sends its sound to the Mac, makes the chosen DAC the Mac's
-  sound output and matches the DAC's sample rate to each song.
+  sound output and switches its sample rate per song where the DAC supports it.
 - **An iPhone or iPad as the output.** The paired device plays the music itself.
   Companion then supplies the music data too.
 
@@ -103,14 +103,14 @@ music rotation
 - **Plain `music play <words>` refuses.** There is no fast path here (speaker
   names, filler words, volume). Name what to play with `--playlist`, `--album`,
   `--song` or `--artist`, or search and run `music play N`.
-- The named forms play from the library only, with no catalog fallback. An
-  exact name wins, then a single partial match; anything else refuses with a
-  list. Use the exact name, or add `--artist` for a song or album.
+- The named forms play from the library only, with no catalog fallback. A
+  unique exact match wins, then a unique partial match. Ambiguous matches
+  refuse with a list. Use the exact name, or add `--artist` for a song or album.
   `music playlist tracks` finds a playlist the same way.
 - Only songs are numbered for `music play N`; albums in a catalog search aren't.
   After the music data or the output changes, search again before using a number.
-- An Apple Music link to an album, playlist or station counts as plain words and
-  refuses. For a station, use `music radio play "<link>"`.
+- An album link without a song ID (`?i=`), a playlist link or a station link
+  counts as plain words and refuses. For a station, use `music radio play "<link>"`.
 - **A catalog song** plays without being added on an iPhone or iPad. On the
   MusicTUI output it follows the standing rule at the top.
 - **Companion results can't feed `music add N` or a playlist write.** The whole
