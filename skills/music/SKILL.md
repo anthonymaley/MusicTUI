@@ -65,15 +65,18 @@ today. It adds two separate things, both chosen on the TUI's **Output** tab:
 
 - **Music data.** Companion on this Mac supplies search, Discover, the library
   and playlists, with no developer key. MusicTUI still plays through Apple's
-  Music player, also when the row "MusicTUI Companion on this Mac" is chosen;
-  that row only matches a USB DAC's sample rate to each song.
+  Music player. Choosing the user's Mac in the MusicTUI Companion section keeps
+  that player, but sends its sound to the Mac, makes the chosen DAC the Mac's
+  sound output and matches the DAC's sample rate to each song.
 - **An iPhone or iPad as the output.** The paired device plays the music itself.
   Companion then supplies the music data too.
 
-`music now --json` tells you about the output only: `"output": "bridge"` means
-an iPhone or iPad plays, `"output": "listen_mac"` means Listen on this Mac (see
-the standing rule), and no `output` key means MusicTUI plays. It doesn't say
-where the music data comes from; a refusal that names MusicTUI Companion does.
+`music now --json` tells you about the output only. Check for `error` first:
+that is a failed read, not an answer. Otherwise `"output": "bridge"` means an
+iPhone or iPad is the output, `"output": "listen_mac"` means Listen on this Mac
+(see the standing rule), and no `output` key means MusicTUI is the output.
+Nothing in it says where the music data comes from; if it matters, ask the user
+what the Output tab shows.
 
 ### Whenever Companion supplies the music data, on either output
 
@@ -86,6 +89,7 @@ music play --artist "Radiohead"
 music search --library "Idioteque"                 # songs only; then: music play N
 music search "Idioteque"                           # catalog: songs and albums only
 music play "https://music.apple.com/us/song/idioteque/1440830346"  # song links only
+music play "https://music.apple.com/...?i=1440830346"              # an album link that names a song works too
 music radio search "apple music"
 music radio play "apple music 1"
 music discover --json --limit 4
@@ -99,14 +103,17 @@ music rotation
 - **Plain `music play <words>` refuses.** There is no fast path here (speaker
   names, filler words, volume). Name what to play with `--playlist`, `--album`,
   `--song` or `--artist`, or search and run `music play N`.
-- The named forms play from the library only, with no catalog fallback. A name
-  that matches more than one item refuses with a list; use the exact name or
-  add `--artist`.
+- The named forms play from the library only, with no catalog fallback. An
+  exact name wins, then a single partial match; anything else refuses with a
+  list. Use the exact name, or add `--artist` for a song or album.
+  `music playlist tracks` finds a playlist the same way.
+- Only songs are numbered for `music play N`; albums in a catalog search aren't.
 - **A catalog song** plays without being added on an iPhone or iPad. On the
   MusicTUI output it follows the standing rule at the top.
 - **Companion results can't feed `music add N` or a playlist write.** The whole
   command refuses if one of the numbers came from Companion.
-- `music radio play` never picks between two matches; it refuses with the list.
+- `music radio play` tries the user's favorites first, then a station search. It
+  never picks between two matches; it refuses with the list.
 - **Refused:** bare `music similar`, `music suggest`, `music new-releases`,
   `music discover --recent` and `music playlist temp`. Some messages say to
   switch Output to MusicTUI. That is not enough while Companion supplies the
@@ -128,10 +135,10 @@ music rotation
 - A play can queue fewer songs than asked, when the device doesn't have some or
   they are videos. The result line gives the counts; pass them on.
 
-**Plays are not counted.** What an iPhone or iPad plays is not added to the play
-counts in Apple's Music player. `music sync-plays` reads only a play record on
-this Mac, and Companion no longer plays a library on the Mac. Never tell the
-user that it will count a device's plays.
+**MusicTUI doesn't count these plays.** It never adds what an iPhone or iPad
+plays to the play counts in Apple's Music player on this Mac. `music sync-plays`
+is left over from when Companion played on the Mac; today's Companion has no
+plays to give it. Never tell the user that it will count a device's plays.
 
 ## Playback (no auth for local playback)
 
@@ -165,7 +172,7 @@ music shuffle                                 # toggle (or: music shuffle on|off
 music repeat off|one|all
 music love                                    # favorite the current track
 music unlove                                  # unfavorite
-music sync-plays                              # older Companion plays on this Mac only; never an iPhone's or iPad's
+music sync-plays                              # leftover: old plays by Companion on this Mac; never an iPhone's or iPad's
 ```
 
 ## Speakers (no auth)
@@ -384,7 +391,7 @@ music auth set-token <TOKEN>                  # save user token from browser
 | No auth | play, pause, skip, back, stop, now, shuffle, repeat, speaker, volume, radio list/play/add, search --library | search, add, playlist (API), similar, suggest, new-releases, mix, radio search |
 | Developer token only | Above + search, radio search | add, playlist (API), similar, suggest, new-releases, mix |
 | Both tokens | Everything | — |
-| MusicTUI Companion as music data (coming soon; no tokens) | play (named forms, `N`, a song link), search (songs and albums; `--library` songs), radio, discover, playlist list/tracks, `similar` with a title, recent, rotation | plain `play <words>`, playlist temp, bare similar, suggest, new-releases, `discover --recent`; on an iPhone or iPad output also speaker, volume, love. `add`, `mix` and playlist writes keep the needs in the rows above |
+| MusicTUI Companion as music data (coming soon; no tokens) | play (named forms, `N`, a song link), search (songs and albums; `--library` songs), radio, discover, playlist list/tracks, `similar` with a title, recent, rotation | plain `play <words>`, playlist temp, bare similar, suggest, new-releases, `discover --recent`; on an iPhone or iPad output also speaker, volume, love, unlove, remove, and `add --to` with no song. `add`, `mix` and adding catalog songs to a playlist need both tokens; an empty playlist, or adding a library song by title, needs none |
 
 ## Workflow: Complex Requests
 
@@ -448,12 +455,13 @@ Always use `--json` when you need to parse the output programmatically.
 - **"No tracks found"**: Try a broader search query
 - **"No station found for..."**: Radio search is shallow; ask the user for the station's share URL from music.apple.com and use `music radio play <url>` / `music radio add <url>` instead
 - **Speaker commands fail**: Check exact speaker name with `music speaker list`
-- **"MusicTUI Companion output is selected, and ... isn't available from the CLI on MusicTUI Companion yet."**: an iPhone or iPad is the output and doesn't take that command (volume, speakers, `playlist temp`, plain `play <words>`, a link that isn't a song). Use another form, or let the user choose another output.
+- **"Volume is MusicTUI only; ..."** / **"AirPlay applies on the MusicTUI output; ..."**: an iPhone or iPad is the output. Volume is set on the device; speakers need the MusicTUI output.
+- **"MusicTUI Companion output is selected, and ... isn't available from the CLI on MusicTUI Companion yet."**: plain `play <words>`, a link that isn't a song, or `playlist temp`. For the first two, use a named form or a song link. Switching Output alone doesn't bring them back while Companion supplies the music data.
 - **"Say what to play: music play --playlist \"<name>\" (or --album, --song, --artist); add shuffle to shuffle it."**: plain words don't play while Companion supplies the music data. Retry with the matching flag.
 - **"Not available with MusicTUI Companion data in this version."**, or a message that `music suggest` or `music new-releases` needs something Companion "doesn't serve", or **"MusicTUI Companion doesn't serve the Recently Played rail. ..."**: only available without Companion's music data (see "With MusicTUI Companion"). Plain `music discover` does work.
 - **"MusicTUI Companion catalogue search returns songs and albums only in this version."** / **"MusicTUI Companion library search returns songs only in this version."**: drop the other `--types`.
 - **"MusicTUI hasn't finished switching to MusicTUI Companion. ..."**: the user has to finish or stop it on the Output tab.
-- **"MusicTUI Companion output is selected, so MusicTUI's current track is not what you are hearing. ..."**: name the song, or let the user switch Output. `love`, `unlove` and `remove` can't name a song.
+- **"MusicTUI Companion output is selected, so MusicTUI's current track is not what you are hearing. ..."**: for `similar` and `add --to`, name the song. `love`, `unlove` and `remove` can't name one and need the MusicTUI output. `suggest` and `new-releases` don't work with Companion's music data at all, whatever the message advises.
 - **"Result N came from a MusicTUI or catalogue listing, so MusicTUI Companion can't play it by its own id."** Search again with Companion selected and use the new result number.
 - **"Result N came from MusicTUI Companion's library, and that saved result can't be used on this route."** Search again with `music search --library` on the selected route.
 - **"Result N came from MusicTUI Companion's catalogue search, and that saved result can't be used on this route."** Repeat the catalog search without `--library` on the selected route.

@@ -83,7 +83,7 @@ With **MusicTUI Companion** (coming soon) paired from the TUI's **Output** tab, 
 
 - **Catalog search & Discover without a developer key** — search the Apple Music catalog, browse For You rails and charts, and play catalog/Discover content without adding tracks to your library when playing on a paired **MusicTUI Companion** iPhone/iPad output.
 - **Per-song USB DAC sample-rate switching on Mac** — choose **MusicTUI Companion on this Mac** with a USB DAC connected, and MusicTUI plays through Apple's Music app while Companion switches your DAC's hardware sample rate to match each song as it starts (`96 kHz · own rate`, or `converted to 192 kHz: DAC limit`), restoring your DAC rate when you leave.
-- **iPhone & iPad DAC endpoints** — control native Apple Music playback on a paired iPhone or iPad connected to a DAC over mutually authenticated local TLS (`TLS 1.2 ECDHE-PSK`) — requires MusicTUI Companion on this Mac first. Plays on the iPhone or iPad are not added to the play counts in Apple's Music player.
+- **iPhone & iPad DAC endpoints** — control native Apple Music playback on a paired iPhone or iPad connected to a DAC over mutually authenticated local TLS (`TLS 1.2 ECDHE-PSK`) — requires MusicTUI Companion on this Mac first. MusicTUI does not add plays on the iPhone or iPad to the play counts in Music.app on your Mac.
 - **Catalog artist mixes in the Apple Music DJ** — ask the Now-tab DJ for an artist mix across up to 25 albums on macOS 26+ (on-device `FoundationModels`, no cloud API key; requires Companion data and Companion output, not MusicTUI or the Mac DAC route).
 
 See [docs/guide.md](docs/guide.md#musictui-companion) for data source vs. output routing, CLI flag boundaries, [Mac USB DAC route details](docs/guide.md#mac-usb-dac-route), [iPhone and iPad endpoints](docs/guide.md#iphone-and-ipad-endpoints), and known limits.
@@ -233,7 +233,7 @@ With a developer token and an Apple Music user token, `music play` can play cata
 | `music seek +30` / `music seek 1:30` | Relative or absolute seek |
 | `music love` / `music unlove` | Favorite / unfavorite current track |
 | `music scrobble auth\|status\|off\|discord` | Opt-in Last.fm scrobbling & Discord Rich Presence (off by default) |
-| `music sync-plays` | Record plays from an older Companion on this Mac in Music.app play counts; iPhone and iPad plays are not included |
+| `music sync-plays` | Leftover from when Companion played on the Mac; never counts iPhone or iPad plays |
 
 **Speakers & Volume:**
 
