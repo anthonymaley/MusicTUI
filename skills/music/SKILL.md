@@ -108,6 +108,9 @@ music rotation
   list. Use the exact name, or add `--artist` for a song or album.
   `music playlist tracks` finds a playlist the same way.
 - Only songs are numbered for `music play N`; albums in a catalog search aren't.
+  After the music data or the output changes, search again before using a number.
+- An Apple Music link to an album, playlist or station counts as plain words and
+  refuses. For a station, use `music radio play "<link>"`.
 - **A catalog song** plays without being added on an iPhone or iPad. On the
   MusicTUI output it follows the standing rule at the top.
 - **Companion results can't feed `music add N` or a playlist write.** The whole
@@ -467,6 +470,6 @@ Always use `--json` when you need to parse the output programmatically.
 - **"Result N came from MusicTUI Companion's catalogue search, and that saved result can't be used on this route."** Repeat the catalog search without `--library` on the selected route.
 - **"Result N came from before MusicTUI switched to MusicTUI Companion; search again."** Refresh the search before using a number.
 - **"Result(s) N came from MusicTUI Companion. Adding MusicTUI Companion rows to your library or a playlist isn't supported yet; ..."**: `add N` and `playlist create/add` can't take a Companion row by number. For a song the user asked to add, `music add "<title>" "<artist>"` still works with both tokens.
-- **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` with Companion never guesses between two or more matches; use the exact name or paste the station URL.
+- **"'<name>' matches N favourite stations..."** / **"'<name>' matches N stations..."**: `radio play` with Companion never guesses between two or more matches; for favorites, use the exact name or the station URL; for search results, paste the station URL.
 - **"Output is being switched; nothing was changed. Try again."** / **"Output changed to ... while this command ran; nothing was changed."**: Another MusicTUI process (the TUI, most likely) changed the Output tab at the same moment. Retry the command.
 - **"MusicTUI Companion is still playing."** (from `music pause`): the device didn't confirm that it paused. Try `music pause` again, or check the device.
