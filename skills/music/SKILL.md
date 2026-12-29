@@ -121,8 +121,8 @@ music rotation
   `music discover --recent` and `music playlist temp`. For `similar`, name the
   song. For the others the message names the way out: **Stop using MusicTUI
   Companion for music data** on the Output tab. Switching Output alone isn't
-  enough. While the user is listening on this Mac, they must run `music output
-  return` first. Leave both choices to them.
+  enough. While the user is listening on this Mac, they must go back first
+  (`o` on the Output tab, or `music output return`). Leave both choices to them.
 
 ### Only when an iPhone or iPad is the output
 
