@@ -188,7 +188,7 @@ final class SpanDACLicenceStatusTests: XCTestCase {
     }
 
     func testTheIPhoneIPadSentence() {
-        XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed.")
+        XCTAssertEqual(iPhoneIPadNeedsLicensedMac, "iPhone/iPad \(companionName) needs \(companionName) on this Mac, open and licensed.")
     }
 
     // MARK: the cache

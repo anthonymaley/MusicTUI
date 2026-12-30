@@ -546,7 +546,7 @@ final class SpanDACOutputs {
         case .success(let pair):
             reloadPairs()
             lock.lock(); awaitingReady[pair.sourceID] = pair.sourceName; lock.unlock()
-            post("Paired with \(pair.sourceName).", false, 4)
+            post("Paired with \(pair.sourceName). Checking the connection\u{2026}", false, 4)
             probe(pair.sourceID)
         case .failure(let failure):
             post(failure.sentence, true, 6)

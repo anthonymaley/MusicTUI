@@ -385,6 +385,10 @@ func runShell(noMouse: Bool = false) {
         for scene in scenes.values { scene.artPlacementsInvalidated() }
     }
 
+    func discoverOpens() -> Bool {
+        discoverTabAdmitted(selection: routing.selection, hasUserToken: AuthManager().userToken() != nil)
+    }
+
     // Lazily build a scene the first time it's shown. Returns nil if it can't be
     // built (e.g. no playlists), so the caller can refuse the switch.
     func ensureScene(_ id: SceneID) -> Scene? {
@@ -468,8 +472,7 @@ func runShell(noMouse: Bool = false) {
         case .discover:
             // The door follows the DATA selection: SpanDAC data needs no
             // user token, MusicTUI's own data does.
-            guard discoverTabAdmitted(selection: routing.selection,
-                                      hasUserToken: AuthManager().userToken() != nil) else {
+            guard discoverOpens() else {
                 status.post(DiscoverScene.signInToBrowse, error: true)
                 return nil
             }
@@ -1012,16 +1015,12 @@ func runShell(noMouse: Bool = false) {
             continue
         }
 
-        // 2) Tab cycles scenes; Shift-Tab cycles backwards.
-        if case .char("\t") = key {
-            if let idx = tabs.firstIndex(where: { $0.id == router.active }) {
-                switchOrExplain(tabs[(idx + 1) % tabs.count].id)
-            }
-            continue
-        }
-        if case .shiftTab = key {
-            if let idx = tabs.firstIndex(where: { $0.id == router.active }) {
-                switchOrExplain(tabs[(idx + tabs.count - 1) % tabs.count].id)
+        // 2) Tab cycles scenes; Shift-Tab cycles backwards. Both pass over a
+        //    screen that cannot be opened; its number key says why.
+        if let step = tabStep(key) {
+            if let next = tabToCycleTo(from: router.active, step: step, in: tabs.map(\.id),
+                                       opens: { $0 != .discover || scenes[.discover] != nil || discoverOpens() }) {
+                switchOrExplain(next)
             }
             continue
         }

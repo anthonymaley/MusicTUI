@@ -56,6 +56,17 @@ final class SpanDACStatusOutputTests: XCTestCase {
         }
     }
 
+    /// Screen Time on the phone is said about the phone, never about this Mac.
+    func testRestrictedAppleMusicAccessNamesTheDeviceThatHasIt() throws {
+        let reply = #"{"ok":true,"status":{"playback":"idle","authorization":"restricted","contract":3,"capabilities":[]}}"#
+        for (path, place) in [("spandac:A1B2", "that device"), ("/tmp/source.sock", "this Mac")] {
+            let client = SourceAppClient(path: path, transport: { _, _ in reply })
+            XCTAssertEqual(client.readiness(), .unavailable("Apple Music access is restricted on \(place)"), path)
+        }
+        let network = SourceAppClient.network(sourceID: "A1B2", pairs: SpanDACPairedStore(path: NSTemporaryDirectory() + UUID().uuidString + "/paired.json"))
+        XCTAssertEqual(network.path, "spandac:A1B2")
+    }
+
     func testNoDACMakesTheSpanDACNotReady() throws {
         let c = control(status(nil))
         XCTAssertEqual(c.readiness(from: dict(#"{"dac":"not_connected"}"#)), .unavailable("plug in your DAC"))
