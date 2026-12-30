@@ -30,6 +30,13 @@ fi
 mkdir -p "$INSTALL_DIR"
 cp "$BINARY" "$INSTALL_DIR/.music.new"
 chmod +x "$INSTALL_DIR/.music.new"
+# Run the new build before it replaces a working copy, and ask it for the
+# version rather than whichever `music` comes first on PATH.
+if ! INSTALLED_VERSION="$("$INSTALL_DIR/.music.new" --version)"; then
+    rm -f "$INSTALL_DIR/.music.new"
+    echo "Error: the new build does not run; $INSTALL_DIR/music was left as it was" >&2
+    exit 1
+fi
 mv -f "$INSTALL_DIR/.music.new" "$INSTALL_DIR/music"
 
 # Copy (don't symlink) the status line script to a stable, version-independent
@@ -40,17 +47,17 @@ mv -f "$INSTALL_DIR/.music.new" "$INSTALL_DIR/music"
 cp "$SCRIPT_DIR/statusline.sh" "$INSTALL_DIR/music-statusline"
 chmod +x "$INSTALL_DIR/music-statusline"
 
-if ! echo "$PATH" | tr ':' '\n' | grep -q "^${INSTALL_DIR}$"; then
+if ! echo "$PATH" | tr ':' '\n' | grep -qxF "$INSTALL_DIR"; then
     echo ""
     echo "Add to your shell profile:"
     echo "  export PATH=\"\$HOME/.local/bin:\$PATH\""
     echo ""
 fi
 
-if command -v music &>/dev/null; then
-    echo "✓ Installed: $(music --version 2>/dev/null || echo 'music ready')"
-else
-    echo "✓ Built and copied to $INSTALL_DIR/music"
-    echo "  Restart your shell or run: export PATH=\"\$HOME/.local/bin:\$PATH\""
+echo "✓ Installed: $INSTALLED_VERSION ($INSTALL_DIR/music)"
+FOUND="$(command -v music || true)"
+if [ -n "$FOUND" ] && ! [ "$FOUND" -ef "$INSTALL_DIR/music" ]; then
+    echo "  Note: \`music\` currently runs a different copy: $FOUND"
+    echo "  Put $INSTALL_DIR before it on your PATH, or remove that copy."
 fi
 echo "✓ Status line: $INSTALL_DIR/music-statusline (point statusLine.command here)"
