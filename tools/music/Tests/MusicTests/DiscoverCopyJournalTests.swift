@@ -11,7 +11,7 @@ final class DiscoverCopyJournalTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        root = FileManager.default.temporaryDirectory
+        root = TestTemporaryFolder.url
             .appendingPathComponent("dfh-c2-journal-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         paths = DiscoverCopyPaths(directory: root.appendingPathComponent("discover-copies"))

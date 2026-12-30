@@ -45,7 +45,7 @@ final class BoundaryHarness {
     var tokens: (dev: String?, user: String?) = (nil, nil)
 
     init() {
-        dir = FileManager.default.temporaryDirectory
+        dir = TestTemporaryFolder.url
             .appendingPathComponent("music-boundary-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         precondition(dir.path.hasPrefix(NSTemporaryDirectory()) || dir.path.hasPrefix("/private" + NSTemporaryDirectory()),

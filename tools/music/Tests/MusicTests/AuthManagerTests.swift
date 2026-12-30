@@ -2,7 +2,7 @@ import XCTest
 @testable import music
 
 final class AuthManagerTests: XCTestCase {
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("music-auth-test-\(UUID().uuidString)")
+    let dir = TestTemporaryFolder.url.appendingPathComponent("music-auth-test-\(UUID().uuidString)")
     var configPath: String { dir.appendingPathComponent("config.json").path }
 
     override func setUp() {

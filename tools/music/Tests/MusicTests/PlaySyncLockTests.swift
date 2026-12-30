@@ -11,7 +11,7 @@ final class PlaySyncLockTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        directory = FileManager.default.temporaryDirectory
+        directory = TestTemporaryFolder.url
             .appendingPathComponent("playsync-lock-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])

@@ -16,7 +16,7 @@ final class EQWindowRefusalTests: XCTestCase {
         "Couldn't move Music's Equalizer off-screen, so EQ was not changed."
 
     private func failingInterpreter(stderr: String) -> AppleScriptBackend {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let id = UUID().uuidString
         let errPath = dir.appendingPathComponent("eq-refusal-stderr-\(id).txt").path
         let scriptPath = dir.appendingPathComponent("eq-refusal-fake-\(id).sh").path
@@ -77,7 +77,7 @@ final class EQWindowRefusalTests: XCTestCase {
     /// Accessibility, while Music-dictionary scripts (creating a venue preset)
     /// succeed, so the denial lands on the UI step under test.
     private func denyingUIInterpreter() -> AppleScriptBackend {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let scriptPath = dir.appendingPathComponent("eq-denial-fake-\(UUID().uuidString).sh").path
         let script = """
             #!/bin/sh

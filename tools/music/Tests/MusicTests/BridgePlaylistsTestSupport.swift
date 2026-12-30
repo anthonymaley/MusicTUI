@@ -122,7 +122,7 @@ final class AppleScriptCallCounter {
     private let countPath: String
 
     init() {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         countPath = dir.appendingPathComponent("applescript-count-\(UUID().uuidString).txt").path
         scriptPath = dir.appendingPathComponent("applescript-counter-\(UUID().uuidString).sh").path
         // `printf`, not `echo -n`: `/bin/sh`'s builtin `echo` does not treat

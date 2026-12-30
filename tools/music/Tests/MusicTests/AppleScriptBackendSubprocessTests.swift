@@ -12,7 +12,7 @@ final class AppleScriptBackendSubprocessTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        dir = FileManager.default.temporaryDirectory
+        dir = TestTemporaryFolder.url
             .appendingPathComponent("applescript-core-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     }

@@ -126,7 +126,7 @@ final class WAlbumWorld {
 
     init(rows: [DiscoverItem]) {
         self.rows = rows
-        directory = FileManager.default.temporaryDirectory
+        directory = TestTemporaryFolder.url
             .appendingPathComponent("music-w-album-\(UUID().uuidString)")
         precondition(!directory.path.contains("/.config/music"), "a test journal must be temporary")
         paths = DiscoverCopyPaths(directory: directory)
@@ -858,7 +858,7 @@ final class DiscoverAlbumEndToEndTests: XCTestCase {
     /// when there is nothing to finish; its watcher, collector and cleaner run no script and
     /// enqueue nothing while they have nothing to do.
     func testTheProductionRecoveryIsInertWithNothingToFinish() {
-        let directory = FileManager.default.temporaryDirectory
+        let directory = TestTemporaryFolder.url
             .appendingPathComponent("music-w-album-\(UUID().uuidString)")
         let stores = NSTemporaryDirectory() + "music-w-routing-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: stores, withIntermediateDirectories: true)

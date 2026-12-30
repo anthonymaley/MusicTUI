@@ -453,7 +453,7 @@ final class MarkedSetPlayTests: XCTestCase {
         private static let separator = "----8<----"
 
         init(playlistReplies: [String: String], albumReply: String) {
-            let dir = FileManager.default.temporaryDirectory
+            let dir = TestTemporaryFolder.url
             let id = UUID().uuidString
             logPath = dir.appendingPathComponent("marked-log-\(id).txt").path
             let albumPath = dir.appendingPathComponent("marked-album-\(id).txt").path

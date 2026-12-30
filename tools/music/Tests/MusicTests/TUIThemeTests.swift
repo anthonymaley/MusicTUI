@@ -124,7 +124,7 @@ final class TUIThemeTests: XCTestCase {
     }
 
     func testPresetCyclingPreservesCustomOverridesAndProtectsMalformedFile() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-cycle-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let filePath = dir.appendingPathComponent("theme.json").path
@@ -170,7 +170,7 @@ final class TUIThemeTests: XCTestCase {
     }
 
     func testThemeStoreEnforces0600WhenReplacingPermissive0644File() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-perms-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -288,7 +288,7 @@ final class TUIThemeTests: XCTestCase {
     }
 
     func testArtworkAccentCacheInvalidatesOnSameSizeSameMtimeOverwrite() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-same-meta-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -329,7 +329,7 @@ final class TUIThemeTests: XCTestCase {
     }
 
     func testNowPlayingSceneActiveArtworkPathSupportsBridgeRemoteCacheAndClearsWhenStopped() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-bridge-art-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

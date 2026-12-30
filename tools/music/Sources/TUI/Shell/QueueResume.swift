@@ -254,7 +254,7 @@ func restoreQueueOnLaunch(queueStore: QueueStore, appQueue: AppQueueStore, backe
         case .discard: queueStore.clear()
         case .doNothing: break
         }
-    case .unavailable:
+    case .unavailable, .notPermitted:
         // Can't determine reality (e.g. Music not yet responding at a cold
         // launch) — never guess. Leave the file for the next launch to try.
         break

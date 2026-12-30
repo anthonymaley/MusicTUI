@@ -976,7 +976,7 @@ final class NativePlaylistJumpTests: XCTestCase {
         private let tempDir: URL
 
         init(responseShellBody: String) {
-            tempDir = FileManager.default.temporaryDirectory
+            tempDir = TestTemporaryFolder.url
                 .appendingPathComponent("native-jump-stub-\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
             logPath = tempDir.appendingPathComponent("calls.log").path

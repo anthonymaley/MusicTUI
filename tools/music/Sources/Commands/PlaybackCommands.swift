@@ -1169,6 +1169,63 @@ func nowPlayingStateGuard(waitForPlay: Bool) -> String {
     """
 }
 
+/// The script behind `music now`. Its retry loop swallows errors on purpose
+/// (a song still loading), except a refusal, which no retry can fix.
+func nowPlayingScript(stateGuard: String) -> String {
+    """
+    set fs to (ASCII character 31)
+    set info to ""
+    repeat 10 times
+        try
+            set state to player state as text
+            \(stateGuard)
+            set t to name of current track
+            set a to artist of current track
+            set al to album of current track
+            set d to duration of current track
+            set p to player position
+            set lv to "0"
+            if (class of current track is URL track) and (d is missing value) then set lv to "1"
+            if d is missing value then
+                set dTxt to "-"
+            else
+                set dTxt to ((round d) as text)
+            end if
+            if p is missing value then
+                set pTxt to "-"
+            else
+                set pTxt to ((round p) as text)
+            end if
+            if a is missing value then set a to ""
+            if al is missing value then set al to ""
+            set info to t & fs & a & fs & al & fs & dTxt & fs & pTxt & fs & state & fs & lv
+            exit repeat
+        \(AutomationPermission.rethrowClause)
+        end try
+        delay 0.3
+    end repeat
+    if info is "" then return "LOADING"
+    set spk to ""
+    try
+        set selNames to name of (every AirPlay device whose selected is true)
+        set selVols to sound volume of (every AirPlay device whose selected is true)
+        repeat with i from 1 to (count of selNames)
+            if spk is not "" then set spk to spk & ","
+            set spk to spk & (item i of selNames) & ":" & (item i of selVols)
+        end repeat
+    end try
+    return info & fs & spk
+    """
+}
+
+func nowPlayingFailureJSON(_ error: Error) -> String {
+    if case AppleScriptBackend.ScriptError.executionFailed(let why) = error,
+       AutomationPermission.deniedMessage(fromAppleScriptError: why) != nil {
+        return #"{"error": "could not read now playing", "reason": "automation_not_permitted"}"#
+    }
+    return #"{"error": "could not read now playing"}"#
+}
+
 func showNowPlaying(json: Bool = false, waitForPlay: Bool = false) {
     // A play the Mac DAC route started (P9) has nothing for Music to show yet:
     // its runner plays the first song after this command returns. Say so, once.
@@ -1185,52 +1242,10 @@ func showNowPlaying(json: Bool = false, waitForPlay: Bool = false) {
     // device (the per-list repeat below is local, no Apple Events).
     let result: String
     do {
-        result = try backend.runMusicBlocking("""
-            set fs to (ASCII character 31)
-            set info to ""
-            repeat 10 times
-                try
-                    set state to player state as text
-                    \(stateGuard)
-                    set t to name of current track
-                    set a to artist of current track
-                    set al to album of current track
-                    set d to duration of current track
-                    set p to player position
-                    set lv to "0"
-                    if (class of current track is URL track) and (d is missing value) then set lv to "1"
-                    if d is missing value then
-                        set dTxt to "-"
-                    else
-                        set dTxt to ((round d) as text)
-                    end if
-                    if p is missing value then
-                        set pTxt to "-"
-                    else
-                        set pTxt to ((round p) as text)
-                    end if
-                    if a is missing value then set a to ""
-                    if al is missing value then set al to ""
-                    set info to t & fs & a & fs & al & fs & dTxt & fs & pTxt & fs & state & fs & lv
-                    exit repeat
-                end try
-                delay 0.3
-            end repeat
-            if info is "" then return "LOADING"
-            set spk to ""
-            try
-                set selNames to name of (every AirPlay device whose selected is true)
-                set selVols to sound volume of (every AirPlay device whose selected is true)
-                repeat with i from 1 to (count of selNames)
-                    if spk is not "" then set spk to spk & ","
-                    set spk to spk & (item i of selNames) & ":" & (item i of selVols)
-                end repeat
-            end try
-            return info & fs & spk
-        """)
+        result = try backend.runMusicBlocking(nowPlayingScript(stateGuard: stateGuard))
     } catch {
         if json {
-            print(#"{"error": "could not read now playing"}"#)
+            print(nowPlayingFailureJSON(error))
         } else {
             errorOut("✗ Couldn't read now playing: \(error.localizedDescription)")
         }

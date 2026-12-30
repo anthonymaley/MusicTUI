@@ -54,7 +54,7 @@ final class SpeakerIPResolverTests: XCTestCase {
     }
 
     private func tempCache() -> (ResultCache, URL) {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("music-test-\(UUID().uuidString)")
         return (ResultCache(directory: dir.path), dir)
     }

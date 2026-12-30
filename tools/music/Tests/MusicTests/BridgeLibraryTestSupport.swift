@@ -17,7 +17,7 @@ import XCTest
 /// returned directory during teardown if a test wants to leave nothing behind;
 /// leaving it is otherwise harmless because it is under the system temp root.
 func temporaryResultCache() -> (cache: ResultCache, directory: URL) {
-    let directory = FileManager.default.temporaryDirectory
+    let directory = TestTemporaryFolder.url
         .appendingPathComponent("music-test-result-cache-\(UUID().uuidString)", isDirectory: true)
     let cache = ResultCache(directory: directory.path)
     return (cache, directory)

@@ -132,7 +132,7 @@ final class ScrobbleTracker {
     /// Feed one real poll outcome captured at ingestion time `now`.
     func observe(_ outcome: PollOutcome, now: Date) -> [ScrobbleEvent] {
         switch outcome {
-        case .unavailable:
+        case .unavailable, .notPermitted:
             if var cur = active {
                 cur.wasPlaying = false
                 cur.lastTickAt = now

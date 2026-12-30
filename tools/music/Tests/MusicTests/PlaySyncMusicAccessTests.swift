@@ -86,7 +86,7 @@ private final class Harness {
     let inspector = Inspector()
 
     init() {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("playsync-access-\(UUID().uuidString)")
+        root = TestTemporaryFolder.url.appendingPathComponent("playsync-access-\(UUID().uuidString)")
         paths = PlaySyncPaths(directory: root.appendingPathComponent("playsync"))
     }
 

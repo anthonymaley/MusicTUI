@@ -46,7 +46,7 @@ final class BridgePlaylistsCoversSceneTests: XCTestCase {
 
         init(pages: [String], withFetcher: Bool = true, warmUpSleep: @escaping (TimeInterval) -> Void = { _ in },
              width: Int = 110) {
-            dir = FileManager.default.temporaryDirectory
+            dir = TestTemporaryFolder.url
                 .appendingPathComponent("playlist-covers-\(UUID().uuidString)").path
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             spandac = FakeSpanDAC(clock: clock)

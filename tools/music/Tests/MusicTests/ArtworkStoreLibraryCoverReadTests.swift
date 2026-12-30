@@ -40,7 +40,7 @@ final class ArtworkStoreLibraryCoverReadTests: XCTestCase {
     /// `render` names the bytes it was handed by their digest, or fails on anything
     /// that is not a decodable image.
     private func rig() -> Rig {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("art-library-read-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         dirs.append(dir)
