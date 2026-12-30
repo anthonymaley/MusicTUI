@@ -181,7 +181,7 @@ final class CLIBridgeCataloguePlayTests: XCTestCase {
 
     // MARK: - add and playlist writes (Q3 default: refused; P6A is out)
 
-    private let refusal = "Result(s) 1 came from \(companionName). Adding \(companionName) rows to your library or a playlist isn't supported yet; search again with Output set to MusicTUI."
+    private let refusal = "Result(s) 1 came from \(companionName) and can't be added to your library or a playlist yet. To add them, stop using \(companionName) for music data on the Output tab if you haven't already, then search again."
 
     private func writeCatalogueRow(_ b: BoundaryHarness) throws {
         try b.cache.writeSongs([SongResult(index: 1, title: "Angel", artist: "Massive Attack", album: "Mezzanine",

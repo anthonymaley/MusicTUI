@@ -21,7 +21,7 @@ final class CLIBridgeGateTests: XCTestCase {
             XCTAssertEqual(cliBridgeRefusal(action, mode: .source), cliBridgeNotServedReason(action), "\(action)")
         }
         XCTAssertEqual(cliBridgeRefusal(.cliPlayQuery, mode: .source),
-                       "\(companionName) output is selected, and music play <words> isn't available from the CLI on \(companionName) yet. Use it from the TUI, or switch Output to MusicTUI.")
+                       playWordsNeedAKind)
     }
 
     /// A dispatched verb is not gated. If one ever were, "go ahead as it
@@ -53,11 +53,28 @@ final class CLIBridgeGateTests: XCTestCase {
     }
 
     func testCurrentTrackVerbsRefuseWithTheirOwnReasonOnBridge() {
-        let verbs: [MusicTUIAction] = [.loveTrack, .removeCurrentTrackFromPlaylist, .addCurrentTrackToPlaylist,
-                                       .similarToCurrentTrack, .suggestFromCurrentTrack, .newReleasesLikeCurrentTrack]
-        for action in verbs {
+        for action in [MusicTUIAction.loveTrack, .removeCurrentTrackFromPlaylist, .addCurrentTrackToPlaylist] {
             XCTAssertEqual(cliBridgeRefusal(action, mode: .source), currentTrackIsStaleInBridge, "\(action)")
         }
+        // Switching Output would not help these three while Companion supplies the data.
+        XCTAssertEqual(cliBridgeRefusal(.similarToCurrentTrack, mode: .source), similarNeedsASong)
+        XCTAssertEqual(cliBridgeRefusal(.suggestFromCurrentTrack, mode: .source), cliNeedsOwnMusicData("music suggest"))
+        XCTAssertEqual(cliBridgeRefusal(.newReleasesLikeCurrentTrack, mode: .source), cliNeedsOwnMusicData("music new-releases"))
+    }
+
+    /// Following a refusal's advice must work: with Companion supplying the
+    /// music data, both outputs say the same and none says to switch Output.
+    func testAdviceIsTheSameOnBothOutputsWithCompanionData() {
+        let actions: [MusicTUIAction] = [.suggest, .suggestFromCurrentTrack, .newReleases, .newReleasesLikeCurrentTrack,
+                                         .similarToCurrentTrack, .playlistTemp, .cliPlayQuery]
+        for action in actions {
+            let onMusicTUI = cliBridgeRefusal(action, selection: .consistent(data: .spandacMac, output: .musicApp))
+            let onADevice = cliBridgeRefusal(action, selection: .consistent(data: .spandacMac, output: .networkSource("ipad")))
+            XCTAssertNotNil(onMusicTUI, "\(action)")
+            XCTAssertEqual(onMusicTUI, onADevice, "\(action)")
+            XCTAssertFalse(onADevice?.lowercased().contains("switch output") ?? true, "\(action)")
+        }
+        XCTAssertTrue(cliNeedsOwnMusicData("x").contains("\"\(stopUsingSpanDACText)\""), "names the row as it reads")
     }
 
     /// The other half of 12.14: a verb that names its target explicitly runs
@@ -72,7 +89,7 @@ final class CLIBridgeGateTests: XCTestCase {
             let why = cliBridgeRefusal(action, mode: .source)
             XCTAssertEqual(why, cliBridgeNotServedReason(action), "\(action)")
             XCTAssertNotEqual(why, currentTrackIsStaleInBridge, "\(action)")
-            XCTAssertTrue(why?.hasSuffix("Switch Output to MusicTUI to use it.") ?? false, "\(action): D10's words")
+            XCTAssertTrue(why?.hasSuffix("on the Output tab.") ?? false, "\(action): the way out that works")
         }
     }
 

@@ -93,6 +93,12 @@ func spanDACNotLicensedLine(_ text: String) -> String {
     return detail.isEmpty ? head : head + " " + detail
 }
 
+/// Whether a readiness reason is `spanDACNotLicensedLine`'s, whatever detail
+/// follows. Kept beside it so the wording and the check cannot drift apart.
+func isSpanDACNotLicensed(_ reason: String) -> Bool {
+    reason.hasPrefix(spanDACNotLicensedLine(""))
+}
+
 /// Shown where an iPhone or iPad SpanDAC would be chosen while the Mac's
 /// SpanDAC is not serving, or has not said that it is.
 let iPhoneIPadNeedsLicensedMac = "iPhone/iPad \(companionName) needs \(companionName) on this Mac, open and licensed."

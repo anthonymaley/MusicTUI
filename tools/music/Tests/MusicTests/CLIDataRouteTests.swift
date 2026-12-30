@@ -80,6 +80,7 @@ final class CLIDataRouteHarness {
          dataReplies: [String: [String]] = [:], outputReplies: [String: [String]] = [:],
          starter: MacSpanDACStarting = NeverStartsMacSpanDAC(),
          dataTransport: ((String, String) throws -> String)? = nil,
+         licence: SpanDACServingCache? = nil,
          recordSeams: Bool = true) {
         let dir = NSTemporaryDirectory() + "music-test-cli-data-\(UUID().uuidString)"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -112,10 +113,11 @@ final class CLIDataRouteHarness {
             },
             makeDataClient: {
                 bump(true)
+                let transport = dataTransport ?? dataWire.transport
                 return SourceAppClient(path: "/nonexistent/cli-data-mac.sock",
-                                       transport: dataTransport ?? dataWire.transport)
+                                       transport: licence.map { observingLicence(transport, cache: $0) } ?? transport)
             },
-            starter: starter)
+            starter: starter, licence: licence)
         let cache = ResultCache(directory: dir + "/cache")
         precondition(isUnderTemporaryDirectory(cache.directory))
         var env = CLIBridgeEnv(routing: routing, modeStore: store, cache: cache,
@@ -199,11 +201,11 @@ final class CLIDataRouteTests: XCTestCase {
              .similar, .playlistListing, .discoverFeed:
             return .spandacRead
         case .newReleases, .newReleasesLikeCurrentTrack, .suggest, .suggestFromCurrentTrack, .similarToCurrentTrack:
-            return .refused(notAvailableWithSpanDACData)
+            return .refused(cliRefusedWithSpanDACData(action) ?? "no sentence")
         case .cliPlayQuery:
             return .refused(playWordsNeedAKind)
         case .playlistTemp:
-            return .refused(pickASpanDACOutput)
+            return .refused(cliNeedsOwnMusicData("music playlist temp"))
         case .cliPlayIndex, .cliPlayPlaylist, .cliPlayAlbum, .cliPlaySong, .cliPlayArtist, .cliPlayCatalogSong,
              .radioStationPlay:
             return .musicTUIRowPath
@@ -532,6 +534,56 @@ final class CLIDataRouteTests: XCTestCase {
             XCTAssertEqual(h.outputWire.requestCount, 0, label)
             XCTAssertEqual(h.outputClientsBuilt, 0, "\(label): a read never builds an output client")
             XCTAssertEqual(try h.env.cache.readSongs().map(\.origin), [.bridgeCatalog, .bridgeCatalog], label)
+        }
+    }
+
+    /// A read that finds Companion on this Mac not ready says where the data
+    /// comes from. Switching Output would not help, so it isn't suggested.
+    func testAReadWithCompanionNotReadyDoesNotSuggestSwitchingOutput() {
+        for output in [PlaybackMode.musicApp, .networkSource("D2C4A6E8-1B3D-4F5A-8C7E-9A0B2C4D6E8F")] {
+            let h = CLIDataRouteHarness(output: output, data: .accepted,
+                                        dataReplies: ["slice.status": [CLIBridgeReplies.status(authorization: "denied")]])
+            let (error, calls) = search(h, ["angel"])
+            XCTAssertNotNil(error, "\(output)")
+            XCTAssertEqual(calls, [], "\(output)")
+            XCTAssertEqual(h.io.out, ["\(companionName) was denied Apple Music access. This needs music data from \(companionName) on this Mac; check it there, then try again."],
+                           "\(output)")
+        }
+    }
+
+    func testAReadWithCompanionClosedSaysWhatToCheck() {
+        let h = CLIDataRouteHarness(output: .musicApp, data: .accepted,
+                                    dataTransport: { _, _ in throw SourceAppError.notRunning })
+        let (error, calls) = search(h, ["angel"])
+        XCTAssertNotNil(error)
+        XCTAssertEqual(calls, [])
+        XCTAssertEqual(h.io.out, ["\(companionName) is not running. Check that it's installed and open on this Mac, then try again."])
+    }
+
+    /// Codex review of 59ed518, finding 1: the status reply itself says the
+    /// licence lapsed, which turns the selection's data to open while the read
+    /// is being refused. The sentence is still the read's.
+    func testALicenceThatLapsesDuringAReadDoesNotSuggestSwitchingOutput() {
+        let licence = SpanDACServingCache()
+        let h = CLIDataRouteHarness(output: .musicApp, data: .accepted,
+                                    dataReplies: ["slice.status": [#"{"ok":true,"status":{"playback":"idle","authorization":"authorized","contract":\#(sourceContractVersion),"licence":{"serving":false,"state":"expired","text":"Licence text."}}}"#]],
+                                    licence: licence)
+        let (error, calls) = search(h, ["angel"])
+        XCTAssertNotNil(error)
+        XCTAssertEqual(calls, [])
+        XCTAssertEqual(licence.snapshot().serving, false, "the reply was observed")
+        XCTAssertEqual(h.io.out, [spanDACNotLicensedLine("Licence text.")], "Companion's reason stands alone")
+        XCTAssertFalse(h.io.out.joined().contains("Switch Output"))
+    }
+
+    /// Gemini review of 7c9de27: these two reasons already say what to do, and
+    /// "check it there" would point at the wrong app.
+    func testReasonsThatSayWhatToDoStandAlone() {
+        let mismatch = sourceContractMismatchReason(sourceContractVersion + 1)
+        XCTAssertEqual(cliSpanDACDataNotReadySentence(.unavailable(mismatch)), mismatch + ".")
+        for detail in ["", "Licence text."] {
+            let line = spanDACNotLicensedLine(detail)
+            XCTAssertEqual(cliSpanDACDataNotReadySentence(.unavailable(line)), line)
         }
     }
 

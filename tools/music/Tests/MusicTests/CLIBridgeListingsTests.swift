@@ -129,7 +129,7 @@ final class CLIBridgeListingsTests: XCTestCase {
             XCTAssertEqual(error as? ExitCode, .failure)
             XCTAssertEqual(calls, [])
             XCTAssertEqual(h.seen.ops, ["slice.status"], "readiness only; no slice.recommendations")
-            let expected = "\(companionName) doesn't serve the Recently Played rail. Switch Output to MusicTUI to use music discover --recent."
+            let expected = "music discover --recent doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab."
             XCTAssertEqual(h.io.out, [cliFailureText(expected, json: asJSON)])
         }
     }
@@ -412,7 +412,7 @@ final class CLIBridgeListingsTests: XCTestCase {
         let (error, calls) = similar(h, [])
         XCTAssertEqual(error as? ExitCode, .failure)
         XCTAssertEqual(calls, [])
-        XCTAssertEqual(h.io.out, [currentTrackIsStaleInBridge])
+        XCTAssertEqual(h.io.out, [similarNeedsASong])
         XCTAssertEqual(h.wire.requestCount, 0)
     }
 
@@ -431,9 +431,9 @@ final class CLIBridgeListingsTests: XCTestCase {
     // MARK: - suggest, new-releases (Q1 default: refused)
 
     static let suggestRefusal =
-        "\(companionName) output is selected, and music suggest needs Apple Music account reads \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
+        "music suggest doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab."
     static let newReleasesRefusal =
-        "\(companionName) output is selected, and music new-releases needs a catalogue artist lookup \(companionName) doesn't serve. Switch Output to MusicTUI to use it."
+        "music new-releases doesn't work while \(companionName) supplies the music data. To use it, choose \"Stop using \(companionName) for music data\" on the Output tab."
 
     func testSuggestAndNewReleasesRefuseOnBridgeBeforeAnyRequest() {
         let cases: [(MusicTUIAction, String)] = [
@@ -456,9 +456,11 @@ final class CLIBridgeListingsTests: XCTestCase {
         }
     }
 
-    func testTheCurrentTrackVariantsKeepTheirOwnReason() {
-        for action in [suggestAction(from: nil), newReleasesAction(artist: nil, likeCurrent: true), similarAction(query: [])] {
-            XCTAssertEqual(cliBridgeRefusal(action, mode: .source), currentTrackIsStaleInBridge, "\(action)")
+    func testTheCurrentTrackVariantsSayWhatWorks() {
+        for (action, sentence) in [(suggestAction(from: nil), Self.suggestRefusal),
+                                   (newReleasesAction(artist: nil, likeCurrent: true), Self.newReleasesRefusal),
+                                   (similarAction(query: []), similarNeedsASong)] {
+            XCTAssertEqual(cliBridgeRefusal(action, mode: .source), sentence, "\(action)")
         }
     }
 }
