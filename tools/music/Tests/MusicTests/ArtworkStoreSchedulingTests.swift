@@ -26,7 +26,7 @@ final class ArtworkStoreSchedulingTests: XCTestCase {
 
     private var dirs: [String] = []
     private func tmpDir() -> String {
-        let d = FileManager.default.temporaryDirectory
+        let d = TestTemporaryFolder.url
             .appendingPathComponent("art-sched-test-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
         dirs.append(d)

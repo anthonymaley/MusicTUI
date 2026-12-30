@@ -21,7 +21,7 @@ final class RailIDReadFailureTests: XCTestCase {
     }
 
     private func fake(reply: String, exitCode: Int32 = 0) -> AppleScriptBackend {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let id = UUID().uuidString
         let replyPath = dir.appendingPathComponent("rail-idfail-reply-\(id).txt").path
         try? reply.write(toFile: replyPath, atomically: true, encoding: .utf8)

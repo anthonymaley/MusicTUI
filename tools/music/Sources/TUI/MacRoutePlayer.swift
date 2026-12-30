@@ -933,7 +933,7 @@ final class MacRoutePlayer {
             duration = TimeInterval(np.duration)
         case .stopped:
             state = .stopped
-        case .unavailable:
+        case .unavailable, .notPermitted:
             return
         }
         let stamp = now()

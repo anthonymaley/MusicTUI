@@ -117,7 +117,7 @@ final class HonestPlayingTests: XCTestCase {
         private static let separator = "----8<----"
 
         init() {
-            let dir = FileManager.default.temporaryDirectory
+            let dir = TestTemporaryFolder.url
             let id = UUID().uuidString
             logPath = dir.appendingPathComponent("honest-playing-log-\(id).txt").path
             pollPath = dir.appendingPathComponent("honest-playing-poll-\(id).txt").path

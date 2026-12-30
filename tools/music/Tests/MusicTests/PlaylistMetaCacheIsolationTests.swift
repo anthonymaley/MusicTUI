@@ -101,7 +101,7 @@ final class PlaylistMetaCacheIsolationTests: XCTestCase {
 /// touches the real `~/.config/music/playlist-meta.json`. Shared with
 /// `SnapToPlayingRowTests` and `SpaceInTextCaptureTests` (C0).
 func temporaryPlaylistMetaCache() -> (cache: PlaylistMetaCache, path: String) {
-    let path = FileManager.default.temporaryDirectory
+    let path = TestTemporaryFolder.url
         .appendingPathComponent("music-test-playlist-meta-\(UUID().uuidString).json").path
     return (PlaylistMetaCache(path: path), path)
 }

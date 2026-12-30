@@ -57,7 +57,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - Disabled-by-Default, Validation (I9), Symlink & Permission Hardening
 
     func testDisabledByDefaultValidationPermissionsAndSymlinkRejection() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-off-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -142,7 +142,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - B2: Live Disable, Re-Enable, Corruption, Re-Auth & Account Switch
 
     func testLiveConfigTransitionsDisableReenableCorruptReauthAndAccountSwitch() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-b2trans-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -257,7 +257,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     func testAccountSwitchNeverSendsQueuedOldNowPlayingWithNewAccountCredentials() throws {
         // B2: Block Account A's first Now Playing, queue a second Account A Now Playing behind it,
         // switch config to Account B, release -> Account A's queued track must NEVER be sent using Account B's session!
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-acctsw-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -311,7 +311,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - B1 & B4: Zero Post-Shutdown HTTP + Bounded Shutdown Under External Queue Lock
 
     func testShutdownCancelsSlowHTTPPreventsSubsequentHTTPAndBoundsExternalQueueLock() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-b1b4-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -412,7 +412,7 @@ final class ScrobbleDiscordTests: XCTestCase {
         }
         XCTAssertEqual(parseLastFMScrobbleResponse(data: Data(#"{"scrobbles":{"@attr":{"accepted":2,"ignored":1}}}"#.utf8), statusCode: 200, batchCount: 3), .ok)
 
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-b3iso-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -462,7 +462,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - B4 & I3: Concurrent Delivery Exclusivity & Oversized Entry Preservation
 
     func testConcurrentDeliveryLockPreventsDuplicateSubmissionAndOversizedEntryPreservesQueue() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-conc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -690,7 +690,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - CLI Subcommands, Auth Merge Race (I5), Piped Approval Failure & Secret Redaction
 
     func testCLIScrobbleSubcommandsAuthMergePipedFailureAndSecretRedaction() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-cli-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -802,7 +802,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     }
 
     func testQueueCorruptPreservationSymmetricCapAccountIsolationRetryAfterAndAuthFailure() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-qiso-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1002,7 +1002,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - Round 3 Regressions: B1 Blocked Handshake Revocation, I1 Stale Isolation, I2 Blocked Drain, I3 Pacing
 
     func testDiscordBlockedHandshakeRevocationOnLiveOptOutAndShutdown() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-r3b1-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1069,7 +1069,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     }
 
     func testStaleIsolationAuthErrorNeverTaintsNewAccountAndPacingBoundsBatchAndBlockedDrainShutdown() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-r3i123-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1175,7 +1175,7 @@ final class ScrobbleDiscordTests: XCTestCase {
     // MARK: - Round 4 Regressions: Discord-Only Toggle Isolation (I1), Live Parent Dir Permissions (I2), Backoff Buffer Recovery (I3)
 
     func testDiscordTogglePreservesLastFMCooldownParentDirLiveInvalidationAndBackoffBufferRecovery() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scrobble-r4-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)

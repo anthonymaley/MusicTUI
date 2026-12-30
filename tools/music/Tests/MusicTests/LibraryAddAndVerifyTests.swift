@@ -107,7 +107,7 @@ final class LibraryAddAndVerifyTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("lav-\(UUID().uuidString)")
+        dir = TestTemporaryFolder.url.appendingPathComponent("lav-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         store = PendingLibraryAddsStore(path: dir.appendingPathComponent("pending-adds.json").path)
     }

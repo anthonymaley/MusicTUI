@@ -294,7 +294,7 @@ private final class Harness {
     var clock = Date(timeIntervalSince1970: TimeInterval(At.fourth + 60))
 
     init() {
-        root = FileManager.default.temporaryDirectory
+        root = TestTemporaryFolder.url
             .appendingPathComponent("playsync-engine-\(UUID().uuidString)")
         try! FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         paths = PlaySyncPaths(directory: root.appendingPathComponent("playsync"))

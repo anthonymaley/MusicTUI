@@ -67,7 +67,7 @@ final class DFHC2Fixture {
     private(set) var logs: [String] = []
 
     init(journal injected: DiscoverRecoveryJournal? = nil) {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("dfh-c2-\(UUID().uuidString)")
+        root = TestTemporaryFolder.url.appendingPathComponent("dfh-c2-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         paths = DiscoverCopyPaths(directory: root.appendingPathComponent("discover-copies"))
         journal = injected ?? FileDiscoverCopyJournalStore(paths: paths)

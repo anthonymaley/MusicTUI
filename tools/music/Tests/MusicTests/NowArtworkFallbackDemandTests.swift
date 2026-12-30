@@ -30,7 +30,7 @@ final class NowArtworkFallbackDemandTests: XCTestCase {
 
         /// `outcome(url, n)`: the fetch result for the n-th (1-based) request of `url`.
         init(outcome: @escaping (String, Int) -> ArtworkFetchOutcome) {
-            dir = FileManager.default.temporaryDirectory
+            dir = TestTemporaryFolder.url
                 .appendingPathComponent("now-art-fallback-\(UUID().uuidString)").path
             try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
             let calls = self.calls, clock = self.clock, dir = self.dir

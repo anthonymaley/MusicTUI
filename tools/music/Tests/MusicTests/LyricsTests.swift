@@ -216,7 +216,7 @@ final class LyricsTests: XCTestCase {
     // MARK: - I6 & I7: Hardened Disk Cache (dirfd, symlinks, nonregular, TTL, ±2s duration)
 
     func testDiskCacheHardeningDurationCompatibilitySymlinksAndTTLs() throws {
-        let root = FileManager.default.temporaryDirectory
+        let root = TestTemporaryFolder.url
             .appendingPathComponent("musictui-lyrics-hard-\(UUID().uuidString)")
         let cacheDir = root.appendingPathComponent("cache")
         try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
@@ -400,7 +400,7 @@ final class LyricsTests: XCTestCase {
 
         // Scenario 3 (O3): Closing an in-flight request through the REAL scene bindings (`y` and `Esc`).
         for closeKey in [KeyPress.char("y"), KeyPress.escape] {
-            let dir = FileManager.default.temporaryDirectory
+            let dir = TestTemporaryFolder.url
                 .appendingPathComponent("musictui-scene-close-\(UUID().uuidString)")
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: dir) }
@@ -466,7 +466,7 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(npZero.effectivePositionSeconds, 0.0)
 
         // Execute pollNowPlaying(backend:) end-to-end through a real executable stub returning -1728 output.
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-poll-stub-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -502,7 +502,7 @@ final class LyricsTests: XCTestCase {
     }
 
     func testCompanionPollerMissingPositionDegradesSyncedLyricsToStatic() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-bridge-pos-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -573,7 +573,7 @@ final class LyricsTests: XCTestCase {
         XCTAssertEqual(SourceAppControl.seconds(NSNumber(value: 65.4)) ?? -1, 65.4, accuracy: 0.001)
 
         // End-to-end through PlaybackPoller with oversized position_s both WITH and WITHOUT duration_s.
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-b5-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -608,7 +608,7 @@ final class LyricsTests: XCTestCase {
     }
 
     func testMissingPositionNeverFalselyAdvancesMacDACQueueOrFabricatesSeek() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-b4-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -762,7 +762,7 @@ final class LyricsTests: XCTestCase {
 
         // B4 follow-up: fresh same-track start between near-end (249/255) and missing-position poll
         // MUST reset timing history so a subsequent 1/255 reading does NOT falsely wrap-advance!
-        let dir2 = FileManager.default.temporaryDirectory
+        let dir2 = TestTemporaryFolder.url
             .appendingPathComponent("musictui-b4-fresh-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir2) }
@@ -894,7 +894,7 @@ final class LyricsTests: XCTestCase {
     // MARK: - I2 & NowPlayingScene Integration (Menu Isolation, Manual Reset, Grid Focus, Repeat vs Retry)
 
     func testNowPlayingSceneIntegrationMenuIsolationScrollResetGridAndRepeat() throws {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
             .appendingPathComponent("musictui-scene-int-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }

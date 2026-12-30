@@ -32,7 +32,7 @@ final class ArtworkStoreTests: XCTestCase {
     // MARK: lines() — fetch/cache/render via injected seams (no network, no chafa)
 
     private func tmpDir() -> String {
-        let d = FileManager.default.temporaryDirectory
+        let d = TestTemporaryFolder.url
             .appendingPathComponent("art-test-\(UUID().uuidString)").path
         try? FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
         return d

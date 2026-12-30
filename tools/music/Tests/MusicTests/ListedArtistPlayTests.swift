@@ -129,7 +129,7 @@ final class ListedArtistPlayTests: XCTestCase {
     /// A fake `osascript`: the album-rows read (the only script carrying
     /// `database ID`) gets `payload`; every other script is logged and succeeds.
     private func fakeInterpreter(payload: String) -> (backend: AppleScriptBackend, log: String) {
-        let dir = FileManager.default.temporaryDirectory
+        let dir = TestTemporaryFolder.url
         let id = UUID().uuidString
         let payloadPath = dir.appendingPathComponent("listed-artist-payload-\(id).txt").path
         let logPath = dir.appendingPathComponent("listed-artist-log-\(id).txt").path
