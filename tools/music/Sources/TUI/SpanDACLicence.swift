@@ -101,7 +101,7 @@ func isSpanDACNotLicensed(_ reason: String) -> Bool {
 
 /// Shown where an iPhone or iPad SpanDAC would be chosen while the Mac's
 /// SpanDAC is not serving, or has not said that it is.
-let iPhoneIPadNeedsLicensedMac = "iPhone/iPad \(companionName) needs \(companionName) for Mac, licensed."
+let iPhoneIPadNeedsLicensedMac = "iPhone/iPad \(companionName) needs \(companionName) on this Mac, open and licensed."
 
 /// The last thing the Mac's SpanDAC said about serving, learned from the
 /// replies that already go by, so nothing here sends a request of its own.

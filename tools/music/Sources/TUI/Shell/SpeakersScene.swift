@@ -288,7 +288,9 @@ func spandacRowDetail(state: SpanDACRowState, output: SourceOutputInfo?, device:
     case .waitingForAllow(let deadline):
         return SpanDACRowDetail(text: "Tap Allow on \(device).  \(minutesSecondsLeft(until: deadline, now: now)) left",
                                 tone: .active,
-                                secondLine: "It plays there as soon as you allow it. Nothing else to pick.")
+                                // Two lines: whole at 80 columns.
+                                secondLine: "After you allow it, check that it is the output,",
+                                thirdLine: "then choose your music.")
     case .forgotten:
         return SpanDACRowDetail(text: "forgot this Mac  Enter to pair again", tone: .warning)
     case .needsRepair:
@@ -841,11 +843,21 @@ final class SpeakersScene: Scene {
         let pending = pendingPair
         if pending?.sourceID == sourceID { pendingPair = nil }
         pairLock.unlock()
-        guard let pending, pending.sourceID == sourceID else {
+        // A y or n on screen is about something else: nothing switches under it,
+        // and no second question may take its key. Main loop (this tab's tick).
+        let answering = askingStopUsing || askingLeave != nil || showingSwitchScreen
+        guard let pending, pending.sourceID == sourceID, !answering else {
             status.post("Paired with \(name). Press Enter to play there.")
             return
         }
         selectMode(.networkSource(sourceID), name: name, onlyIfEpoch: pending.epoch)
+    }
+
+    /// The person chose something else since the Enter that started a pairing:
+    /// when it finishes it is only said. Its own switch, queued behind a choice
+    /// still in flight, could otherwise replace that choice's question.
+    private func forgetPendingPair() {
+        pairLock.lock(); pendingPair = nil; pairLock.unlock()
     }
 
     /// Starts SpanDAC on this Mac for a person's Enter: a new attempt, off the
@@ -931,8 +943,15 @@ final class SpeakersScene: Scene {
     /// running (LaunchServices) AND has no socket counts as paused (C-REPAIR).
     /// Then data returns to MusicTUI's own. If the output could not be left,
     /// data still returns and the row says why; the person can try again.
-    private func stopUsingSpanDAC() {
+    ///
+    /// An iPhone or iPad output MusicTUI cannot control any more asks the same
+    /// "Leave it?" question as `selectMode`, before anything changes; y comes
+    /// back here as `leaveUnreached`, under the same conditions.
+    private func stopUsingSpanDAC(leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
+        forgetPendingPair()
         let starter = routing.macStarter
+        let deviceNames = networkDeviceNames()
+        let (keysAtAnswer, activationAtAnswer) = currentKeyAndActivation()
         let socketExists = macSocketExists
         actions.run(companionName) { [weak self] in
             guard let self else { return }
@@ -943,6 +962,9 @@ final class SpeakersScene: Scene {
                 return self.makeNetworkClient?(id) ?? .failing(.notPaired)
             }
             let macAbsent = { !starter.isRunning && !socketExists() }
+            let outgoingNow = self.routing.mode, epochNow = self.routing.epoch
+            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? Self.unnamedDevice
+            let phone = NetworkLeave(leaving: leaveUnreached.map { $0.outgoing == outgoingNow && $0.epoch == epochNow } ?? false)
             let result: StopUsingSpanDACResult
             do {
                 result = try self.routing.stopUsingSpanDACData(
@@ -954,7 +976,7 @@ final class SpeakersScene: Scene {
                             if (try? confirmBridgeNotPlaying(client.control)) == true { return true }
                             return macAbsent()
                         case .networkSource:
-                            return try confirmBridgeNotPlaying(clientFor(outgoing).control)
+                            return try phone.pause(clientFor(outgoing).control)
                         }
                     },
                     dropQueue: { outgoing in
@@ -964,12 +986,36 @@ final class SpeakersScene: Scene {
                             // Nothing to drop in a SpanDAC that is not there.
                             do { try client.control.stop() } catch { if !macAbsent() { throw error } }
                         case .networkSource:
-                            try clientFor(outgoing).control.stop()
+                            try phone.stop(clientFor(outgoing).control)
                         }
-                    })
+                    },
+                    asksFirst: { phone.refusedFor != nil })
             } catch let error as ActionError {
-                self.publishStopProblem(error.message)
-                throw error
+                if let reason = phone.refusedFor {
+                    let question = LeaveQuestion(outgoing: outgoingNow, target: .musicApp,
+                                                 targetName: musicTUIOutputName, device: outgoingDevice,
+                                                 epoch: epochNow, keyCount: keysAtAnswer,
+                                                 activation: activationAtAnswer, reason: reason,
+                                                 stopsUsing: true, pauseSent: phone.pauseSent)
+                    self.readinessLock.lock()
+                    // The tab was left meanwhile: nothing drains the inbox there.
+                    let here = self.activationGeneration == activationAtAnswer
+                    if here { self.inboxLeaveQuestion = question }
+                    self.readinessLock.unlock()
+                    if !here { self.sayStopWaits(question) }
+                    return
+                }
+                var message = error.message
+                if let left = phone.leftFor {
+                    message = Self.afterUnconfirmedLeave(message, left: left, device: outgoingDevice)
+                    // The output moved and only the music source wasn't saved:
+                    // the reminder belongs here too.
+                    if self.routing.mode != outgoingNow {
+                        message += " \(companionName) on \(outgoingDevice) may still be playing."
+                    }
+                }
+                self.publishStopProblem(message)
+                throw ActionError(message: message)
             }
             switch result {
             case .alreadyOpen:
@@ -977,12 +1023,18 @@ final class SpeakersScene: Scene {
             case .stopped:
                 self.publishStopProblem(nil)
                 let output = self.routing.mode == .musicApp ? Self.readMacStatusWithMacOutput(client).macOutput : nil
-                if let notice = macSoundStillOnTheDAC(output) {
+                let notice = macSoundStillOnTheDAC(output)
+                if phone.leftFor != nil {
+                    // As `selectMode`: the reminder first.
+                    let head = Self.leftReminder(outgoingDevice, now: musicTUIOutputName)
+                    self.status.post(notice.map { head + " " + $0 } ?? head, ttl: macSoundNoticeSeconds)
+                } else if let notice {
                     self.status.post(notice, ttl: macSoundNoticeSeconds)
                 } else {
                     self.status.post(backToMusicTUIData)
                 }
-            case .outputStillBlocked(let why):
+            case .outputStillBlocked(let blocked):
+                let why = phone.leftFor.map { Self.afterUnconfirmedLeave(blocked, left: $0, device: outgoingDevice) } ?? blocked
                 self.publishStopProblem(why)
                 // The output did not switch: it stays.
                 self.status.post(why, error: true, untilStateChange: true)
@@ -996,7 +1048,32 @@ final class SpeakersScene: Scene {
         readinessLock.unlock()
     }
 
-    /// The question "can't reach <device>; leave it?", and what it was asked
+    /// The names of the listed iPhones and iPads by id. The selected output
+    /// always has a row, which carries only the app's name once the device is
+    /// forgotten and not on the network: that is no device's name.
+    private func networkDeviceNames() -> [String: String] {
+        Dictionary(spandacRows.filter { $0.name != companionName }.map { ($0.sourceID, $0.name) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    /// Said after an unconfirmed leave. What may still be playing comes first:
+    /// the footer is one line, and a narrow window cuts its end. A long device
+    /// name would push it out again (whole from 50 columns up).
+    static func leftReminder(_ device: String, now output: String) -> String {
+        let name = device == unnamedDevice || terminalDisplayWidth(device) > 23 ? "That device" : device
+        return "\(name) may still be playing. Now using \(output)."
+    }
+    static let unnamedDevice = "that device"
+
+    /// The coordinator's save-failure sentence says the queue was cleared;
+    /// after an unconfirmed leave it was not. Any other message is unchanged.
+    static func afterUnconfirmedLeave(_ message: String, left: LeaveReason, device: String) -> String {
+        guard let start = message.range(of: "Couldn't save the playback mode")?.lowerBound else { return message }
+        let why = left == .noAnswer ? "could not be reached" : "MusicTUI can't stop"
+        return String(message[..<start]) + "Couldn't save the playback mode; still using \(companionName) on \(device), which \(why)."
+    }
+
+    /// The question "leave <device>?", why it is asked, and what it was asked
     /// about. It is shown only while all of this is still true (see
     /// `drainLeaveQuestion`).
     struct LeaveQuestion: Equatable {
@@ -1014,6 +1091,12 @@ final class SpeakersScene: Scene {
         /// selection (route on, useDAC, follow), as a direct choice of the row
         /// does, not the plain MusicTUI output (live check 2026-11-16).
         var macDACRoute: Bool = false
+        var reason: LeaveReason = .noAnswer
+        /// Asked on the way out of "Stop using SpanDAC for music data": y
+        /// finishes that, not a plain choice of an output.
+        var stopsUsing: Bool = false
+        /// It was asked to pause before control was lost, so it may have.
+        var pauseSent: Bool = false
     }
     /// The open question. Main loop only; modal like `askingStopUsing`.
     private var askingLeave: LeaveQuestion? = nil
@@ -1035,13 +1118,26 @@ final class SpeakersScene: Scene {
     }
     func resignedActive() {
         isActive = false
+        let open = askingLeave
         askingLeave = nil
         // A question already delivered but not yet drained goes too.
-        readinessLock.lock(); activationGeneration += 1; inboxLeaveQuestion = nil; readinessLock.unlock()
+        readinessLock.lock()
+        activationGeneration += 1
+        let dropped = inboxLeaveQuestion; inboxLeaveQuestion = nil
+        readinessLock.unlock()
+        // Unanswered, on screen or not: a "Stop using" did not finish.
+        if let q = dropped ?? open { sayStopWaits(q) }
     }
 
     static func leaveQuestionText(_ q: LeaveQuestion) -> String {
-        "Can't reach \(q.device). It may still be playing. Leave it and use \(q.targetName ?? companionName)?"
+        let why: String
+        switch q.reason {
+        case .noAnswer: why = "Can't reach \(q.device)."
+        case .notPaired: why = "This Mac is no longer paired with \(q.device)."
+        case .noMusicAccess: why = "Apple Music access is off on \(q.device), so MusicTUI can't stop it."
+        }
+        let playing = q.pauseSent ? "It may be paused or still playing." : "It may still be playing."
+        return "\(why) \(playing) Leave it and use \(q.targetName ?? companionName)?"
     }
 
     private func currentKeyAndActivation() -> (keys: Int, activation: Int) {
@@ -1050,8 +1146,9 @@ final class SpeakersScene: Scene {
     }
 
     /// Main loop only: opens a delivered question if it is still current, and
-    /// closes an open one that no longer is. A question that went stale is
-    /// dropped silently; the person can press Enter again.
+    /// closes an open one that no longer is. A question about a choice of
+    /// output that went stale is dropped silently; the person can press Enter
+    /// again. "Stop using" was already answered y, so there the drop is said.
     private func drainLeaveQuestion() -> Bool {
         readinessLock.lock()
         let delivered = inboxLeaveQuestion; inboxLeaveQuestion = nil
@@ -1066,8 +1163,18 @@ final class SpeakersScene: Scene {
            q.keyCount == keys, q.activation == activation {
             askingLeave = q
             changed = true
+        } else if let q = delivered {
+            sayStopWaits(q)
         }
         return changed
+    }
+
+    /// "Stop using" could not finish without an answer, and the question for it
+    /// is no longer current: nothing changed, and this says so, unless the output
+    /// was left some other way since. Main loop or action queue.
+    private func sayStopWaits(_ q: LeaveQuestion) {
+        guard q.stopsUsing, routing.epoch == q.epoch else { return }
+        status.post(stopUsingSpanDACWaits, error: true, untilStateChange: true)
     }
 
     /// Whether a failed request to a SpanDAC on the network means NOTHING CAME
@@ -1078,8 +1185,7 @@ final class SpeakersScene: Scene {
     /// (this Mac's own privacy setting stopped the connection) are silence.
     /// `.notRunning` and `.timedOut` are the Mac's Unix-socket errors and never
     /// come from it. Everything else is a device or this Mac saying something
-    /// (`.notPaired`, `.refused`, `.unsafeCipher`, `.forgotten`, `.unreadable`,
-    /// `.notAuthorized`) and keeps the strict rule.
+    /// and is not silence; `LeaveReason` says which of those can be left too.
     static func isNoAnswer(_ error: Error) -> Bool {
         guard case SourceAppError.link(let failure) = error else { return false }
         switch failure {
@@ -1097,22 +1203,25 @@ final class SpeakersScene: Scene {
     /// is ordered, so a switch queued before this one is seen.
     ///
     /// **One person-chosen exception to "only positive evidence":** when the
-    /// outgoing output is a SpanDAC on an iPhone or iPad and it gives NO ANSWER
-    /// (`isNoAnswer`), the switch is refused and the tab ASKS, in its body, "Can't
+    /// outgoing output is a SpanDAC on an iPhone or iPad that MusicTUI cannot
+    /// control any more (`LeaveReason`: no answer, no longer paired, no Apple
+    /// Music access), the switch is refused and the tab ASKS, in its body, "Can't
     /// reach <device>. It may still be playing. Leave it and use <target>?"
     /// (`askingLeave`, delivered through the inbox and shown only while it is
     /// still current). The person's y comes back here as `leaveUnreached`: if
-    /// that output and epoch are still current and it is still silent, its pause counts
-    /// as confirmed and the status line says it may still be playing. A device
-    /// that answers, and every other output, keeps the strict rule.
+    /// that output and epoch are still current and it still cannot be controlled,
+    /// its pause counts as confirmed and the status line says it may still be
+    /// playing. A device that can be controlled, and every other output, keeps
+    /// the strict rule.
     private func selectMode(_ target: PlaybackMode, name targetName: String? = nil, onlyIfEpoch: Int? = nil,
                             macDACRoute: Bool = false,
                             leaveUnreached: (outgoing: PlaybackMode, epoch: Int)? = nil) {
         if listenHolds { status.post(listenOutputTabRefusal, error: true); return }
+        if onlyIfEpoch == nil { forgetPendingPair() }
         // Device names by id, read here on the caller's thread (the rows belong
         // to it, not to the action queue); the refusal looks up the id of the
         // output actually being left.
-        let deviceNames = Dictionary(spandacRows.map { ($0.sourceID, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let deviceNames = networkDeviceNames()
         let (keysAtEnter, activationAtEnter) = currentKeyAndActivation()
         let targetLabel = targetName ?? (target == .musicApp ? musicTUIOutputName : companionName)
         actions.run("Output") { [weak self] in
@@ -1125,7 +1234,7 @@ final class SpeakersScene: Scene {
             // The person's y holds only for the output and epoch they were ASKED about
             // (recorded with the question, not re-read at the y).
             let leaving = leaveUnreached.map { $0.outgoing == outgoingNow && $0.epoch == epochNow } ?? false
-            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? "that device"
+            let outgoingDevice = outgoingNow.networkSourceID.flatMap { deviceNames[$0] } ?? Self.unnamedDevice
             if let expected = onlyIfEpoch, self.routing.epoch != expected {
                 self.status.post("Paired with \(targetName ?? companionName). Press Enter to play there.")
                 return
@@ -1143,8 +1252,7 @@ final class SpeakersScene: Scene {
                 return self.makeNetworkClient?(id) ?? .failing(.notPaired)
             }
             let incoming = clientFor(target)
-            var noAnswerRefused = false    // the outgoing network SpanDAC did not answer, and the person has not said to leave it
-            var leftUnanswered = false     // it did not answer, and the person said to leave it
+            let phone = NetworkLeave(leaving: leaving)
             let result: RoutingCoordinator.SwitchResult
             do {
                 result = try self.routing.switchMode(
@@ -1157,46 +1265,37 @@ final class SpeakersScene: Scene {
                         case .source:
                             return try confirmBridgeNotPlaying(clientFor(outgoing).control)
                         case .networkSource:
-                            do {
-                                return try confirmBridgeNotPlaying(clientFor(outgoing).control)
-                            } catch where Self.isNoAnswer(error) {
-                                if leaving { leftUnanswered = true; return true }
-                                noAnswerRefused = true
-                                return false
-                            }
+                            return try phone.pause(clientFor(outgoing).control)
                         }
                     },
                     dropQueue: { outgoing in
                         switch outgoing {
                         case .musicApp: break   // MusicTUI's own queue, cleared below
                         case .source: try clientFor(outgoing).control.stop()
-                        case .networkSource:
-                            do { try clientFor(outgoing).control.stop() }
-                            catch where leftUnanswered && Self.isNoAnswer(error) { break }
+                        case .networkSource: try phone.stop(clientFor(outgoing).control)
                         }
                     })
             } catch {
-                if noAnswerRefused {
+                if let reason = phone.refusedFor {
                     // No toast: a question, through the inbox, to the main loop.
                     self.readinessLock.lock()
                     self.inboxLeaveQuestion = LeaveQuestion(outgoing: outgoingNow, target: target, targetName: targetLabel,
                                                             device: outgoingDevice, epoch: epochNow, keyCount: keysAtEnter,
-                                                            activation: activationAtEnter, macDACRoute: macDACRoute)
+                                                            activation: activationAtEnter, macDACRoute: macDACRoute,
+                                                            reason: reason, pauseSent: phone.pauseSent)
                     self.readinessLock.unlock()
                     return
                 }
-                // The coordinator's save-failure sentence says the queue was
-                // cleared; after an unconfirmed leave it was not.
-                if leftUnanswered, let refusal = error as? ActionError,
-                   refusal.message.hasPrefix("Couldn't save the playback mode") {
-                    throw ActionError(message: "Couldn't save the playback mode; still using \(companionName) on \(outgoingDevice), which could not be reached.")
+                if let left = phone.leftFor, let refusal = error as? ActionError {
+                    throw ActionError(message: Self.afterUnconfirmedLeave(refusal.message, left: left, device: outgoingDevice))
                 }
                 throw error
             }
             // After an unconfirmed leave the success line carries the reminder.
+            let leftUnconfirmed = phone.leftFor != nil
             let reminder: (String) -> Bool = { newOutput in
-                guard leftUnanswered else { return false }
-                self.status.post("Now using \(newOutput). \(companionName) on \(outgoingDevice) may still be playing.",
+                guard leftUnconfirmed else { return false }
+                self.status.post(Self.leftReminder(outgoingDevice, now: newOutput),
                                  ttl: macSoundNoticeSeconds)
                 return true
             }
@@ -1237,9 +1336,9 @@ final class SpeakersScene: Scene {
                     self.publishReadiness(read.readiness, data: read.data, output: read.output,
                                           trialReminder: read.trialReminder)
                     let notice = macSoundStillOnTheDAC(read.macOutput)
-                    if leftUnanswered {
+                    if leftUnconfirmed {
                         // Both facts, the reminder first.
-                        let head = "Now using \(musicTUIOutputName). \(companionName) on \(outgoingDevice) may still be playing."
+                        let head = Self.leftReminder(outgoingDevice, now: musicTUIOutputName)
                         self.status.post(notice.map { head + " " + $0 } ?? head, ttl: macSoundNoticeSeconds)
                     } else {
                         self.status.post(musicTUIOutputLine(read.macOutput), ttl: notice == nil ? 3 : macSoundNoticeSeconds)
@@ -2134,7 +2233,7 @@ final class SpeakersScene: Scene {
         // A stale list is said on a pinned top line that no scroll position or
         // long group name can hide, and that never touches the status line
         // (Codex turns 33-34).
-        // "Can't reach <device>. Leave it?" is PINNED to the top of the body,
+        // The "Leave it?" question is PINNED to the top of the body,
         // outside the scrolling list, so no cursor position can scroll it out
         // of view while it swallows the keys. Wrapped, never cut; a body too
         // short for it shows the question and no list.
@@ -2211,6 +2310,10 @@ final class SpeakersScene: Scene {
             switch key {
             case .char("y"), .char("Y"):
                 askingLeave = nil
+                if question.stopsUsing {
+                    stopUsingSpanDAC(leaveUnreached: (question.outgoing, question.epoch))
+                    return .redraw
+                }
                 // The action decides whether the question's output and epoch
                 // still hold; otherwise this is an ordinary, strict attempt.
                 selectMode(question.target, name: question.targetName, macDACRoute: question.macDACRoute,
@@ -2709,8 +2812,89 @@ final class SpeakersScene: Scene {
 /// throws, and the switch still refuses.
 func confirmBridgeNotPlaying(_ control: SourceControlling) throws -> Bool {
     try? control.pause()
-    let playback = try control.status().playback
-    return playback == "paused" || playback == "stopped" || playback == "idle"
+    return isNotPlaying(try control.status())
+}
+
+private func isNotPlaying(_ status: SourceStatus) -> Bool {
+    ["paused", "stopped", "idle"].contains(status.playback)
+}
+
+/// Why an iPhone or iPad SpanDAC cannot be controlled any more, so that only
+/// the person can decide to leave it while it may still be playing.
+enum LeaveReason: Equatable {
+    /// Nothing came back (`SpeakersScene.isNoAnswer`).
+    case noAnswer
+    /// Forgotten on this Mac, or not known to the device (-9864, unknown
+    /// identity: this Mac was removed there, or the device lost the key). Every
+    /// other handshake refusal (a key that does not match, an old build) keeps
+    /// the strict rule: pairing again brings the device back.
+    case notPaired
+    /// It answers, and refuses to pause and stop: Apple Music access is off.
+    case noMusicAccess
+
+    init?(_ error: Error) {
+        if SpeakersScene.isNoAnswer(error) { self = .noAnswer; return }
+        guard case SourceAppError.link(let failure) = error else { return nil }
+        switch failure {
+        case .notPaired, .forgotten, .refused(-9864): self = .notPaired
+        default: return nil
+        }
+    }
+}
+
+/// One attempt to leave an iPhone or iPad SpanDAC: pause it, then clear its
+/// queue. When it cannot be controlled (`LeaveReason`) the attempt is refused
+/// and `refusedFor` says why, unless the person already said to leave it
+/// (`leaving`): then it counts as left and `leftFor` says why it is unconfirmed.
+/// Whether it can be controlled is read BEFORE anything is sent, so a question
+/// answered "n" has changed nothing. Losing it between the pause and the second
+/// read is the one exception, and `pauseSent` lets the question say so.
+/// Used on the action queue, by one switch.
+final class NetworkLeave {
+    private let leaving: Bool
+    private(set) var refusedFor: LeaveReason?
+    private(set) var leftFor: LeaveReason?
+    private(set) var pauseSent = false
+
+    init(leaving: Bool) { self.leaving = leaving }
+
+    private func note(_ reason: LeaveReason) {
+        if leaving { leftFor = reason } else { refusedFor = reason }
+    }
+
+    func pause(_ control: SourceControlling) throws -> Bool {
+        guard try status(control) != nil else { return leaving }
+        pauseSent = true
+        try? control.pause()
+        guard let after = try status(control) else { return leaving }
+        return isNotPlaying(after)
+    }
+
+    /// Its status, or nil when it cannot be controlled (noted). Without Apple
+    /// Music access it cannot clear its queue either, playing or not.
+    private func status(_ control: SourceControlling) throws -> SourceStatus? {
+        let status: SourceStatus
+        do { status = try control.status() } catch {
+            guard let reason = LeaveReason(error) else { throw error }
+            note(reason)
+            return nil
+        }
+        if status.appleMusicAccessOff { note(.noMusicAccess); return nil }
+        return status
+    }
+
+    func stop(_ control: SourceControlling) throws {
+        do { try control.stop() } catch {
+            // Expected after an unconfirmed leave: still out of reach, or
+            // still without access, by its refusal or by its status. Any
+            // other refusal is a real one, from a device that can be controlled.
+            guard leftFor != nil else { throw error }
+            if LeaveReason(error) != nil { return }
+            if case SourceAppError.notAuthorized = error { return }
+            if leftFor == .noMusicAccess, (try? control.status())?.appleMusicAccessOff == true { return }
+            throw error
+        }
+    }
 }
 
 /// Points Music's AirPlay selection at the Mac itself ("Computer"). Best

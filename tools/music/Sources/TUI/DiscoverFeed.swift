@@ -638,6 +638,27 @@ func discoverTabAdmitted(selection: EffectiveSelection, hasUserToken: @autoclosu
     return hasUserToken()
 }
 
+/// Tab goes one screen on, Shift-Tab one back; any other key is not a cycle.
+func tabStep(_ key: KeyPress) -> Int? {
+    switch key {
+    case .char("\t"): return 1
+    case .shiftTab: return -1
+    default: return nil
+    }
+}
+
+/// The screen Tab (`step` 1) or Shift-Tab (-1) goes to: the next one in `tabs`
+/// that opens, round the end. Without this, Tab from Now stopped at a Discover
+/// that needs a sign-in, every time. Nil when no other screen opens.
+func tabToCycleTo(from active: SceneID, step: Int, in tabs: [SceneID], opens: (SceneID) -> Bool) -> SceneID? {
+    guard let start = tabs.firstIndex(of: active) else { return nil }
+    for hop in 1..<max(1, tabs.count) {
+        let id = tabs[((start + step * hop) % tabs.count + tabs.count) % tabs.count]
+        if opens(id) { return id }
+    }
+    return nil
+}
+
 // MARK: - Section loading, shared by both data sources
 
 /// One section read: what it found, keyed by section. Empty when it failed.

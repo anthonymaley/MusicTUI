@@ -196,7 +196,7 @@ final class SpanDACPairingSessionTests: XCTestCase {
         XCTAssertEqual(events.code.wait(timeout: .now() + 5), .success)
         handle.answer(matches: true)
         XCTAssertEqual(events.finished.wait(timeout: .now() + 5), .success)
-        XCTAssertEqual(events.result, .failure(.codesDiffer))
+        XCTAssertEqual(events.result, .failure(.notAllowed))
         XCTAssertEqual(saves, 0)
     }
 

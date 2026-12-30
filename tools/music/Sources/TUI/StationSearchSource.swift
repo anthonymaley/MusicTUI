@@ -555,6 +555,10 @@ struct SourceAppPlayback: SourcePlaying {
 /// independently of any client, and a TUI and a CLI process would each hold a
 /// different copy (Codex B3, 2026-09-13).
 struct SourceAppClient {
+    /// A client for a SpanDAC on the network has this before its source id in
+    /// `path`; the Mac's own has its socket's path.
+    static let networkPathPrefix = "spandac:"
+
     let playback: SourcePlaying
     let stationSearch: StationSearching
     let control: SourceControlling
@@ -709,6 +713,11 @@ struct SourceStatus: Equatable {
     /// Rate follow's state (`SpanDACRateFollow.swift`). Nil from an older
     /// SpanDAC, off the Mac's socket, or when the object is not readable whole.
     var rateFollow: SourceRateFollowStatus? = nil
+    /// SpanDAC has no Apple Music access (denied, restricted or not granted
+    /// yet): it answers, and refuses every command, pause and stop included.
+    /// Read whatever the licence or contract says; an absent or unknown word is
+    /// false.
+    var appleMusicAccessOff: Bool = false
 }
 
 /// The wire ops for SpanDAC's own shuffle and repeat.
@@ -1251,7 +1260,9 @@ struct SourceAppControl: SourceControlling {
                             readinessIgnoringPlayer: control.readiness(from: status, includingPlayer: false),
                             queueToken: Self.queueToken(status["queue_token"]),
                             licence: SpanDACLicenceInfo(status: status),
-                            rateFollow: SourceRateFollowStatus(status: status))
+                            rateFollow: SourceRateFollowStatus(status: status),
+                            appleMusicAccessOff: ["denied", "restricted", "not_determined"]
+                                .contains(status["authorization"] as? String ?? ""))
     }
 
     /// True only for the exact word `disconnected`; absent, null, any other
@@ -2011,7 +2022,9 @@ struct SourceAppControl: SourceControlling {
         case "authorized":     break
         case "not_determined": return .unavailable("\(companionName) has not been granted Apple Music access yet")
         case "denied":         return .unavailable("\(companionName) was denied Apple Music access")
-        case "restricted":     return .unavailable("Apple Music access is restricted on this Mac")
+        case "restricted":
+            let place = path.hasPrefix(SourceAppClient.networkPathPrefix) ? "that device" : "this Mac"
+            return .unavailable("Apple Music access is restricted on \(place)")
         default:               return .unavailable("\(companionName) could not read its Apple Music access")
         }
         let output = Self.outputInfo(from: status)

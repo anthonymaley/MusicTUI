@@ -368,9 +368,12 @@ enum SpanDACPairFailure: Equatable {
     case tooMany
     /// The iPad speaks another pairing version.
     case version
-    /// The person answered "n", the iPad answered "Not this", or the codes or
-    /// confirmations did not match: the MITM outcome and the honest mismatch
-    /// read the same, because the protocol cannot tell them apart.
+    /// The device ended it (`rejected`): its person tapped Don't Allow. The
+    /// device then makes this Mac wait a minute.
+    case notAllowed
+    /// The commitments or confirmations did not match: the MITM outcome and
+    /// the honest mismatch read the same, because the protocol cannot tell them
+    /// apart.
     case codesDiffer
     /// A step did not arrive in time.
     case timedOut
@@ -391,8 +394,9 @@ enum SpanDACPairFailure: Equatable {
         case .busy: return "\(companionName) is pairing with another Mac; try again in a moment."
         case .tooMany: return "\(companionName) asked this Mac to wait before pairing again."
         case .version: return "\(companionName) uses a different pairing version; update MusicTUI or \(companionName)."
-        case .codesDiffer: return "Codes differ; nothing was paired. Try again from \(companionName)."
-        case .timedOut: return "Pairing timed out; nothing was paired. Try again from \(companionName)."
+        case .notAllowed: return "The iPhone or iPad didn't allow this Mac; nothing was paired. Wait a minute, then press Enter on its row to try again."
+        case .codesDiffer: return "The pairing check failed; nothing was paired. Press Enter on the device's row to try again."
+        case .timedOut: return "Pairing timed out; nothing was paired. Press Enter on the device's row to try again."
         case .broken(let why): return "Pairing failed (\(why)); nothing was paired."
         case .disconnected: return "\(companionName) closed the pairing connection; nothing was paired."
         case .notSaved(let why): return "Couldn't save the pairing on this Mac (\(why)); nothing was paired."
@@ -597,8 +601,8 @@ struct SpanDACPairingController {
         case SpanDACPairMessage.Reason.closed: return .windowClosed
         case SpanDACPairMessage.Reason.busy: return .busy
         case SpanDACPairMessage.Reason.version: return .version
-        case SpanDACPairMessage.Reason.rejected, SpanDACPairMessage.Reason.commit,
-             SpanDACPairMessage.Reason.confirm: return .codesDiffer
+        case SpanDACPairMessage.Reason.rejected: return .notAllowed
+        case SpanDACPairMessage.Reason.commit, SpanDACPairMessage.Reason.confirm: return .codesDiffer
         case SpanDACPairMessage.Reason.timeout: return .timedOut
         case SpanDACPairMessage.Reason.tooMany: return .tooMany
         default: return .broken("\(companionName) aborted: \(reason)")

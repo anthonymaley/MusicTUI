@@ -601,9 +601,10 @@ final class OutputTabRenderTests: XCTestCase {
         XCTAssertEqual(text(.notPairableNow("too_many")), "asked this Mac to wait  try again shortly")
         XCTAssertEqual(text(.notPairableNow("closed")), "not ready to pair  open \(companionShortName) on it")
         XCTAssertEqual(text(.waitingForAllow(deadline: now.addingTimeInterval(112))), "Tap Allow on iPhone.  1:52 left")
-        XCTAssertEqual(spandacRowDetail(state: .waitingForAllow(deadline: now), output: nil, device: "iPhone",
-                                        isThisMac: false, now: now).secondLine,
-                       "It plays there as soon as you allow it. Nothing else to pick.")
+        let waiting = spandacRowDetail(state: .waitingForAllow(deadline: now), output: nil, device: "iPhone",
+                                       isThisMac: false, now: now)
+        XCTAssertEqual([waiting.secondLine, waiting.thirdLine],
+                       ["After you allow it, check that it is the output,", "then choose your music."])
         XCTAssertEqual(text(.forgotten), "forgot this Mac  Enter to pair again")
         XCTAssertEqual(text(.needsRepair("x")), "pairing broken  Enter to pair again")
         XCTAssertEqual(text(.notReady("plug in your DAC"), SourceOutputInfo(dac: .notConnected, name: nil, maxRateHz: nil)),

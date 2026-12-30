@@ -988,9 +988,14 @@ final class RoutingCoordinator {
     /// `dataEpoch` moves once. If the output could not be switched, data still
     /// returns to open and the output stays blocked; the result says why and
     /// the person can retry.
+    ///
+    /// `asksFirst`, read only after the output could not be left: true throws
+    /// that refusal before anything else changes, because the caller is going
+    /// to ask the person about the output first.
     @discardableResult
     func stopUsingSpanDACData(pauseOutgoing: (PlaybackMode) throws -> Bool,
-                              dropQueue: (PlaybackMode) throws -> Void) throws -> StopUsingSpanDACResult {
+                              dropQueue: (PlaybackMode) throws -> Void,
+                              asksFirst: () -> Bool = { false }) throws -> StopUsingSpanDACResult {
         try exclusively { try underOutputLock {
             if listenRefusal() != nil { throw ActionError(message: listenOutputTabRefusal) }
             let store = try dataStore()
@@ -1005,6 +1010,7 @@ final class RoutingCoordinator {
                                                pauseOutgoing: pauseOutgoing, dropQueue: dropQueue)
                     outputMoved = true
                 } catch let error as ActionError {
+                    if asksFirst() { throw error }
                     outputProblem = error.message
                 }
             }
