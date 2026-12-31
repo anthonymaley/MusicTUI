@@ -13,6 +13,25 @@ func escapeAppleScriptString(_ value: String) -> String {
         .replacingOccurrences(of: "\"", with: "\\\"")
 }
 
+/// Internal source marker for app-owned queues rooted in Music's main library.
+/// This is deliberately distinct from `"Library"`, which remains a valid user
+/// playlist name, and from `persistentIDQueueSource`. The `__musictui_` prefix
+/// is reserved for internal markers and must not be used for a user playlist.
+let mainLibraryQueueSource = "__musictui_main_library__"
+
+/// AppleScript object specifier for Music's main library. Unlike
+/// `playlist "Library"`, this does not depend on Music's display language.
+let mainLibraryAppleScriptReference = "library playlist 1"
+
+/// Address a queue source in AppleScript. Only the explicit main-library
+/// marker uses the class reference; ordinary playlist names stay quoted and
+/// escaped, including an ordinary playlist actually named `Library`.
+func appleScriptPlaylistReference(for source: String) -> String {
+    source == mainLibraryQueueSource
+        ? mainLibraryAppleScriptReference
+        : "playlist \"\(escapeAppleScriptString(source))\""
+}
+
 /// Field delimiter for multi-field AppleScript output. Track titles can
 /// legally contain `|` (the old delimiter — "Intro | Outro" shifted every
 /// field after it); the ASCII unit separator cannot appear in real names.

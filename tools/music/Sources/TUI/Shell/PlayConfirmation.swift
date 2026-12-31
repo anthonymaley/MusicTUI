@@ -85,11 +85,11 @@ private func confirmationReadScript(wanted: (playlist: String, index: Int)?) -> 
         "end try",
     ]
     if let wanted {
-        let esc = escapeAppleScriptString(wanted.playlist)
+        let reference = appleScriptPlaylistReference(for: wanted.playlist)
         lines += [
             "set wantedPID to \"\"",
             "try",
-            "    set wantedPID to persistent ID of track \(wanted.index) of playlist \"\(esc)\"",
+            "    set wantedPID to persistent ID of track \(wanted.index) of \(reference)",
             "end try",
             "return playerStateText & sepChar & currentPID & sepChar & wantedPID",
         ]

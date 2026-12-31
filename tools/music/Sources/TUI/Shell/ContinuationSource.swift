@@ -47,8 +47,8 @@ enum ContinuationSource: Equatable {
 ///
 /// The discriminator is the source's addressability, not the presence of a
 /// `displayName`. A library-sourced queue can never be meaningfully replayed by
-/// name — `play playlist "Library"` is 14k tracks — so it is bounded to the
-/// tracks it already holds, whatever it happens to be labelled.
+/// name — playing the whole main library would be 14k tracks — so it is
+/// bounded to the tracks it already holds, whatever it happens to be labelled.
 func continuationSource(for queue: AppQueue) -> ContinuationSource {
     guard isLibraryContextName(queue.playlistName) else {
         return .playlist(queue.playlistName)

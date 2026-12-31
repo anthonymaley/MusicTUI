@@ -7,7 +7,7 @@
 //
 // **Why no shared playback protocol.** The plan this replaces had Music.app and
 // the source implement one `PlaybackBackend`. Music.app's play entry points are
-// not catalogue-ID shaped (Library resolves positions in playlist "Library",
+// not catalogue-ID shaped (Library resolves positions in library playlist 1,
 // Playlists play by name and position, Discover builds containers), so a shared
 // protocol either changes how Music.app plays, breaking DoD 7, or carries
 // methods no Music.app caller uses. Each branch here is handed the code it

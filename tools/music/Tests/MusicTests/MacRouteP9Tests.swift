@@ -278,8 +278,8 @@ final class MacRouteP9Tests: XCTestCase {
         XCTAssertFalse(rig.builtAContainer, "no temporary playlist")
         XCTAssertFalse(rig.scripts.contains { $0.contains("play playlist") })
         let read = rig.scripts.first { $0.contains("persistent ID of track") }
-        XCTAssertTrue(read?.contains("track 10 of playlist \"Library\"") == true)
-        XCTAssertTrue(read?.contains("track 30 of playlist \"Library\"") == true)
+        XCTAssertTrue(read?.contains("track 10 of library playlist 1") == true)
+        XCTAssertTrue(read?.contains("track 30 of library playlist 1") == true)
         XCTAssertEqual(rig.launches.count, 1)
         XCTAssertEqual(rig.launches.first?.first, "__run-queue")
         XCTAssertEqual(rig.launches.first.flatMap(idsArgument), ids.joined(separator: ","), "in play order")
@@ -382,7 +382,7 @@ final class MacRouteP9Tests: XCTestCase {
 
     func testTheIdentityReadScriptNamesEveryIndexInOrder() {
         let s = libraryPersistentIDsScript(indices: [4, 9])
-        XCTAssertTrue(s.contains("persistent ID of track 4 of playlist \"Library\""))
+        XCTAssertTrue(s.contains("persistent ID of track 4 of library playlist 1"))
         XCTAssertLessThan(s.range(of: "track 4 ")!.lowerBound, s.range(of: "track 9 ")!.lowerBound)
         XCTAssertFalse(s.contains("make new playlist"), "read-only")
     }

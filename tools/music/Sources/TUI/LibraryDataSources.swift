@@ -2,7 +2,7 @@
 // The I/O the Library scene depends on, packaged as closures so the scene holds
 // no direct REST/AppleScript knowledge (mirrors PlaylistDataSources). The three
 // big lists (albums/songs/artists) all come from one bulk AppleScript read of
-// playlist "Library", cached per instance in a LibraryIndexCache. onPage is kept
+// library playlist 1, cached per instance in a LibraryIndexCache. onPage is kept
 // so the scene's inbox/drain code does not change; each list arrives as exactly
 // one page.
 import Foundation

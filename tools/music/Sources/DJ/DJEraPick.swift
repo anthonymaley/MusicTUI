@@ -93,7 +93,7 @@ func djPickEra(_ songs: [DJLibraryEraSong], startYear: Int, endYear: Int, genre:
 
 // MARK: - The bulk read (MusicTUI's own data)
 
-/// Seven bulk columns of every track in `playlist "Library"`, bracketed by a
+/// Seven bulk columns of every track in `library playlist 1`, bracketed by a
 /// trailing `persistent ID` re-read (`idsEnd`) so a same-count library reorder
 /// or replacement between column reads fails closed as `.misaligned`.
 func djLibraryEraScript() -> String {
@@ -101,7 +101,7 @@ func djLibraryEraScript() -> String {
     set astid to AppleScript's text item delimiters
     set fs to (ASCII character 31)
     set rs to (ASCII character 30)
-    set lib to playlist "Library"
+    set lib to library playlist 1
     set AppleScript's text item delimiters to rs
     set ids to (persistent ID of every track of lib) as text
     set ns to (name of every track of lib) as text

@@ -516,6 +516,7 @@ func classifyNativePlaylistPlayConfirm(
 struct NativePlaylistJumpSeams {
     var readState: (_ targetIndex: Int, _ timeout: TimeInterval) -> NativePlaylistState?
     var pollStep: (_ timeout: TimeInterval) -> NativePlaylistStepPoll?
+    var readMainLibraryID: () -> String? = { nil }
     var pause: (_ guardSpec: NativePlaylistCommandGuard, _ timeout: TimeInterval) -> NativePlaylistCommandOutcome
     var nextTrack: (_ guardSpec: NativePlaylistCommandGuard, _ timeout: TimeInterval) -> NativePlaylistCommandOutcome
     var previousTrack: (_ guardSpec: NativePlaylistCommandGuard, _ timeout: TimeInterval) -> NativePlaylistCommandOutcome
@@ -541,6 +542,13 @@ struct NativePlaylistJumpSeams {
             let bounded = max(0.05, min(perCallTimeout, timeout))
             return try? backend.runMusicBlocking(script, timeout: bounded)
         }
+        var cachedMainLibraryID: String?
+        let readMainLibraryID: () -> String? = {
+            if let cachedMainLibraryID { return cachedMainLibraryID }
+            let id = normalizedMainLibraryPersistentID(run(mainLibraryPlaylistIDScript(), perCallTimeout))
+            cachedMainLibraryID = id
+            return id
+        }
         return NativePlaylistJumpSeams(
             readState: { targetIndex, timeout in
                 parseNativePlaylistState(run(nativePlaylistReadScript(targetIndex: targetIndex), timeout))
@@ -548,6 +556,7 @@ struct NativePlaylistJumpSeams {
             pollStep: { timeout in
                 parseNativePlaylistStepPoll(run(nativePlaylistStepPollScript(), timeout))
             },
+            readMainLibraryID: readMainLibraryID,
             pause: { guardSpec, timeout in
                 parseNativePlaylistCommandOutcome(run(nativePlaylistGuardedPauseScript(guardSpec), timeout))
             },
@@ -641,7 +650,10 @@ func jumpInNativeCurrentPlaylist(
         state = read
     }
 
-    let cpIsLibrary = state.playlistName.isEmpty || isLibraryContextName(state.playlistName)
+    let mainLibraryID = normalizedMainLibraryPersistentID(seams.readMainLibraryID())
+    let cpIsLibrary = state.playlistName.isEmpty
+        || isLibraryContext(name: state.playlistName, playlistID: state.playlistID,
+                            mainLibraryPlaylistID: mainLibraryID)
     let contextMatches: Bool
     if !normalizedExpectedPID.isEmpty {
         contextMatches = !state.playlistID.isEmpty && state.playlistID == normalizedExpectedPID

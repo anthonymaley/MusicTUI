@@ -337,11 +337,11 @@ final class BoundedAlbumPlayTests: XCTestCase {
             return XCTFail("no build script was ever sent")
         }
         for line in buildScript.split(separator: "\n") where line.contains("duplicate track") {
-            XCTAssertTrue(line.contains("of playlist \"Library\""),
+            XCTAssertTrue(line.contains("of library playlist 1"),
                           "each seed line must duplicate from Library: \(line)")
         }
         let duplicatedIndices = Set(buildScript
-            .matches(of: try! Regex("duplicate track (\\d+) of playlist \"Library\""))
+            .matches(of: try! Regex("duplicate track (\\d+) of library playlist 1"))
             .compactMap { Int($0[1].substring ?? "") })
         XCTAssertEqual(duplicatedIndices, [10, 11, 12],
                        "only 'Kid A's own indices may be duplicated into the container")

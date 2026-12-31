@@ -123,11 +123,11 @@ extension MacRouteSongPlay {
 let macRouteSongPlayNotStarted = macRouteRunnerNotStartedMessage
 
 /// Read-only: the persistent ID of each `Library` track at `indices`, in that
-/// order, US-separated. The same `track N of playlist "Library"` addressing the
+/// order, US-separated. The same `track N of library playlist 1` addressing the
 /// container build uses. Errors (so the runner never starts) if any index is gone.
 func libraryPersistentIDsScript(indices: [Int]) -> String {
     let reads = indices
-        .map { "    set routeOut to routeOut & (persistent ID of track \($0) of playlist \"Library\") & routeSep" }
+        .map { "    set routeOut to routeOut & (persistent ID of track \($0) of library playlist 1) & routeSep" }
         .joined(separator: "\n")
     return """
     set routeSep to (ASCII character 31)

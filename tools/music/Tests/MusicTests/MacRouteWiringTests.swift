@@ -190,7 +190,7 @@ final class MacRouteWiringTests: XCTestCase {
             }),
             ("shuffle", { b, s in shufflePlayCurrent(backend: b, appQueue: s) }),
             ("bounded shuffle", { b, s in
-                shufflePlayBounded(backend: b, appQueue: s, label: "L", source: "Library", tracks: self.queue().tracks)
+                shufflePlayBounded(backend: b, appQueue: s, label: "L", source: mainLibraryQueueSource, tracks: self.queue().tracks)
             }),
         ]
         for (name, play) in paths {

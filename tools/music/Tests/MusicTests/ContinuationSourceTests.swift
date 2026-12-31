@@ -19,7 +19,7 @@ final class ContinuationSourceTests: XCTestCase {
 
     private func albumQueue() -> AppQueue {
         AppQueue(
-            playlistName: "Library",
+            playlistName: mainLibraryQueueSource,
             tracks: [
                 TrackListEntry(index: 41, name: "La Femme d'Argent", artist: "Air", isCurrent: false),
                 TrackListEntry(index: 42, name: "Sexy Boy", artist: "Air", isCurrent: false),
@@ -79,13 +79,14 @@ final class ContinuationSourceTests: XCTestCase {
     }
 
     func testBoundedQueueCarriesLabelAndSourceAsSeparateFields() {
-        // Separation, not deletion: playback still needs "Library" to issue
-        // `play track N of playlist "Library"`, but it can never be shown.
+        // Separation, not deletion: playback still needs the main-library
+        // marker to issue `play track N of library playlist 1`, but it can
+        // never be shown.
         guard case .bounded(let label, let source, let tracks) = continuationSource(for: albumQueue()) else {
             return XCTFail("expected a bounded source")
         }
         XCTAssertEqual(label, "Moon Safari")
-        XCTAssertEqual(source, "Library")
+        XCTAssertEqual(source, mainLibraryQueueSource)
         XCTAssertEqual(tracks.map(\.name), ["La Femme d'Argent", "Sexy Boy", "All I Need"])
     }
 
@@ -118,19 +119,19 @@ final class ContinuationSourceTests: XCTestCase {
         // shufflePlayPlaylist (AppQueue.swift:440) drops displayName when it
         // rebuilds. Repeating that here would re-break the label on the NEXT
         // queue-end, one continuation later.
-        let q = shuffledBoundedQueue(label: "Moon Safari", source: "Library", tracks: albumQueue().tracks)
+        let q = shuffledBoundedQueue(label: "Moon Safari", source: mainLibraryQueueSource, tracks: albumQueue().tracks)
         XCTAssertEqual(q.displayName, "Moon Safari")
         XCTAssertEqual(q.contextLabel, "Moon Safari")
     }
 
     func testShuffledBoundedQueueKeepsTheAddressableSource() {
-        let q = shuffledBoundedQueue(label: "Moon Safari", source: "Library", tracks: albumQueue().tracks)
-        XCTAssertEqual(q.playlistName, "Library")
+        let q = shuffledBoundedQueue(label: "Moon Safari", source: mainLibraryQueueSource, tracks: albumQueue().tracks)
+        XCTAssertEqual(q.playlistName, mainLibraryQueueSource)
         XCTAssertEqual(Set(q.tracks.map(\.index)), [41, 42, 43])
     }
 
     func testShuffledBoundedQueueStartsAtTheFirstTrackOfThePlayOrder() {
-        let q = shuffledBoundedQueue(label: "Moon Safari", source: "Library", tracks: albumQueue().tracks)
+        let q = shuffledBoundedQueue(label: "Moon Safari", source: mainLibraryQueueSource, tracks: albumQueue().tracks)
         XCTAssertEqual(q.currentIndex, 1)
         XCTAssertEqual(q.currentSourcePosition, q.tracks[0].index)
     }

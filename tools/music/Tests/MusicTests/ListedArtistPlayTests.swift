@@ -205,7 +205,7 @@ final class ListedArtistPlayTests: XCTestCase {
         let q = playAndSettle(fake, queue: queue, status: status) { $0.playArtist(name: "Four Tet", shuffle: false) }
         XCTAssertEqual(q?.tracks.map(\.index), [14, 13, 15], "Mix (track 1, 2), then Rounds; no appearance, variant or pre-release")
         // The queue is set just before the first track is asked to play.
-        let want = "play track 14 of playlist \"Library\""
+        let want = "play track 14 of library playlist 1"
         let log = (try? String(contentsOfFile: fake.log, encoding: .utf8)) ?? ""
         XCTAssertTrue(log.contains(want), log)
         XCTAssertEqual(status.current()?.text, "Playing 3 of 4 \u{2014} the rest aren't available yet.")

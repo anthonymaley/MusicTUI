@@ -149,7 +149,7 @@ func playBoundedContainer(name: String,
 /// resolution call this, so equivalent album requests cannot diverge.
 ///
 /// Fail closed throughout. There is deliberately no fallback to
-/// `playQueueTrack(playlist: "Library", ...)`: that is the unbounded form this
+/// `playQueueTrack(playlist: mainLibraryQueueSource, ...)`: that is the unbounded form this
 /// work exists to remove, and falling back to it would silently restore the
 /// defect after the command has promised a boundary.
 ///

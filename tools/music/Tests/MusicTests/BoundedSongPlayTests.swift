@@ -21,13 +21,12 @@ final class BoundedSongPlayTests: XCTestCase {
     }
 
     /// Every failure path below asserts this too: there is no fallback to
-    /// `play track N of playlist "Library"`, the unbounded form this work
-    /// exists to remove.
+    /// either spelling of the unbounded main-library play this work removes.
     private func assertNeverLibraryRooted(_ scripts: [String],
                                           file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertFalse(scripts.contains { $0.contains("play track") && $0.contains("playlist \"Library\"") },
-                       "song play must never fall back to the library-rooted form",
-                       file: file, line: line)
+        XCTAssertFalse(scripts.contains {
+            $0.contains("play track") && ($0.contains("playlist \"Library\"") || $0.contains("library playlist 1"))
+        }, "song play must never fall back to the library-rooted form", file: file, line: line)
     }
 
     // MARK: - Identity, the gate a count check cannot hold
