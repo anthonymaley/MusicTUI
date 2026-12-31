@@ -446,7 +446,7 @@ final class MarkedSetPlayTests: XCTestCase {
     /// not hold answers `playlistMissingReply`, as the real script does), the
     /// album's identity read and the play, and logs every script it is handed.
     /// The album read is matched first: its strict clause says `artist is`,
-    /// and it too reads `persistent ID of every track of playlist "Library"`.
+    /// and it too reads `persistent ID of every track of library playlist 1`.
     private final class ReadOnlyMusic {
         let backend: AppleScriptBackend
         private let logPath: String

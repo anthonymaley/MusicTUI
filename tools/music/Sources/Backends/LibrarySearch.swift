@@ -9,11 +9,11 @@
 
 import Foundation
 
-/// Builds the AppleScript that filters playlist "Library" by term, artist
+/// Builds the AppleScript that filters library playlist 1 by term, artist
 /// and album. term (when non-empty) matches name, artist or album; artist
 /// and album (when non-empty, from --artist/--album) each add their own
 /// clause; clauses are joined with "and". All three empty means no filter
-/// can be built, so the selector is every track of playlist "Library" with
+/// can be built, so the selector is every track of library playlist 1 with
 /// no whose clause (a caller gate stops that from reaching Music; the
 /// builder must never emit a whose with nothing after it).
 ///
@@ -42,9 +42,9 @@ func librarySearchScript(term: String, artist: String?, album: String?) -> Strin
 
     let sel: String
     if clauses.isEmpty {
-        sel = "every track of playlist \"Library\""
+        sel = "every track of library playlist 1"
     } else {
-        sel = "every track of playlist \"Library\" whose \(clauses.joined(separator: " and "))"
+        sel = "every track of library playlist 1 whose \(clauses.joined(separator: " and "))"
     }
 
     return """

@@ -54,7 +54,7 @@ extension ContainerSeed {
 func albumContainerBuildScript(name: String, indices: [Int]) -> String {
     let esc = escapeAppleScriptString(name)
     let dups = indices
-        .map { "    duplicate track \($0) of playlist \"Library\" to playlist \"\(esc)\"" }
+        .map { "    duplicate track \($0) of library playlist 1 to playlist \"\(esc)\"" }
         .joined(separator: "\n")
     return """
     make new playlist with properties {name:"\(esc)"}
@@ -75,7 +75,7 @@ func songContainerBuildScript(name: String, persistentID: String) -> String {
     let escID = escapeAppleScriptString(persistentID)
     return """
     make new playlist with properties {name:"\(esc)"}
-    repeat with t in (every track of playlist "Library" whose persistent ID is "\(escID)")
+    repeat with t in (every track of library playlist 1 whose persistent ID is "\(escID)")
         duplicate t to playlist "\(esc)"
     end repeat
     return (count of tracks of playlist "\(esc)") as text

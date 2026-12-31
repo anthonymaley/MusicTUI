@@ -237,7 +237,7 @@ final class PersistentIDReadTests: XCTestCase {
         let plain = libraryAlbumRowsScript(whereClause: clause)
         let withIDs = libraryAlbumRowsScript(whereClause: clause, persistentIDs: true)
         XCTAssertFalse(plain.contains("persistent ID"), "the existing album read must be unchanged")
-        XCTAssertTrue(withIDs.contains("persistent ID of every track of playlist \"Library\" whose \(clause)"))
+        XCTAssertTrue(withIDs.contains("persistent ID of every track of library playlist 1 whose \(clause)"))
     }
 
     func testAlbumIDReadKeepsAlbumOrderAndPlayableFilter() throws {

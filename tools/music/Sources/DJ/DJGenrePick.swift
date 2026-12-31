@@ -108,7 +108,7 @@ enum DJLibraryTiming {
     static let timeoutSeconds: TimeInterval = 60
 }
 
-/// The bulk read. One get per column of every track of playlist "Library",
+/// The bulk read. One get per column of every track of library playlist 1,
 /// coerced to text under a record separator; the played date is converted in
 /// the script to epoch seconds (this machine's `date +%s` minus the seconds
 /// since the play), so no locale-formatted date ever leaves it. A song never
@@ -121,7 +121,7 @@ func djLibraryGenreScript() -> String {
     set astid to AppleScript's text item delimiters
     set fs to (ASCII character 31)
     set rs to (ASCII character 30)
-    set lib to playlist "Library"
+    set lib to library playlist 1
     set AppleScript's text item delimiters to rs
     set ids to (persistent ID of every track of lib) as text
     set ns to (name of every track of lib) as text

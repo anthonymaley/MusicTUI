@@ -105,9 +105,10 @@ enum MacRouteScripts {
     /// Read-only: the persistent ID of the track at `position` of `playlist`,
     /// or "" when there is none.
     static func resolvePersistentID(playlist: String, position: Int) -> String {
-        """
+        let reference = appleScriptPlaylistReference(for: playlist)
+        return """
         try
-            return persistent ID of track \(position) of playlist "\(escapeAppleScriptString(playlist))"
+            return persistent ID of track \(position) of \(reference)
         end try
         return ""
         """
@@ -183,7 +184,7 @@ enum MacRouteScripts {
 /// the named playlist.
 func queueTrackPlayScript(playlist: String, position: Int) -> String {
     if playlist == persistentIDQueueSource { return persistentIDPlayScript(persistentIDOfQueueEntry(position)) }
-    return "play track \(position) of playlist \"\(escapeAppleScriptString(playlist))\""
+    return "play track \(position) of \(appleScriptPlaylistReference(for: playlist))"
 }
 
 // MARK: - the real Music.app adapter

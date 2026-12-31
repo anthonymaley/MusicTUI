@@ -126,7 +126,7 @@ final class DJGenrePickTests: XCTestCase {
 
     func testTheScriptReadsColumnsInBulkWithoutAFilter() {
         let script = djLibraryGenreScript()
-        for needle in ["playlist \"Library\"", "persistent ID of every track", "genre of every track",
+        for needle in ["library playlist 1", "persistent ID of every track", "genre of every track",
                        "played date of every track", "name of every track", "artist of every track",
                        "album of every track"] {
             XCTAssertTrue(script.contains(needle), "the bulk read lacks `\(needle)`")

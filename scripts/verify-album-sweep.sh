@@ -110,10 +110,8 @@ esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 count_user_playlists() { osascript -e 'tell application "Music" to count of user playlists'; }
 
-# NOTE: `playlist "Library"` is the English name of the built-in library
-# playlist. On a non-English Music.app this read fails and the gate aborts
-# rather than silently skipping the track-count assertion.
-count_library_tracks() { osascript -e 'tell application "Music" to count of tracks of playlist "Library"'; }
+# Address the built-in library by class, not by its localized display name.
+count_library_tracks() { osascript -e 'tell application "Music" to count of tracks of library playlist 1'; }
 
 count_named() {
     osascript -e "tell application \"Music\" to count of (every user playlist whose name is \"$(esc "$1")\")"

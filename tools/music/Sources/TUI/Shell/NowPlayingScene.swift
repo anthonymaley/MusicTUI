@@ -143,6 +143,9 @@ final class NowPlayingScene: Scene {
     private var wantsPlaylists = false
     private var rawContextNameNow = ""       // raw Music.app context name from the latest snapshot
     private var rawContextPlaylistIDNow: String? = nil  // uppercase persistent ID of Music.app's native current playlist
+    /// Explicit for native poller snapshots; nil preserves the legacy name
+    /// fallback for manually constructed/older snapshots.
+    private var contextIsLibraryNow: Bool? = nil
     /// Sticky Discover ownership for the currently displayed native context:
     /// latched when the displayed playlist was seen in `watchedDiscoverHexes`
     /// (or carries a temp prefix) so watcher expiry before Enter executes can
@@ -291,6 +294,7 @@ final class NowPlayingScene: Scene {
     private var lastPaintedUpNextStamp: (epoch: Int, dataEpoch: Int)? = nil
     private var lastPaintedRawContextName: String = ""
     private var lastPaintedContextPlaylistID: String? = nil
+    private var lastPaintedContextIsLibrary: Bool? = nil
     private var lastPaintedContextIsDiscover: Bool = false
     private var displayedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
     private var lastPaintedAppQueueProvenance: SnapshotQueueProvenance = .unspecified
@@ -463,6 +467,7 @@ final class NowPlayingScene: Scene {
         lastPaintedUpNextStamp = nil
         lastPaintedRawContextName = ""
         lastPaintedContextPlaylistID = nil
+        lastPaintedContextIsLibrary = nil
         lastPaintedContextIsDiscover = false
         lastPaintedAppQueueProvenance = .unspecified
         lastPaintedSnapshotIsBridge = false
@@ -554,6 +559,7 @@ final class NowPlayingScene: Scene {
         let contextChanged = nextRawContext != rawContextNameNow || normalizedNextPID != rawContextPlaylistIDNow
         rawContextNameNow = nextRawContext
         rawContextPlaylistIDNow = normalizedNextPID
+        contextIsLibraryNow = snapshot.contextIsLibrary
         let currentlyWatched = normalizedNextPID.map { watchedDiscoverHexes().contains($0) } ?? false
         if contextChanged {
             displayedContextIsDiscover = isTempPlaylistName(nextRawContext) || currentlyWatched
@@ -663,6 +669,7 @@ final class NowPlayingScene: Scene {
                 || displayedQueueToken != lastPaintedUpNextToken
                 || rawContextNameNow != lastPaintedRawContextName
                 || rawContextPlaylistIDNow != lastPaintedContextPlaylistID
+                || contextIsLibraryNow != lastPaintedContextIsLibrary
                 || displayedAppQueueProvenance != lastPaintedAppQueueProvenance
                 || displayedSnapshotIsBridge != lastPaintedSnapshotIsBridge
             let liveRouteStale = stampChanged
@@ -676,6 +683,7 @@ final class NowPlayingScene: Scene {
                 lastPaintedUpNextStamp = nil
                 lastPaintedRawContextName = ""
                 lastPaintedContextPlaylistID = nil
+                lastPaintedContextIsLibrary = nil
                 lastPaintedContextIsDiscover = false
                 lastPaintedAppQueueProvenance = .unspecified
                 lastPaintedSnapshotIsBridge = false
@@ -794,7 +802,8 @@ final class NowPlayingScene: Scene {
         if geniusActive,
            geniusShouldClear(elapsedSinceTrigger: now.timeIntervalSince(geniusTriggeredAt),
                              hasAppQueue: appQueue.read() != nil,
-                             contextName: contextNameNow) {
+                             contextName: contextNameNow,
+                             contextIsLibrary: contextIsLibraryNow) {
             geniusActive = false
             changed = true
         }
@@ -895,6 +904,7 @@ final class NowPlayingScene: Scene {
         lastPaintedUpNextStamp = nil
         lastPaintedRawContextName = ""
         lastPaintedContextPlaylistID = nil
+        lastPaintedContextIsLibrary = nil
         lastPaintedContextIsDiscover = false
         lastPaintedAppQueueProvenance = .unspecified
         lastPaintedSnapshotIsBridge = false
@@ -1240,6 +1250,7 @@ final class NowPlayingScene: Scene {
                         .trimmingCharacters(in: .whitespacesAndNewlines)
                         .uppercased()
                     lastPaintedContextPlaylistID = (paintedPID?.isEmpty == false) ? paintedPID : nil
+                    lastPaintedContextIsLibrary = snapshot.contextIsLibrary
                     let paintedWatched = lastPaintedContextPlaylistID.map { watchedDiscoverHexes().contains($0) } ?? false
                     lastPaintedContextIsDiscover = displayedContextIsDiscover || isTempPlaylistName(snapshot.contextName) || paintedWatched
                     // Carry the snapshot's own poller-captured provenance — NEVER resample
@@ -1494,8 +1505,8 @@ final class NowPlayingScene: Scene {
         switch action {
         case .shuffle:
             // A bounded album/artist queue shuffles the tracks it already holds:
-            // its source is the library, and `play playlist "Library"` is 14k
-            // tracks, not the album that just ended. A real playlist still
+            // its source is the main library, and playing that whole library
+            // would be 14k tracks, not the album that just ended. A real playlist still
             // shuffles by name through the existing bulk-fetch path, which must
             // stay off the input loop.
             let source = continuationSourceNow()
@@ -1756,6 +1767,7 @@ final class NowPlayingScene: Scene {
                lastPaintedUpNextToken == displayedQueueToken,
                lastPaintedRawContextName == rawContextNameNow,
                lastPaintedContextPlaylistID == rawContextPlaylistIDNow,
+               lastPaintedContextIsLibrary == contextIsLibraryNow,
                let index = hit.hitIndex(col: event.col, row: event.row),
                index < rows.count,
                index < lastPaintedUpNextRows.count {
@@ -1771,7 +1783,8 @@ final class NowPlayingScene: Scene {
                                              snapshotIsBridge: lastPaintedSnapshotIsBridge,
                                              expectedRawContext: lastPaintedRawContextName,
                                              expectedContextPlaylistID: lastPaintedContextPlaylistID,
-                                             expectedContextIsDiscover: lastPaintedContextIsDiscover)
+                                             expectedContextIsDiscover: lastPaintedContextIsDiscover,
+                                             expectedContextIsLibrary: lastPaintedContextIsLibrary)
                 }
                 gridFocused = false
                 cursor = index
@@ -2030,7 +2043,8 @@ final class NowPlayingScene: Scene {
                                      snapshotIsBridge: displayedSnapshotIsBridge,
                                      expectedRawContext: rawContextNameNow,
                                      expectedContextPlaylistID: rawContextPlaylistIDNow,
-                                     expectedContextIsDiscover: displayedContextIsDiscover)
+                                     expectedContextIsDiscover: displayedContextIsDiscover,
+                                     expectedContextIsLibrary: contextIsLibraryNow)
         case .char("l"):
             guard askMatrix(.loveTrack) else { return .redraw }
             // Toggle favorite on the current track (macOS 26: `favorited`, the
@@ -2081,7 +2095,8 @@ final class NowPlayingScene: Scene {
                                    snapshotIsBridge: Bool,
                                    expectedRawContext: String,
                                    expectedContextPlaylistID: String?,
-                                   expectedContextIsDiscover: Bool) -> SceneAction {
+                                   expectedContextIsDiscover: Bool,
+                                   expectedContextIsLibrary: Bool? = nil) -> SceneAction {
         guard rowIndex >= 0, rowIndex < rows.count else { return .none }
         guard snapshotMatchesLiveRoute(isBridge: snapshotIsBridge, snapshotStamp: displayedSnapshotRoutingStamp) else {
             return .none
@@ -2211,7 +2226,11 @@ final class NowPlayingScene: Scene {
                             }
                         }
                     }
-                    if !rawContext.isEmpty, !isLibraryContextName(rawContext) {
+                    // The poller has already folded identity and any main-ID
+                    // failure fallback into this flag. Only legacy/manual
+                    // snapshots (nil) need the old name-based classification.
+                    let rawContextIsLibrary = expectedContextIsLibrary ?? isLibraryContextName(rawContext)
+                    if !rawContext.isEmpty, !rawContextIsLibrary {
                         let tracks = fetchPlaylistTracks(backend: backend, playlist: rawContext)
                         if row.index >= 1, row.index <= tracks.count,
                            trackKey(title: tracks[row.index - 1].name, artist: tracks[row.index - 1].artist)

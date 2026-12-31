@@ -148,7 +148,7 @@ func playViaMusicApp(args: [String], playlist: String?, album: String?, song: St
             // Bounded album play: build a temp container and play it with the
             // bounded `play playlist` form, then let a detached one shot watcher
             // remove the container. Fail closed: no fallback to the unbounded
-            // `play track N of playlist "Library"` this replaces.
+            // `play track N of library playlist 1` this replaces.
             // nil is a read that did not answer, not an album that isn't
             // there: say so rather than "No albums found".
             guard let rows = fetchLibraryAlbumRows(
@@ -456,7 +456,7 @@ func playBoundedSongLive(backend: AppleScriptBackend, title: String, artist: Str
         },
         readIdentifier: { index in
             let raw = try? backend.runMusicBlocking(
-                    "return persistent ID of track \(index) of playlist \"Library\"")
+                    "return persistent ID of track \(index) of library playlist 1")
             let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines)
             return (trimmed?.isEmpty ?? true) ? nil : trimmed
         },
@@ -483,7 +483,7 @@ func playSongBoundedOrReportFailure(backend: AppleScriptBackend,
 
 // `playLocalSong` was deleted here in 3.12.x. It selected a song exactly as
 // `localSongWhereClause` plus `firstPlayablePosition` still do, and then played
-// it with `playQueueTrack(playlist: "Library", position:)`, which left the rest
+// it with `playQueueTrack(playlist: mainLibraryQueueSource, position:)`, which left the rest
 // of the library queued behind a single requested song. Every entry now routes
 // through `playBoundedSongLive`, and the function is gone rather than merely
 // unused so the COMPILER is the gate: nothing can call the library-rooted form
@@ -573,7 +573,7 @@ func libraryRowsMatchingTitle(run: ScriptRunner, title: String) -> [LibraryRowId
     let script = """
     set fs to (ASCII character 31)
     set rs to (ASCII character 30)
-    set matches to (every track of playlist "Library" whose name contains "\(esc)")
+    set matches to (every track of library playlist 1 whose name contains "\(esc)")
     set out to ((count of matches) as text) & rs
     repeat with t in matches
         try

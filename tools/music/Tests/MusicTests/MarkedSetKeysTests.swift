@@ -168,8 +168,8 @@ final class MarkedSetKeysTests: XCTestCase {
         XCTAssertEqual(r.scene.handle(.char("p")), .push(.nowPlaying))
         r.actions.waitUntilIdle()
         XCTAssertEqual(r.resolved.all, ["Moon Safari"], "the highlighted album, as today")
-        XCTAssertEqual(r.store.read()?.playlistName, "Library", "today's position-addressed album queue")
-        XCTAssertTrue(r.fake.playScripts.allSatisfy { $0.contains("play track 41 of playlist \"Library\"") },
+        XCTAssertEqual(r.store.read()?.playlistName, mainLibraryQueueSource, "today's position-addressed album queue")
+        XCTAssertTrue(r.fake.playScripts.allSatisfy { $0.contains("play track 41 of library playlist 1") },
                       r.fake.playScripts.joined(separator: "\n---\n"))
         XCTAssertTrue(marks.isEmpty)
     }

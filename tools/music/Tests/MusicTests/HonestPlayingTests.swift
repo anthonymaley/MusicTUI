@@ -659,7 +659,7 @@ final class HonestPlayingTests: XCTestCase {
         scene.playAlbum(title: "Moon Safari", artist: "Air", shuffle: false)
         actions.waitUntilIdle()
         rig.runJobs()
-        XCTAssertEqual(rig.targets.first, .position(playlist: "Library", index: 41))
+        XCTAssertEqual(rig.targets.first, .position(playlist: mainLibraryQueueSource, index: 41))
         rig.runJobs()
         XCTAssertEqual(rig.posts, [playNotStartedWarning("Moon Safari")])
         XCTAssertEqual(store.read()?.currentIndex, 1, "the queue is kept")

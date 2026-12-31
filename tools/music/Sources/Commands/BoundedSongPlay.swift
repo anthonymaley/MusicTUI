@@ -63,7 +63,7 @@ func boundedContainerName(title: String, uuid: String) -> String {
 /// which is what makes the container confirmable by identity.
 ///
 /// Fail closed at every step. There is deliberately no fallback to
-/// `playQueueTrack(playlist: "Library", ...)`: that is the unbounded form this
+/// `playQueueTrack(playlist: mainLibraryQueueSource, ...)`: that is the unbounded form this
 /// work removes, and falling back to it would silently restore the defect.
 func playBoundedSong(title: String,
                      rows: [LibraryAlbumRow],

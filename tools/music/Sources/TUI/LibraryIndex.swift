@@ -1,5 +1,5 @@
 // tools/music/Sources/TUI/LibraryIndex.swift
-// One bulk AppleScript read of playlist "Library" replaces the three
+// One bulk AppleScript read of library playlist 1 replaces the three
 // paginated REST walks onAlbums/onSongs/onArtists/onArtistAlbums used to
 // need. Measured 2026-08-28 on this library: six column gets, joined by text
 // item delimiters, read all 14,223 tracks in 0.85s. A per-row repeat loop
@@ -10,7 +10,7 @@
 
 import Foundation
 
-/// One track of playlist "Library", as read by the bulk script. persistentID is
+/// One track of library playlist 1, as read by the bulk script. persistentID is
 /// Music's own stable track id (the Songs list id); cloudStatus is the enum as
 /// text (seen live: subscription, uploaded, unknown, matched, purchased,
 /// "no longer available").
@@ -28,7 +28,7 @@ struct LibraryTrackRow: Equatable {
 /// `set rs to (ASCII character 30)`.
 let asRowSep: Character = "\u{001E}"
 
-/// The bulk read. Six column gets of every track of playlist "Library",
+/// The bulk read. Six column gets of every track of library playlist 1,
 /// each coerced to text under a record separator delimiter, then joined by
 /// the field separator. Measured 2026-08-28: 0.85s for 14,223 tracks. A
 /// per-row repeat loop building the same payload measured 26s, and REST
@@ -41,7 +41,7 @@ func libraryBulkReadScript() -> String {
     set astid to AppleScript's text item delimiters
     set fs to (ASCII character 31)
     set rs to (ASCII character 30)
-    set lib to playlist "Library"
+    set lib to library playlist 1
     set AppleScript's text item delimiters to rs
     set ids to (persistent ID of every track of lib) as text
     set ns to (name of every track of lib) as text
@@ -234,7 +234,7 @@ struct LibraryCover: Equatable {
 func libraryTrackArtworkScript(persistentID: String, path: String) -> String {
     """
     try
-        set hits to (every track of playlist "Library" whose persistent ID is "\(escapeAppleScriptString(persistentID))")
+        set hits to (every track of library playlist 1 whose persistent ID is "\(escapeAppleScriptString(persistentID))")
         if (count of hits) > 0 then
             set artworks_ to artworks of item 1 of hits
             if (count of artworks_) > 0 then

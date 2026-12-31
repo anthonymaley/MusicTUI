@@ -99,6 +99,10 @@ final class PlaybackPoller {
     private var lastPollRoutingStamp: (epoch: Int, dataEpoch: Int)? = nil
     private var contextName = ""
     private var contextPlaylistID: String? = nil
+    /// Explicit for native context reads; nil for app/album fallbacks so their
+    /// legacy name-based behavior remains unchanged.
+    private var contextIsLibrary: Bool? = nil
+    private var mainLibraryPlaylistID: String? = nil
     private var artLines: [String] = []
     // Raw temp-file path backing `artLines` (extractArtwork()'s fixed path),
     // kept alongside it for the Now tab's kitty-graphics path — set/cleared at
@@ -520,11 +524,22 @@ final class PlaybackPoller {
         finished.signal()
     }
 
+    /// Cache only successful identity reads; a transient failure is retried on
+    /// the next native-context poll rather than pinned for the session.
+    private func mainLibraryID() -> String? {
+        if let mainLibraryPlaylistID { return mainLibraryPlaylistID }
+        guard let raw = try? backend.runMusicBlocking(mainLibraryPlaylistIDScript(), timeout: 5) else { return nil }
+        let id = normalizedMainLibraryPersistentID(raw)
+        mainLibraryPlaylistID = id
+        return id
+    }
+
     /// The current working state as a publishable snapshot.
     private func snapshot(outcome: PollOutcome) -> NowPlayingSnapshot {
         NowPlayingSnapshot(
             outcome: outcome, history: history, surrounding: surrounding,
             contextName: contextName, contextPlaylistID: contextPlaylistID,
+            contextIsLibrary: contextIsLibrary,
             artLines: artLines, artPath: artPath,
             queueEnded: qEnded, endedSource: endedSource,
             endedTrack: endedTrack, endedArtist: endedArtist, endedArtLines: endedArtLines,
@@ -544,20 +559,26 @@ final class PlaybackPoller {
             surroundingQueueProvenance = .appQueue(aqID)
             contextName = w.name
             contextPlaylistID = nil
+            contextIsLibrary = nil
             lastContext = nil
         } else {
-            let ctx = pollContextQueue(np: np, backend: backend)
+            let mainID = mainLibraryID()
+            let ctx = pollContextQueue(np: np, backend: backend,
+                                       mainLibraryPlaylistID: mainID)
             if ctx.tracks.isEmpty {
                 surrounding = pollAlbumTracks(for: np, backend: backend)
                 surroundingQueueProvenance = .native
                 contextName = np.album
                 contextPlaylistID = nil
+                contextIsLibrary = nil
                 lastContext = nil
             } else {
                 surrounding = ctx.tracks
                 surroundingQueueProvenance = .native
                 contextName = ctx.name
                 contextPlaylistID = ctx.playlistID
+                contextIsLibrary = isLibraryContext(name: ctx.name, playlistID: ctx.playlistID,
+                                                    mainLibraryPlaylistID: mainID)
                 lastContext = ctx
             }
         }
@@ -880,17 +901,17 @@ final class PlaybackPoller {
                 // Queue-end detection: prev playlist's last track ended naturally
                 // and we flipped to library autoplay.
                 let fired = detectQueueEnd(
-                    prevWasRealPlaylist: prevCtx.map { !isLibraryContextName($0.name) && !$0.name.isEmpty } ?? false,
+                    prevWasRealPlaylist: prevCtx.map { !$0.isLibrary && !$0.name.isEmpty } ?? false,
                     prevAtLastTrack: prevCtx.map { $0.total > 0 && $0.currentIndex >= $0.total } ?? false,
                     prevNaturalEnd: prevNatural,
-                    nowIsLibraryAutoplay: isLibraryContextName(contextName))
+                    nowIsLibraryAutoplay: contextIsLibrary ?? isLibraryContextName(contextName))
                 if fired {
                     qEnded = true
                     endedSource = prevCtx.map { .playlist($0.name) }
                     endedTrack = prevTrack
                     endedArtist = prevArtist
                     endedArtLines = prevArt
-                } else if !isLibraryContextName(contextName) {
+                } else if !(contextIsLibrary ?? isLibraryContextName(contextName)) {
                     // Re-entered a real context — clear any prior end-of-queue offer.
                     qEnded = false
                 }
@@ -973,7 +994,7 @@ final class PlaybackPoller {
             if !qEnded,
                lastDuration > 0, lastPosition >= lastDuration - 12,
                let ctx = lastContext,
-               !isLibraryContextName(ctx.name), !ctx.name.isEmpty,
+               !ctx.isLibrary, !ctx.name.isEmpty,
                ctx.total > 0, ctx.currentIndex >= ctx.total {
                 qEnded = true
                 endedSource = .playlist(ctx.name)

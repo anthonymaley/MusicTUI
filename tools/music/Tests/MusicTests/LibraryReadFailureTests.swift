@@ -42,8 +42,8 @@ final class LibraryReadFailureTests: XCTestCase {
     /// strict-then-loose fallbacks stop falling back.
     func testEmptyGuardPrecedesTheFirstBulkGet() throws {
         let script = libraryAlbumRowsScript(whereClause: "artist is \"A\"")
-        let guardRange = try XCTUnwrap(script.range(of: "if (count of (every track of playlist \"Library\" whose artist is \"A\")) is 0 then return \"\""))
-        let firstGet = try XCTUnwrap(script.range(of: "(index of every track of playlist \"Library\" whose artist is \"A\")"))
+        let guardRange = try XCTUnwrap(script.range(of: "if (count of (every track of library playlist 1 whose artist is \"A\")) is 0 then return \"\""))
+        let firstGet = try XCTUnwrap(script.range(of: "(index of every track of library playlist 1 whose artist is \"A\")"))
         XCTAssertLessThan(guardRange.lowerBound, firstGet.lowerBound)
     }
 
@@ -56,7 +56,7 @@ final class LibraryReadFailureTests: XCTestCase {
         func at(_ needle: String) throws -> String.Index {
             try XCTUnwrap(script.range(of: needle), "missing: \(needle)").lowerBound
         }
-        let hits = "every track of playlist \"Library\" whose artist is \"A\""
+        let hits = "every track of library playlist 1 whose artist is \"A\""
         let countGuard = try at("if (count of (\(hits))) is 0 then return \"\"")
         let before = try at("set idsBefore to (database ID of \(hits))")
         let firstColumn = try at("set ixs to (index of \(hits))")

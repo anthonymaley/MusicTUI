@@ -18,9 +18,9 @@ final class AlbumContainerBuilderTests: XCTestCase {
         let s = albumContainerBuildScript(name: "__album__ U — Moon Safari", indices: [3, 7, 11])
         let expected = """
         make new playlist with properties {name:"__album__ U — Moon Safari"}
-            duplicate track 3 of playlist "Library" to playlist "__album__ U — Moon Safari"
-            duplicate track 7 of playlist "Library" to playlist "__album__ U — Moon Safari"
-            duplicate track 11 of playlist "Library" to playlist "__album__ U — Moon Safari"
+            duplicate track 3 of library playlist 1 to playlist "__album__ U — Moon Safari"
+            duplicate track 7 of library playlist 1 to playlist "__album__ U — Moon Safari"
+            duplicate track 11 of library playlist 1 to playlist "__album__ U — Moon Safari"
         return (count of tracks of playlist "__album__ U — Moon Safari") as text
         """
         XCTAssertEqual(s, expected)
@@ -31,9 +31,9 @@ final class AlbumContainerBuilderTests: XCTestCase {
     func testBuildScriptCreatesThenDuplicatesEachIndexInOneScript() {
         let s = albumContainerBuildScript(name: containerName, indices: [3, 7, 11])
         XCTAssertTrue(s.contains("make new playlist"))
-        XCTAssertTrue(s.contains("duplicate track 3 of playlist \"Library\""))
-        XCTAssertTrue(s.contains("duplicate track 7 of playlist \"Library\""))
-        XCTAssertTrue(s.contains("duplicate track 11 of playlist \"Library\""))
+        XCTAssertTrue(s.contains("duplicate track 3 of library playlist 1"))
+        XCTAssertTrue(s.contains("duplicate track 7 of library playlist 1"))
+        XCTAssertTrue(s.contains("duplicate track 11 of library playlist 1"))
         XCTAssertTrue(s.contains("count of tracks"))
     }
 

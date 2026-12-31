@@ -15,17 +15,17 @@ func libraryTrackLookupScript(title: String, artist: String) -> String {
     // pass an empty string.
     guard !artist.isEmpty else {
         return """
-        set results to (every track of playlist "Library" whose name is "\(t)")
+        set results to (every track of library playlist 1 whose name is "\(t)")
         if (count of results) = 0 then
-            set results to (every track of playlist "Library" whose name contains "\(t)")
+            set results to (every track of library playlist 1 whose name contains "\(t)")
         end if
         """
     }
     let a = escapeAppleScriptString(artist)
     return """
-    set results to (every track of playlist "Library" whose name is "\(t)" and artist is "\(a)")
+    set results to (every track of library playlist 1 whose name is "\(t)" and artist is "\(a)")
     if (count of results) = 0 then
-        set results to (every track of playlist "Library" whose name contains "\(t)" and artist contains "\(a)")
+        set results to (every track of library playlist 1 whose name contains "\(t)" and artist contains "\(a)")
     end if
     """
 }

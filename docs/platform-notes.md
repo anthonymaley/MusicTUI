@@ -831,6 +831,26 @@ This matters to any script that reads `stopped` as the idle state and `paused` a
 a user who is listening and has paused. An idle Music.app reports the second, and
 `stop` will not move it to the first.
 
+## The main library's display name is localized
+
+Observed 2026-12-30 on macOS 27.3 (26C60), with Music.app in French and
+MusicTUI 3.31.0. `name of library playlist 1` returned `Bibliothèque`.
+Addressing the same library as `playlist "Library"` threw -1728, while
+`library playlist 1` returned 12,887 tracks and filtered `whose` reads worked.
+The Library tab consequently reported `Couldn't read the Music library`.
+
+**Workaround:** address the main library as `library playlist 1`, never by its
+localized display name. Keep ordinary user playlists quoted by name. Queue
+sources need an explicit internal main-library marker so a user playlist actually
+named `Library` is not redirected to the main library. Context recognition should
+likewise compare persistent IDs with `library playlist 1`, using the name only
+when the ID is unreadable.
+
+Old persisted queues are deliberately not rewritten automatically: a saved plain
+`Library` can be either the old main-library marker or a real user playlist.
+New queues use the explicit marker; automatically retargeting an ambiguous saved
+name could play the wrong container.
+
 ## Corrections
 
 If any of this is wrong or has changed in a later macOS release, please open an issue.

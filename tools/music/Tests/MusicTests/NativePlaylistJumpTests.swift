@@ -34,6 +34,7 @@ final class NativePlaylistJumpTests: XCTestCase {
 
     private final class FakeNativePlayer {
         var state: NativePlaylistState?
+        var mainLibraryID: String? = nil
         var polls: [NativePlaylistStepPoll?] = []
         var commands: [String] = []
         var timeoutsSeen: [(String, TimeInterval)] = []
@@ -93,6 +94,7 @@ final class NativePlaylistJumpTests: XCTestCase {
                     }
                     return nil
                 },
+                readMainLibraryID: { self.mainLibraryID },
                 pause: { g, timeout in
                     self.record("pause", g, timeout)
                     return self.take(&self.pauseOutcomes)
@@ -885,6 +887,59 @@ final class NativePlaylistJumpTests: XCTestCase {
         XCTAssertEqual(player.commands, ["readState"])
     }
 
+    func testLibraryNameFallbackWhenMainIdentityUnavailableRefusesEvenWithCurrentID() {
+        let player = FakeNativePlayer()
+        player.mainLibraryID = nil
+        player.state = makeState(
+            playerState: "playing", shuffleEnabled: false, playlistID: "LIBRARYPID",
+            playlistName: "Library", currentIndex: 1, currentTrackID: "L1",
+            totalTracks: 2, targetTitle: "Track 2", targetArtist: "Artist 2",
+            targetTrackID: "L2"
+        )
+
+        let result = jumpInNativeCurrentPlaylist(
+            expectedPlaylistID: nil,
+            expectedRawContext: "Library",
+            displayContext: "Library",
+            targetIndex: 2,
+            expectedTitle: "Track 2",
+            expectedArtist: "Artist 2",
+            seams: player.seams()
+        )
+
+        XCTAssertEqual(result, .notInCurrentPlaylist)
+        XCTAssertEqual(player.commands, ["readState"],
+                       "an identity read failure must not turn the main library into a name-matched playlist jump")
+    }
+
+    func testOrdinaryPlaylistNamedLibraryRemainsJumpableWhenIdentityIsKnown() {
+        let player = FakeNativePlayer()
+        player.mainLibraryID = "MAINLIBRARYPID"
+        player.state = makeState(
+            playerState: "paused", shuffleEnabled: false, playlistID: "USERPLAYLISTPID",
+            playlistName: "Library", currentIndex: 1, currentTrackID: "T1",
+            totalTracks: 1, targetTitle: "Only Song", targetArtist: "Artist",
+            targetTrackID: "T1"
+        )
+        player.polls = [
+            NativePlaylistStepPoll(playerState: "playing", playlistID: "USERPLAYLISTPID",
+                                   playlistName: "Library", currentIndex: 1, currentTrackID: "T1"),
+        ]
+
+        let result = jumpInNativeCurrentPlaylist(
+            expectedPlaylistID: nil,
+            expectedRawContext: "Library",
+            displayContext: "Library",
+            targetIndex: 1,
+            expectedTitle: "Only Song",
+            expectedArtist: "Artist",
+            seams: player.seams()
+        )
+
+        XCTAssertEqual(result, .jumped)
+        XCTAssertTrue(player.commands.contains("restartAndPlay"))
+    }
+
     // MARK: - Watcher & Integrated Jump Lifecycle
 
     func testDiscoverCopyWatcherExposesWatchedHexesAndClearsOnEnd() {
@@ -1027,6 +1082,41 @@ final class NativePlaylistJumpTests: XCTestCase {
             nativePlaylistJump: nativePlayer.seams()
         )
         return (scene, appQueue, status, actions, recorder)
+    }
+
+    /// Extract the 1-based terminal row where `needle` was painted via `ESC[row;colH`.
+    private func nativeJumpPaintedRow(containing needle: String, in ansi: String) -> Int? {
+        var currentRow: Int?
+        var i = ansi.startIndex
+        var lineBuf = ""
+        while i < ansi.endIndex {
+            if ansi[i] == "\u{1B}" {
+                let next = ansi.index(after: i)
+                if next < ansi.endIndex, ansi[next] == "[" {
+                    var j = ansi.index(after: next)
+                    while j < ansi.endIndex, !(ansi[j] >= "@" && ansi[j] <= "~") {
+                        j = ansi.index(after: j)
+                    }
+                    if j < ansi.endIndex {
+                        let seq = String(ansi[ansi.index(after: next)...j])
+                        if seq.hasSuffix("H") {
+                            if let r = currentRow, lineBuf.contains(needle) { return r }
+                            lineBuf = ""
+                            let coords = seq.dropLast().split(separator: ";")
+                            if let first = coords.first, let r = Int(first) {
+                                currentRow = r
+                            }
+                        }
+                        i = ansi.index(after: j)
+                        continue
+                    }
+                }
+            }
+            lineBuf.append(ansi[i])
+            i = ansi.index(after: i)
+        }
+        if let r = currentRow, lineBuf.contains(needle) { return r }
+        return nil
     }
 
     private func pressUpNextRow(_ scene: NowPlayingScene, snapshot: NowPlayingSnapshot, downPresses: Int, actions: ActionRunner) {
@@ -1588,6 +1678,52 @@ final class NativePlaylistJumpTests: XCTestCase {
         XCTAssertTrue(h.recorder.calls.contains { $0.contains("play item 1 of results") })
         XCTAssertEqual(player.commands, ["readState"])
         XCTAssertNil(h.status.current())
+    }
+
+    func testNowPlayingMouseActivationUsesPaintedLibraryIdentity() throws {
+        let player = FakeNativePlayer()
+        player.mainLibraryID = "LIBRARYPID"
+        player.state = nil // a broken mouse path falls through after its read fails
+        let h = makeSceneHarness(
+            responseShellBody: """
+            case "$body" in
+                *"play item 1 of results"*) printf 'PLAYED\\n'; exit 0 ;;
+                *) exit 1 ;;
+            esac
+            """,
+            watchedHexes: { [] },
+            nativePlayer: player
+        )
+        let np = NowPlayingState(track: "Track 1", artist: "Artist 1", album: "Album",
+                                 duration: 180, position: 5, state: "playing")
+        let snap = NowPlayingSnapshot(
+            outcome: .active(np),
+            history: [],
+            surrounding: [
+                TrackListEntry(index: 1, name: "Track 1", artist: "Artist 1", isCurrent: true, album: "Album"),
+                TrackListEntry(index: 2, name: "Track 2", artist: "Artist 2", isCurrent: false, album: "Album"),
+            ],
+            contextName: "Bibliothèque",
+            contextPlaylistID: "LIBRARYPID",
+            contextIsLibrary: true,
+            appQueueProvenance: .native
+        )
+        let frame = shellLayout(width: 110, height: 34)
+        _ = h.scene.tick(snapshot: snap)
+        let rendered = h.scene.render(frame: frame, snapshot: snap)
+        let listX = 3 + nowPlayingLeftWidth(frameWidth: frame.width) + 2
+        let track2Row = try XCTUnwrap(nativeJumpPaintedRow(containing: "Track 2", in: rendered))
+        let click = MouseEvent(kind: .leftClick, col: listX + 2, row: track2Row)
+
+        // First click selects the row; the second activates it, just like Enter.
+        XCTAssertEqual(h.scene.handleMouse(click, frame: frame), .redraw)
+        XCTAssertEqual(h.scene.handleMouse(click, frame: frame), .redraw)
+        h.actions.waitUntilIdle()
+
+        XCTAssertFalse(h.recorder.calls.contains { $0.contains("playlist \"Bibliothèque\"") },
+                       "mouse activation must not fetch the main library by its localized/ambiguous name")
+        XCTAssertTrue(h.recorder.calls.contains { $0.contains("play item 1 of results") })
+        XCTAssertTrue(player.commands.isEmpty, "the library path should not start a native playlist jump")
     }
 
     // MARK: - AppleScript Compilation Verification

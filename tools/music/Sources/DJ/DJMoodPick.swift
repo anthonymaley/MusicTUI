@@ -283,7 +283,7 @@ func djPickMood(_ songs: [DJLibraryMoodSong], mood: DJMood, genre: String?,
 
 // MARK: - The bulk read (MusicTUI's own data)
 
-/// Nine bulk columns of every track in `playlist "Library"`, bracketed by a
+/// Nine bulk columns of every track in `library playlist 1`, bracketed by a
 /// trailing `persistent ID` re-read (`idsEnd`) so a same-count library reorder
 /// or replacement between column reads fails closed as `.misaligned`.
 func djLibraryMoodScript() -> String {
@@ -291,7 +291,7 @@ func djLibraryMoodScript() -> String {
     set astid to AppleScript's text item delimiters
     set fs to (ASCII character 31)
     set rs to (ASCII character 30)
-    set lib to playlist "Library"
+    set lib to library playlist 1
     set AppleScript's text item delimiters to rs
     set ids to (persistent ID of every track of lib) as text
     set ns to (name of every track of lib) as text

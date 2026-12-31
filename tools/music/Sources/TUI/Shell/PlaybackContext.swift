@@ -9,21 +9,36 @@ struct ContextQueue {
     let total: Int
     let tracks: [TrackListEntry]   // index = real position in the current playlist
     let playlistID: String?        // uppercase persistent ID of current playlist, when readable
+    /// Normalized identity of Music's main library for this read. Nil means the
+    /// identity read was unavailable, so the legacy name fallback is still needed.
+    let mainLibraryPlaylistID: String?
 
-    init(name: String, currentIndex: Int, total: Int, tracks: [TrackListEntry], playlistID: String? = nil) {
+    init(name: String, currentIndex: Int, total: Int, tracks: [TrackListEntry], playlistID: String? = nil,
+         mainLibraryPlaylistID: String? = nil) {
         self.name = name
         self.currentIndex = currentIndex
         self.total = total
         self.tracks = tracks
         self.playlistID = playlistID
+        self.mainLibraryPlaylistID = normalizedMainLibraryPersistentID(mainLibraryPlaylistID)
+    }
+
+    var isMainLibrary: Bool {
+        isMainLibraryContext(playlistID: playlistID, mainLibraryPlaylistID: mainLibraryPlaylistID)
+    }
+
+    var isLibrary: Bool {
+        isLibraryContext(name: name, playlistID: playlistID,
+                         mainLibraryPlaylistID: mainLibraryPlaylistID)
     }
 }
 
 /// Pure parse of the pollContextQueue result.
 /// Format: line 1 = context name, line 2 = current index, line 3 = total,
 /// line 4 = window start (optionally followed by `asFieldSep` + playlist persistent ID),
-/// then "index|title|artist" rows.
-func parseContextQueue(_ raw: String) -> ContextQueue {
+/// then "index|title|artist" rows. `mainLibraryPlaylistID` is supplied by the
+/// caller so recognition uses identity rather than Music's localized name.
+func parseContextQueue(_ raw: String, mainLibraryPlaylistID: String? = nil) -> ContextQueue {
     let lines = raw.components(separatedBy: "\n")
     guard lines.count >= 4 else { return ContextQueue(name: "", currentIndex: -1, total: 0, tracks: []) }
     let name = lines[0].trimmingCharacters(in: .whitespaces)
@@ -50,13 +65,17 @@ func parseContextQueue(_ raw: String) -> ContextQueue {
             album: f.count >= 4 ? f[3] : nil
         ))
     }
-    return ContextQueue(name: name, currentIndex: currentIndex, total: total, tracks: tracks, playlistID: parsedPlaylistID)
+    return ContextQueue(
+        name: name, currentIndex: currentIndex, total: total, tracks: tracks,
+        playlistID: parsedPlaylistID,
+        mainLibraryPlaylistID: mainLibraryPlaylistID)
 }
 
 /// Fetch the current playlist's name + a window of tracks around the current
 /// index (current-2 .. current+40, clamped). Returns an empty ContextQueue when
 /// there is no usable playlist context (caller falls back to album tracks).
-func pollContextQueue(np: NowPlayingState, backend: AppleScriptBackend = AppleScriptBackend()) -> ContextQueue {
+func pollContextQueue(np: NowPlayingState, backend: AppleScriptBackend = AppleScriptBackend(),
+                      mainLibraryPlaylistID: String? = nil) -> ContextQueue {
     guard let raw = try? backend.runMusicBlocking("""
             try
                 set cp to current playlist
@@ -86,7 +105,7 @@ func pollContextQueue(np: NowPlayingState, backend: AppleScriptBackend = AppleSc
             end try
             return ""
         """) else { return ContextQueue(name: "", currentIndex: -1, total: 0, tracks: []) }
-    return parseContextQueue(raw)
+    return parseContextQueue(raw, mainLibraryPlaylistID: mainLibraryPlaylistID)
 }
 
 /// Extract the current track's album art and render it to ANSI lines at the
@@ -138,10 +157,46 @@ func cleanContextName(_ name: String) -> String {
     return name
 }
 
+/// Normalize an optional AppleScript persistent ID for identity comparisons.
+func normalizedMainLibraryPersistentID(_ raw: String?) -> String? {
+    guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !trimmed.isEmpty, trimmed.lowercased() != "missing value" else { return nil }
+    return trimmed.uppercased()
+}
+
+/// Identity wins over the display name, which is localized by Music.app.
+func isMainLibraryContext(playlistID: String?, mainLibraryPlaylistID: String?) -> Bool {
+    guard let current = normalizedMainLibraryPersistentID(playlistID),
+          let main = normalizedMainLibraryPersistentID(mainLibraryPlaylistID) else { return false }
+    return current == main
+}
+
+/// Classify a native context without confusing a user playlist named "Library"
+/// with Music's main library. Identity wins whenever the main-library ID is
+/// readable. If that ID read failed, retain the legacy name fallback even when
+/// the current playlist ID is readable: a transient identity failure must not
+/// make the main library look like a real playlist and trigger bulk playlist
+/// operations. Localized names still require the identity match.
+func isLibraryContext(name: String, playlistID: String?, mainLibraryPlaylistID: String?) -> Bool {
+    let mainID = normalizedMainLibraryPersistentID(mainLibraryPlaylistID)
+    return isMainLibraryContext(playlistID: playlistID, mainLibraryPlaylistID: mainID)
+        || (mainID == nil && isLibraryContextName(name))
+}
+
+/// Read the main library's identity once; the caller caches successful reads.
+func mainLibraryPlaylistIDScript() -> String {
+    """
+    try
+        return (persistent ID of \(mainLibraryAppleScriptReference)) as text
+    end try
+    return ""
+    """
+}
+
 /// True when a context name is the on-device library (where autoplay lands).
 func isLibraryContextName(_ name: String) -> Bool {
     let n = name.trimmingCharacters(in: .whitespaces)
-    return n == "Music" || n == "Library"
+    return n == "Music" || n == "Library" || n == mainLibraryQueueSource
 }
 
 /// Whether to drop the latched "Genius Shuffle active" state. Music exposes no
@@ -149,9 +204,11 @@ func isLibraryContextName(_ name: String) -> Bool {
 /// the latch (set when we trigger Genius) clears once a real playlist or an
 /// app-owned queue takes over. The grace window keeps it set through the
 /// post-trigger snapshot lag, when the previous (real) context is still showing.
-func geniusShouldClear(elapsedSinceTrigger: TimeInterval, hasAppQueue: Bool, contextName: String) -> Bool {
+func geniusShouldClear(elapsedSinceTrigger: TimeInterval, hasAppQueue: Bool, contextName: String,
+                       contextIsLibrary: Bool? = nil) -> Bool {
     if hasAppQueue { return true }
-    return elapsedSinceTrigger > 3 && !contextName.isEmpty && !isLibraryContextName(contextName)
+    let isLibrary = contextIsLibrary ?? isLibraryContextName(contextName)
+    return elapsedSinceTrigger > 3 && !contextName.isEmpty && !isLibrary
 }
 
 /// Pure queue-end guard. Fires only when a real playlist's last track ended

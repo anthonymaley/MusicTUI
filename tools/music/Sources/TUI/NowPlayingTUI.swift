@@ -184,13 +184,13 @@ func pollAlbumTracks(for np: NowPlayingState, backend: AppleScriptBackend = Appl
                 end try
                 set matches to {}
                 if currentDisc is not 0 then
-                    set matches to (every track of playlist "Library" whose album is "\(album)" and artist contains "\(artist)" and disc number is currentDisc)
+                    set matches to (every track of library playlist 1 whose album is "\(album)" and artist contains "\(artist)" and disc number is currentDisc)
                 end if
                 if (count of matches) = 0 then
-                    set matches to (every track of playlist "Library" whose album is "\(album)" and artist contains "\(artist)")
+                    set matches to (every track of library playlist 1 whose album is "\(album)" and artist contains "\(artist)")
                 end if
                 if (count of matches) = 0 then
-                    set matches to (every track of playlist "Library" whose album is "\(album)")
+                    set matches to (every track of library playlist 1 whose album is "\(album)")
                 end if
                 set fs to (ASCII character 31)
                 set output to ""

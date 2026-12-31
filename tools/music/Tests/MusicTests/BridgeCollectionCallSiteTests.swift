@@ -51,7 +51,7 @@ final class BridgeCollectionCallSiteTests: XCTestCase {
 
     /// A LibraryScene whose mode, wire and collection reads are all controlled.
     /// The injected resolvers ignore `backend`, but the Music.app branch of a
-    /// play does NOT: it sends `play track N of playlist "Library"`. With the
+    /// play does NOT: it sends `play track N of library playlist 1`. With the
     /// real interpreter the two Music.app-mode tests below played a real library
     /// track aloud on every run (2026-09-23), so the backend here is inert.
     private func scene(mode: PlaybackMode, wire: Wire, status: StatusStore,

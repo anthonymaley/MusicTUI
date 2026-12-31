@@ -8,7 +8,7 @@ final class LibraryIndexTests: XCTestCase {
 
     func testBulkReadScriptBindsLibraryAndGetsSixColumnsWithoutALoop() {
         let s = libraryBulkReadScript()
-        XCTAssertTrue(s.contains("set lib to playlist \"Library\""))
+        XCTAssertTrue(s.contains("set lib to library playlist 1"))
         XCTAssertTrue(s.contains("set fs to (ASCII character 31)"))
         XCTAssertTrue(s.contains("set rs to (ASCII character 30)"))
         XCTAssertTrue(s.contains("set AppleScript's text item delimiters to rs"))

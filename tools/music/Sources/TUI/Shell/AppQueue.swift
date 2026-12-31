@@ -10,11 +10,11 @@ import Foundation
 /// up/down navigation Apple's regression took away — and is immune to it, since
 /// Music is never asked to remember a queue.
 struct AppQueue: Codable, Equatable {
-    let playlistName: String          // source playlist, for `play track N of playlist ...`
+    let playlistName: String          // source playlist or internal main-library marker
     let tracks: [TrackListEntry]      // PLAY ORDER; each `.index` = source playlist position
     var currentIndex: Int             // 1-based position in the play order (the `tracks` array)
     /// User-facing Up Next label when the source playlist name isn't presentable —
-    /// an album/artist queue plays FROM "Library" but should read "Moon Safari".
+    /// an album/artist queue plays FROM the main library but should read "Moon Safari".
     /// Defaults to playlistName (a playlist's own name is already user-facing).
     var displayName: String? = nil
 
@@ -342,7 +342,8 @@ func requestedHandoffPlayFirst(backend: AppleScriptBackend,
 /// whitespace, so the end-of-queue continuation treats it as the library it
 /// plays from (`ContinuationSource.bounded`: the queue's own tracks, under its
 /// own title) and never looks up a playlist by this name, while it can never
-/// equal the plain "Library" the position-addressed queues use. A user
+/// equal the explicit `mainLibraryQueueSource` marker used by position-addressed
+/// queues (older saved queues may still carry the plain name "Library"). A user
 /// playlist named exactly this, played from the Playlists tab, would be
 /// misread as identities: every such play would find no track and fail, never
 /// play a different one. `MusicTUIHandoffTests` pins both halves.
@@ -388,6 +389,10 @@ func persistentIDPlayScript(_ persistentID: String) -> String {
 /// Bulk-fetch a playlist's full ordered track list (name + artist per row). Two
 /// bulk reads (`tracks 1 thru n`), never per-element, per the perf convention.
 func fetchPlaylistTracks(backend: AppleScriptBackend, playlist: String) -> [TrackListEntry] {
+    // This reader is for name-addressable user playlists only. Refuse internal
+    // markers locally as well as at call sites: shuffling one must fail closed,
+    // never turn into a bulk read of the whole main library.
+    guard playlist != mainLibraryQueueSource, playlist != persistentIDQueueSource else { return [] }
     let esc = escapeAppleScriptString(playlist)
     guard let raw = try? backend.runMusicBlocking("""
             set fs to (ASCII character 31)
@@ -560,7 +565,7 @@ func fetchLibraryTracksWithPositions(backend: AppleScriptBackend, whereClause: S
     let raw = (try? backend.runMusicBlocking("""
             set fs to (ASCII character 31)
             set out to ""
-            repeat with t in (every track of playlist "Library" whose \(whereClause))
+            repeat with t in (every track of library playlist 1 whose \(whereClause))
                 set out to out & (index of t) & fs & (name of t) & fs & (artist of t) & fs & (album of t) & linefeed
             end repeat
             return out
@@ -1065,7 +1070,7 @@ func fetchLibraryAlbumRows(backend: AppleScriptBackend, whereClause: String) -> 
 }
 
 /// The album-rows read as COLUMNS: each property is one bulk get of
-/// `<prop> of every track of playlist "Library" whose <clause>` (one Apple Event
+/// `<prop> of every track of library playlist 1 whose <clause>` (one Apple Event
 /// per column, the LibraryIndex idiom), and the eight-field line format
 /// `parseLibraryAlbumRows` reads is assembled in AppleScript by indexing the
 /// in-memory lists, which sends no Apple Events.
@@ -1106,7 +1111,7 @@ func fetchLibraryAlbumRows(backend: AppleScriptBackend, whereClause: String) -> 
 /// check; with the default `false` the script text is exactly the eight-field
 /// read every existing caller uses.
 func libraryAlbumRowsScript(whereClause: String, persistentIDs: Bool = false) -> String {
-    let hits = "every track of playlist \"Library\" whose \(whereClause)"
+    let hits = "every track of library playlist 1 whose \(whereClause)"
     func guarded(_ list: String, _ prop: String, _ item: String, _ fallback: String, _ read: String) -> String {
         """
         set \(list) to missing value

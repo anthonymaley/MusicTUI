@@ -19,6 +19,9 @@ struct NowPlayingSnapshot {
     var surrounding: [TrackListEntry]      // playback-context window (current playlist/album)
     var contextName: String = ""           // name of the current playlist/album
     var contextPlaylistID: String? = nil   // uppercase persistent ID of Music.app's native current playlist, when readable
+    /// Native polls publish an explicit classification. Nil is reserved for
+    /// legacy/manual snapshots, whose callers retain the name-based fallback.
+    var contextIsLibrary: Bool? = nil
     var artLines: [String] = []            // current track album art, rendered
     var artPath: String? = nil             // current track album art, raw file (kitty path; nil when unset/cleared)
     var queueEnded: Bool = false           // show the continuation card menu
@@ -62,6 +65,7 @@ extension NowPlayingSnapshot: Equatable {
             && a.surrounding == b.surrounding
             && a.contextName == b.contextName
             && a.contextPlaylistID == b.contextPlaylistID
+            && a.contextIsLibrary == b.contextIsLibrary
             && a.artLines == b.artLines
             && a.artPath == b.artPath
             && a.queueEnded == b.queueEnded

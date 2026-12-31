@@ -9,8 +9,8 @@ final class LibrarySearchTests: XCTestCase {
     func testTermOnlyClauseSearchesNameArtistAndAlbum() {
         let script = librarySearchScript(term: "smiths", artist: nil, album: nil)
         XCTAssertTrue(script.contains("whose (name contains \"smiths\" or artist contains \"smiths\" or album contains \"smiths\")"))
-        XCTAssertTrue(script.contains("persistent ID of (every track of playlist \"Library\" whose (name contains \"smiths\""))
-        XCTAssertTrue(script.contains("album artist of (every track of playlist \"Library\" whose (name contains \"smiths\""))
+        XCTAssertTrue(script.contains("persistent ID of (every track of library playlist 1 whose (name contains \"smiths\""))
+        XCTAssertTrue(script.contains("album artist of (every track of library playlist 1 whose (name contains \"smiths\""))
         XCTAssertFalse(script.contains("repeat"))
         XCTAssertFalse(script.contains("cloud status"))
     }
@@ -33,7 +33,7 @@ final class LibrarySearchTests: XCTestCase {
 
     func testAllEmptyEmitsNoWhose() {
         let script = librarySearchScript(term: "", artist: nil, album: nil)
-        XCTAssertTrue(script.contains("persistent ID of (every track of playlist \"Library\"))"))
+        XCTAssertTrue(script.contains("persistent ID of (every track of library playlist 1))"))
         XCTAssertFalse(script.contains("whose"))
     }
 
@@ -41,7 +41,7 @@ final class LibrarySearchTests: XCTestCase {
     // so the script must return "" itself; measured live 2026-08-28.
     func testZeroMatchesReturnEmptyBeforeAnyColumnGet() {
         let script = librarySearchScript(term: "smiths", artist: nil, album: nil)
-        XCTAssertTrue(script.contains("if (count of (every track of playlist \"Library\" whose (name contains \"smiths\" or artist contains \"smiths\" or album contains \"smiths\"))) is 0 then return \"\""))
+        XCTAssertTrue(script.contains("if (count of (every track of library playlist 1 whose (name contains \"smiths\" or artist contains \"smiths\" or album contains \"smiths\"))) is 0 then return \"\""))
         XCTAssertFalse(script.contains("set hits to"))
         XCTAssertFalse(script.contains("set lib to"))
         XCTAssertFalse(script.contains("repeat"))
